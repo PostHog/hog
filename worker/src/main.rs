@@ -4,8 +4,8 @@
 // each request in order with {"ok":true,"result":R} or {"ok":false,"error":{"code","message"}},
 // and keeps running after a failure. R for each `op`:
 //   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],"mapOnly":[],
-//                      "mapping":[],"elf":[],"macho":[]}, mapOnly for a `.map` that uploads with no
-//                      bundle
+//                      "mapping":[],"elf":[],"macho":[]}, mapOnly for a `.map` next to a compiled
+//                      executable
 //   read_pairs         {"pairs":[{"id":0,"sourcePath":"...",...} | {"skipped":"reason"}
 //                      | {"outside":"map path"} | null]}, outside for a map that resolves outside
 //                      the selected `roots`, which the worker never opens
