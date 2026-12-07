@@ -60,6 +60,7 @@ const PairState = z.object({
     mapChunkId: z.string().nullable(),
     mapReleaseId: z.string().nullable(),
     mapDebugId: z.string().nullable(),
+    bunPragma: z.boolean(),
 })
 export type PairState = z.output<typeof PairState>
 
@@ -101,7 +102,14 @@ export type MapState = z.output<typeof MapState>
 
 const Maps = z.object({ maps: z.array(z.union([MapState, z.object({ unreadable: z.string() })])) })
 const ClonedMap = z.object({ map: MapState })
-const NativeProblem = z.enum(['no_debug_info', 'no_build_id', 'missing_uuid', 'compressed_dwarf', 'unparseable_slice'])
+const NativeProblem = z.enum([
+    'bun_executable',
+    'no_debug_info',
+    'no_build_id',
+    'missing_uuid',
+    'compressed_dwarf',
+    'unparseable_slice',
+])
 export type NativeProblem = z.output<typeof NativeProblem>
 
 const NativeBinary = z.object({
