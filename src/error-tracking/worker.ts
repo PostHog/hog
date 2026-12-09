@@ -68,7 +68,7 @@ const Detected = z.object({
     sourcemap: z.array(z.number()),
     missingSourcemap: z.array(z.number()),
     composed: z.array(z.number()),
-    mapOnly: z.array(z.number()),
+    mapOnly: z.array(z.object({ index: z.number(), executable: z.string() })),
     mapping: z.array(z.number()),
     elf: z.array(z.number()),
     macho: z.array(z.number()),
@@ -184,7 +184,8 @@ export interface PackItem {
 interface DetectCandidate {
     path: string
     bundle: boolean
-    map: boolean
+    composed: boolean
+    mapOnly: boolean
     mapping: boolean
     native: boolean
 }
@@ -193,7 +194,8 @@ export interface Detected {
     sourcemap: Set<string>
     missingSourcemap: Set<string>
     composed: Set<string>
-    mapOnly: Set<string>
+    // Each map that uploads alone, with the file name of the compiled Bun program beside it.
+    mapOnly: Map<string, string>
     mapping: Set<string>
     elf: Set<string>
     macho: Set<string>
@@ -312,7 +314,9 @@ export class Worker {
     }
 
     async detect(files: DetectCandidate[], publicPathPrefix: string | undefined): Promise<Detected> {
-        const asked = files.filter((file) => file.bundle || file.map || file.mapping || file.native)
+        const asked = files.filter(
+            (file) => file.bundle || file.composed || file.mapOnly || file.mapping || file.native
+        )
         const found = await this.call(
             { op: 'detect', files: asked, publicPathPrefix: publicPathPrefix ?? null },
             Detected,
@@ -323,7 +327,7 @@ export class Worker {
             sourcemap: paths(found.sourcemap),
             missingSourcemap: paths(found.missingSourcemap),
             composed: paths(found.composed),
-            mapOnly: paths(found.mapOnly),
+            mapOnly: new Map(found.mapOnly.map(({ index, executable }) => [asked[index]!.path, executable])),
             mapping: paths(found.mapping),
             elf: paths(found.elf),
             macho: paths(found.macho),

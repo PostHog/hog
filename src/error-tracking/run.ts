@@ -8,12 +8,11 @@ import { EXIT_USAGE, HogError } from '@/core/errors'
 import { absolutePath, canonical, isInside } from '@/core/paths'
 
 import {
+    compiledBunSkip,
     discover,
     isHermesBundlePath,
     isIgnored,
-    isMapOnly,
     listFiles,
-    MAP_EXTENSION,
     type Artifact,
     type Root,
 } from './discover'
@@ -339,12 +338,22 @@ async function uploadFrom(
     // Metro bundles upload through their composed maps, so upload never reads their own pairs.
     const jsOnly = { ...selection, artifacts: selection.artifacts.filter((artifact) => artifact.kind === 'js') }
     const held = injected ? injected.pairs : await readPairs(ctx, jsOnly, options, skipped)
-    const pairs = [
-        ...held.filter(({ artifact }) => artifact.kind === 'js'),
-        ...(await readMapOnly(ctx, selection, held, skipped)),
-    ]
+    const mapOnlyPairs = await readMapOnly(ctx, selection, held, skipped)
+    const pairs = [...held.filter(({ artifact }) => artifact.kind === 'js'), ...mapOnlyPairs]
+    // Inject bound the release only to the bundles it read, and the step below skips a release inject resolved.
+    const injectedReleaseId = injected?.release?.id ?? null
+    const unboundMaps = mapOnlyPairs.filter(withoutRelease)
+    if (options.releaseMode === 'symbol-set' && injectedReleaseId !== null && unboundMaps.length > 0) {
+        await worker.setRelease({ pairs: pairIds(unboundMaps) }, injectedReleaseId)
+        for (const { pair } of unboundMaps) {
+            pair.mapReleaseId = injectedReleaseId
+        }
+    }
     await worker.drop(pairIds(held.filter(({ artifact }) => artifact.kind !== 'js')))
     let targets: number[] = []
+    // The pair each of `targets` fingerprints, and the chunk each pair uploads as.
+    let targetPairs: number[] = []
+    const pairChunks = new Map<number, string>()
     // posthog-cli stops before any cleanup when no bundle has an id to upload under.
     let jsUploadable = false
     const composed = selection.artifacts.filter(
@@ -364,7 +373,8 @@ async function uploadFrom(
             )
         }
         if (options.deleteAfter) {
-            targets = await worker.fingerprint(pairIds(uploadable))
+            targetPairs = pairIds(uploadable)
+            targets = await worker.fingerprint(targetPairs)
         } else if (uploadable.some(({ pair }) => pair.bunPragma)) {
             warnings.push(
                 'Bun applies a sourcemap it finds next to a `// @bun` bundle when the bundle runs, so PostHog would get frames it cannot match to this upload. Add --delete-after, or leave the maps out of what you deploy.'
@@ -411,6 +421,7 @@ async function uploadFrom(
         }
         for (const { owned, upload: item } of prepared.uploads) {
             planned.push({ artifact: owned.artifact, upload: item, policy })
+            pairChunks.set(owned.pair.id, item.chunkId)
         }
     }
 
@@ -477,16 +488,17 @@ async function uploadFrom(
         }
     }
 
-    const mapOnly = new Map(selection.artifacts.filter(isMapOnly).map((artifact) => [artifact.path, artifact]))
+    // Keyed by the program each map names, because a native `app` can share `app.map` with a Bun `app.exe`.
+    const bunMaps = new Map(
+        selection.artifacts.flatMap((artifact) =>
+            artifact.executable === undefined ? [] : [[join(dirname(artifact.path), artifact.executable), artifact]]
+        )
+    )
     const nativeArtifacts: Artifact[] = []
     for (const artifact of selection.artifacts.filter(({ kind }) => kind === 'elf' || kind === 'dsym')) {
-        const map = mapOnly.get(`${artifact.path}${MAP_EXTENSION}`)
+        const map = bunMaps.get(artifact.path)
         if (map) {
-            skipped.push({
-                path: artifact.display,
-                reason: `it is a compiled Bun executable, so hog uploads its sourcemap ${map.display} instead.`,
-                intended: true,
-            })
+            skipped.push(compiledBunSkip(artifact.display, map.display))
         } else {
             nativeArtifacts.push(artifact)
         }
@@ -651,9 +663,15 @@ async function uploadFrom(
         // A stylesheet whose reference can't be read has no map path, and the worker warns about it.
         const kept = stylesheets.filter(({ mapRealPath }) => mapRealPath === null || !ignored(mapRealPath))
 
-        // Maps skipped as too large go too, as in posthog-cli, so they never ship with the build.
+        // Maps skipped as too large go too, as in posthog-cli, so they never ship with the build. A
+        // compiled Bun program carries its own map, so the map beside it ships with nothing, and when
+        // it did not upload it is the only copy, so it stays.
+        const mapOnlyIds = new Set(pairIds(mapOnlyPairs))
         const cleanup = await worker.cleanUp(
-            targets,
+            targets.filter((_, index) => {
+                const pairId = targetPairs[index]!
+                return !mapOnlyIds.has(pairId) || statuses.get(pairChunks.get(pairId)!) !== 'too_large'
+            }),
             kept.map(({ id }) => id),
             rootPaths
         )

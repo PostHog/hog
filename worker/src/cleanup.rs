@@ -305,6 +305,13 @@ pub fn clean_up(targets: &[&Target], roots: &[PathBuf]) -> Result<Cleaned, Strin
 
     for target in targets {
         let stripped = strip_verified_source(target, roots, &mut warnings)?;
+        if pair::is_windows_link(&target.map_path) {
+            warnings.push(format!(
+                "Skipping sourcemap deletion for {}: it is now a link.",
+                target.map_path.display()
+            ));
+            continue;
+        }
         let canonical_map =
             dunce::canonicalize(&target.map_path).unwrap_or_else(|_| target.map_path.clone());
         if !pair::is_within_roots(roots, &canonical_map) {
@@ -387,6 +394,13 @@ fn strip_verified_source(
         Kind::MapOnly => return Ok(true),
     };
     let path = &target.source_path;
+    if pair::is_windows_link(path) {
+        warnings.push(format!(
+            "Skipping cleanup for {}: it is now a link.",
+            path.display()
+        ));
+        return Ok(false);
+    }
     let real_path = dunce::canonicalize(path).unwrap_or_else(|_| path.clone());
     if !pair::is_within_roots(roots, &real_path) {
         warnings.push(format!(

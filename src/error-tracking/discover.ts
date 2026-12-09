@@ -47,6 +47,8 @@ export interface Artifact {
     // The path as the caller sees it, relative to the working folder.
     display: string
     root: Root
+    // For a map that uploads alone, the file name of the compiled Bun program beside it.
+    executable?: string
 }
 
 // Each artifact type answers whether a file belongs to it. Detection is deterministic: the same
@@ -111,6 +113,22 @@ export const isDsymBundle = (path: string): boolean => path.endsWith('.dSYM')
 
 export const isMapOnly = (artifact: Artifact): boolean =>
     artifact.kind === 'js' && artifact.path.endsWith(MAP_EXTENSION)
+
+export const compiledBunSkip = (executable: string, map: string): Skip => ({
+    path: executable,
+    reason: `it is a compiled Bun executable, so hog uploads its sourcemap ${map} instead.`,
+    intended: true,
+})
+
+// Bun names the map after `--outfile`: `app.map` beside `app`, and `app.exe.map` or `app.map` beside a
+// Windows `app.exe`. A selected program lists only itself, so these are asked about besides.
+function mapsBeside(executable: string): string[] {
+    const names = [`${executable}${MAP_EXTENSION}`]
+    if (executable.endsWith(WINDOWS_EXECUTABLE_EXTENSION)) {
+        names.push(`${executable.slice(0, -WINDOWS_EXECUTABLE_EXTENSION.length)}${MAP_EXTENSION}`)
+    }
+    return names.filter((name) => statSync(name, { throwIfNoEntry: false })?.isFile())
+}
 
 function detect(
     path: string,
@@ -210,6 +228,7 @@ export function listFiles(roots: readonly Root[], cwd: string): string[] {
 }
 
 const MAPPING_EXTENSION = '.txt'
+const WINDOWS_EXECUTABLE_EXTENSION = '.exe'
 
 export async function discover(
     ctx: Context,
@@ -219,21 +238,38 @@ export async function discover(
 ): Promise<{ artifacts: Artifact[]; skipped: Skip[] }> {
     const worker = commandWorker(ctx)
     const listed = roots.map((root) => rootFiles(root, cwd))
+    const wantsOf =
+        (root: Root) =>
+        (kind: ArtifactKind): boolean =>
+            root.kind === undefined || root.kind === kind
+    const besides = listed.map(({ path, isFile }, index) =>
+        isFile && wantsOf(roots[index]!)('js') ? mapsBeside(path) : []
+    )
     // One request for every file, so the worker reads them in parallel. A root with a kind asks only
     // the checks of that kind, as `detect` runs only its detectors.
     const answers = await worker.detect(
         listed.flatMap(({ isFile, files }, index) => {
-            const wants = (kind: ArtifactKind): boolean =>
-                roots[index]!.kind === undefined || roots[index]!.kind === kind
-            return files.map((path) => ({
-                path,
-                bundle:
-                    (wants('js') && hasBundleName(path, JS_EXTENSIONS)) ||
-                    (wants('hermes') && hasBundleName(path, HERMES_BUNDLE_EXTENSIONS)),
-                map: (wants('hermes') || wants('js')) && (isFile || path.endsWith(MAP_EXTENSION)),
-                mapping: wants('proguard') && (isFile || path.endsWith(MAPPING_EXTENSION)),
-                native: wants('elf') || wants('dsym'),
-            }))
+            const wants = wantsOf(roots[index]!)
+            return [
+                ...files.map((path) => ({
+                    path,
+                    bundle:
+                        (wants('js') && hasBundleName(path, JS_EXTENSIONS)) ||
+                        (wants('hermes') && hasBundleName(path, HERMES_BUNDLE_EXTENSIONS)),
+                    composed: wants('hermes') && (isFile || path.endsWith(MAP_EXTENSION)),
+                    mapOnly: wants('js') && path.endsWith(MAP_EXTENSION),
+                    mapping: wants('proguard') && (isFile || path.endsWith(MAPPING_EXTENSION)),
+                    native: wants('elf') || wants('dsym'),
+                })),
+                ...besides[index]!.map((path) => ({
+                    path,
+                    bundle: false,
+                    composed: false,
+                    mapOnly: true,
+                    mapping: false,
+                    native: false,
+                })),
+            ]
         }),
         options.publicPathPrefix
     )
@@ -249,10 +285,28 @@ export async function discover(
             artifacts.push(artifact)
         }
     }
+    const artifactOf = (kind: ArtifactKind, path: string, root: Root): Artifact => {
+        const executable = kind === 'js' ? answers.mapOnly.get(path) : undefined
+        return {
+            kind,
+            path,
+            display: relative(cwd, path) || path,
+            root,
+            ...(executable === undefined ? {} : { executable }),
+        }
+    }
     for (const [index, root] of roots.entries()) {
         const { path, isFile, files, bundles } = listed[index]!
         if (isFile) {
+            const map = besides[index]!.find((beside) => answers.mapOnly.get(beside) === basename(path))
+            if (map !== undefined) {
+                add(artifactOf('js', map, root))
+            }
             const kind = detect(path, false, root.kind, answers)
+            if (!kind && map !== undefined) {
+                skipped.push(compiledBunSkip(relative(cwd, path) || path, relative(cwd, map)))
+                continue
+            }
             if (!kind) {
                 if (
                     (root.kind === undefined || root.kind === 'js') &&
@@ -270,7 +324,7 @@ export async function discover(
                     root.kind ? undefined : 'Pass --kind to say which one it is.'
                 )
             }
-            add({ kind, path, display: relative(cwd, path) || path, root })
+            add(artifactOf(kind, path, root))
             continue
         }
         if (root.kind === undefined || root.kind === 'dsym') {
@@ -281,7 +335,7 @@ export async function discover(
         for (const file of files) {
             const kind = detect(file, true, root.kind, answers)
             if (kind) {
-                add({ kind, path: file, display: relative(cwd, file), root })
+                add(artifactOf(kind, file, root))
             }
         }
     }

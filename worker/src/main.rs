@@ -3,8 +3,9 @@
 // stdin and stdout. The worker sends {"type":"hello","protocol":5,"version":"1.0.0"}, then answers
 // each request in order with {"ok":true,"result":R} or {"ok":false,"error":{"code","message"}},
 // and keeps running after a failure. R for each `op`:
-//   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],"mapOnly":[],
-//                      "mapping":[],"elf":[],"macho":[]}, mapOnly for a map beside an executable
+//   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],
+//                      "mapOnly":[{"index","executable"}],"mapping":[],"elf":[],"macho":[]},
+//                      mapOnly for a map beside the compiled Bun program `executable` names
 //   read_pairs         {"pairs":[{"id":0,"sourcePath":"...","bunPragma":false,...}
 //                      | {"skipped":"reason"} | {"outside":"map path"} | null]}, bunPragma for a
 //                      bundle whose first line is Bun's `// @bun`, outside for a map that resolves
@@ -218,10 +219,12 @@ enum Packed {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Candidate {
     path: String,
     bundle: bool,
-    map: bool,
+    composed: bool,
+    map_only: bool,
     mapping: bool,
     // A native binary has any name, so discovery asks for the format its first bytes give.
     native: bool,
@@ -232,6 +235,12 @@ struct Detected {
     map: pair::MapKind,
     mapping: bool,
     native: Option<native::Format>,
+}
+
+#[derive(Serialize)]
+struct MapOnlyAnswer {
+    index: usize,
+    executable: String,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -250,7 +259,7 @@ enum Answer {
         sourcemap: Vec<usize>,
         missing_sourcemap: Vec<usize>,
         composed: Vec<usize>,
-        map_only: Vec<usize>,
+        map_only: Vec<MapOnlyAnswer>,
         mapping: Vec<usize>,
         elf: Vec<usize>,
         macho: Vec<usize>,
@@ -566,8 +575,8 @@ impl Worker {
                     } else {
                         SourcemapStatus::Unknown
                     },
-                    map: if file.map {
-                        pair::probe_map(path)
+                    map: if file.composed || file.map_only {
+                        pair::probe_map(path, file.composed, file.map_only)
                     } else {
                         pair::MapKind::default()
                     },
@@ -594,7 +603,14 @@ impl Worker {
             sourcemap: indices(|file| file.sourcemap == SourcemapStatus::Found),
             missing_sourcemap: indices(|file| file.sourcemap == SourcemapStatus::Missing),
             composed: indices(|file| file.map.composed),
-            map_only: indices(|file| file.map.map_only),
+            map_only: found
+                .iter()
+                .enumerate()
+                .filter_map(|(index, file)| {
+                    let executable = file.map.executable.clone()?;
+                    Some(MapOnlyAnswer { index, executable })
+                })
+                .collect(),
             mapping: indices(|file| file.mapping),
             elf: indices(|file| file.native == Some(native::Format::Elf)),
             macho: indices(|file| file.native == Some(native::Format::Macho)),

@@ -12,8 +12,8 @@ use sourcemap::SourceMap;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
-    path::{Component, Path, PathBuf},
+    io::{self, Read},
+    path::{Component, Path, PathBuf, Prefix},
 };
 
 use crate::{
@@ -254,7 +254,10 @@ pub fn read_pair(
 // Only hog: a map `bun build --compile` wrote has no bundle, so its source is a stub that names
 // the debug id. Bun maps the frames itself, so PostHog reads only the map's sources.
 pub fn read_map_only(path: &Path, roots: &[PathBuf]) -> Result<SourcePair, Unreadable> {
-    let map_path = dunce::canonicalize(path).map_err(|error| {
+    // `canonicalize` opens what it resolves, and on Windows opening a link to a network share signs
+    // in to that server with the user's NTLM credentials. So only the folder is resolved, and
+    // `read_source_file` refuses the map itself when it is a link.
+    let map_path = resolve_folder(path).map_err(|error| {
         Unreadable::Skipped(format!(
             "failed to read sourcemap: {}",
             node::message(&error, "lstat", path)
@@ -296,27 +299,52 @@ pub fn read_map_only(path: &Path, roots: &[PathBuf]) -> Result<SourcePair, Unrea
     })
 }
 
+fn resolve_folder(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok(dunce::canonicalize(folder)?.join(name))
+}
+
+// Windows signs in to a network share when a link to one is opened, and `canonicalize` opens what
+// it resolves, so there a path that is a link is refused before it is resolved.
+pub(crate) fn is_windows_link(path: &Path) -> bool {
+    cfg!(windows) && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
 // Only hog: only a map beside an executable uploads alone. A leftover map stays skipped.
 fn is_map_only(path: &Path, debug_id: Option<&str>, composed: bool) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension == MAP_EXTENSION)
-        && debug_id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
-        && !composed
-        && beside_executable(path)
+    is_uploadable_alone(debug_id, composed) && executable_beside(path).is_some()
+}
+
+fn is_uploadable_alone(debug_id: Option<&str>, composed: bool) -> bool {
+    debug_id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) && !composed
 }
 
 // Bun names the map after `--outfile`: `app.map` beside `app`, or beside `app.exe` on Windows. Both
-// names come from the map's own file name, so they stay in its folder: `..map` names none.
-fn beside_executable(map: &Path) -> bool {
-    let Some(stem) = map
+// names come from the map's own file name, so they stay in its folder: `..map` names none. The
+// answer is the file name of the compiled Bun program, because a folder can hold both an `app` and
+// an `app.exe`, and only the one this returns gives its native upload to the map.
+fn executable_beside(map: &Path) -> Option<String> {
+    if map
+        .extension()
+        .is_none_or(|extension| extension != MAP_EXTENSION)
+    {
+        return None;
+    }
+    let stem = map
         .file_stem()
-        .filter(|stem| !matches!(stem.to_str(), Some("." | "..")))
-    else {
-        return false;
-    };
+        .filter(|stem| !matches!(stem.to_str(), Some("." | "..")))?;
     let mut windows = stem.to_os_string();
     windows.push(".exe");
-    is_bun_executable(&map.with_file_name(stem)) || is_bun_executable(&map.with_file_name(windows))
+    [stem.to_os_string(), windows]
+        .into_iter()
+        .find(|name| is_bun_executable(&map.with_file_name(name)))
+        .and_then(|name| name.into_string().ok())
 }
 
 // No sourcemap comes near this size, so a larger file, such as a sparse one, is never read.
@@ -337,10 +365,6 @@ fn is_bun_executable(path: &Path) -> bool {
         && bun::is_compiled_bun_program(&mut file)
 }
 
-// A Windows SDK value, because std passes custom flags to CreateFileW but names none of them.
-#[cfg(windows)]
-const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-
 // Discovery never listed this file, so it can be a FIFO or a device, whose open or read blocks, or
 // a symlink to one. It is opened without following a link or waiting, and read only when it is a
 // regular file. On Windows a link can name a file on a network share, and following it makes
@@ -358,7 +382,7 @@ fn open_regular_file(path: &Path) -> Option<fs::File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        options.custom_flags(sources::FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(path).ok()?;
     file.metadata().ok()?.is_file().then_some(file)
@@ -413,19 +437,37 @@ const HERMES_FUNCTION_OFFSETS: &str = "x_hermes_function_offsets";
 #[derive(Default)]
 pub struct MapKind {
     pub composed: bool,
-    pub map_only: bool,
+    // The file name of the compiled Bun program beside a map that uploads alone.
+    pub executable: Option<String>,
 }
 
-pub fn probe_map(path: &Path) -> MapKind {
-    let Some(probe) = sources::read_source_file(path, MAX_READ_BYTES)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<MapProbe>(&bytes).ok())
-    else {
-        return MapKind::default();
-    };
+// A map is read for `map_only` only when a compiled Bun program is beside it, which costs a read of
+// that program's headers, so `--kind js` doesn't read every map in a build. hog can delete a map
+// that uploads alone, so that read refuses a link. The `composed` read follows one, as a Hermes map
+// named on the command line can be a link.
+pub fn probe_map(path: &Path, composed: bool, map_only: bool) -> MapKind {
+    let parse = |bytes: Vec<u8>| serde_json::from_slice::<MapProbe>(&bytes).ok();
+    if let Some(executable) = map_only.then(|| executable_beside(path)).flatten() {
+        let probe = sources::read_source_file(path, MAX_READ_BYTES)
+            .ok()
+            .and_then(parse);
+        if let Some(probe) = probe {
+            if is_uploadable_alone(probe.debug_id.as_deref(), probe.composed) {
+                return MapKind {
+                    composed: false,
+                    executable: Some(executable),
+                };
+            }
+        }
+    }
+    let composed = composed
+        && sources::read_named_file(path, MAX_READ_BYTES)
+            .ok()
+            .and_then(parse)
+            .is_some_and(|probe| probe.composed);
     MapKind {
-        composed: probe.composed,
-        map_only: is_map_only(path, probe.debug_id.as_deref(), probe.composed),
+        composed,
+        executable: None,
     }
 }
 
@@ -745,7 +787,21 @@ pub fn find_sourcemap(
         }
     }
     candidates.push(source_path.with_added_extension("map"));
-    Ok(candidates.into_iter().find(|candidate| candidate.exists()))
+    Ok(candidates
+        .into_iter()
+        .find(|candidate| names_local_disk(candidate) && candidate.exists()))
+}
+
+// Only hog: on Windows a UNC path such as `\\host\share\a.map` is absolute, and asking whether it
+// exists signs in to that host with the user's NTLM credentials. Any JavaScript file in a build
+// names its own map, so a copied third-party script could send them anywhere.
+fn names_local_disk(path: &Path) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => {
+            matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        _ => true,
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -826,7 +882,21 @@ mod tests {
     // None means the probe never answered.
     fn probe(map: &Path) -> Option<bool> {
         let map = map.to_path_buf();
-        in_time(move || probe_map(&map).map_only)
+        in_time(move || probe_map(&map, false, true).executable.is_some())
+    }
+
+    #[test]
+    fn a_composed_hermes_map_named_through_a_link_is_still_composed() {
+        let folder = scratch();
+        fs::write(
+            folder.join("main.hbc.map"),
+            r#"{"version":3,"sources":["index.js"],"names":[],"mappings":"AAAA","x_hermes_function_offsets":{}}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(folder.join("main.hbc.map"), folder.join("link.map")).unwrap();
+
+        assert!(probe_map(&folder.join("link.map"), true, false).composed);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -978,8 +1048,13 @@ mod tests {
 
         let roots = std::slice::from_ref(&dist);
         assert!(matches!(
-            read_map_only(&dist.join("app.map"), roots),
+            read_map_only(&outside.join("app.map"), roots),
             Err(Unreadable::Outside(path)) if path == outside.join("app.map")
+        ));
+        // Resolving the link would open the file it names, which on Windows can be on a network share.
+        assert!(matches!(
+            read_map_only(&dist.join("app.map"), roots),
+            Err(Unreadable::Skipped(reason)) if reason.contains("symlink")
         ));
 
         fs::remove_file(dist.join("app.map")).unwrap();

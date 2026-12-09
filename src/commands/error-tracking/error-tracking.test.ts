@@ -20,6 +20,7 @@ import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/cor
 import { TelemetryBatch } from '@/core/telemetry'
 import { contentHash, SymbolDataType } from '@/error-tracking/container'
 import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING } from '@/error-tracking/run'
+import { MISSING_RELEASE_WARNING } from '@/error-tracking/session'
 import { deriveBaseName } from '@/error-tracking/symbols'
 import { Worker } from '@/error-tracking/worker'
 import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TEST_CREDENTIALS } from '@/testing'
@@ -511,16 +512,44 @@ describe('hog error-tracking upload', () => {
             header: compiledBunWindowsProgram(),
             skipped: [],
         },
+        {
+            platform: 'Linux, named on its own,',
+            executable: 'compiled/app',
+            map: 'compiled/app.map',
+            header: compiledBunProgram(),
+            selected: 'compiled/app',
+            skipped: [{ path: 'compiled/app', reason: expect.stringContaining('compiled/app.map') }],
+        },
+        {
+            platform: 'Windows (--outfile app), named on its own,',
+            executable: 'compiled/app.exe',
+            map: 'compiled/app.map',
+            header: compiledBunWindowsProgram(),
+            selected: 'compiled/app.exe',
+            skipped: [{ path: 'compiled/app.exe', reason: expect.stringContaining('compiled/app.map') }],
+        },
+        {
+            // The map is the Windows program's, so the native `app` beside it keeps its own upload.
+            platform: 'Windows (--outfile app) next to an unrelated native app',
+            executable: 'compiled/app.exe',
+            map: 'compiled/app.map',
+            header: compiledBunWindowsProgram(),
+            others: { 'compiled/app': ordinaryElfBinary() },
+            skipped: [{ path: 'compiled/app', reason: expect.stringContaining('no debug info') }],
+        },
     ])(
         'upload sends only the map next to a $platform Bun executable, under its debug ID, and --delete-after deletes only that map',
-        async ({ executable, map, header, skipped }) => {
+        async ({ executable, map, header, selected = 'compiled', others = {}, skipped }) => {
             // An old bundle's map: `app.js` is not the executable, so it stays skipped beside `app.exe`.
             const staleMap =
                 '{"version":3,"sources":["src/old.ts"],"sourcesContent":["export const old = 1"],"names":[],"mappings":"AAAA","debugId":"6C1D3A7F0E2B4C9864756E2164756E21"}'
             const folder = project({ [map]: BUN_COMPILED_MAP, 'compiled/app.js.map': staleMap })
             writeFileSync(join(folder, executable), new Uint8Array(header))
+            for (const [path, binary] of Object.entries(others)) {
+                writeFileSync(join(folder, path), new Uint8Array(binary))
+            }
 
-            const result = await runHog(['et', 'upload', 'compiled', '--delete-after'], {
+            const result = await runHog(['et', 'upload', selected, '--delete-after'], {
                 env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
                 cwd: folder,
                 useDisk: true,
@@ -539,6 +568,55 @@ describe('hog error-tracking upload', () => {
             expect(readFileSync(join(folder, executable))).toEqual(Buffer.from(header))
         }
     )
+
+    test('process binds the release it resolves to the map of a compiled Bun program, as to the bundles it injects', async () => {
+        const folder = project({ 'compiled/app.map': BUN_COMPILED_MAP, 'dist/a.js.map': MAP })
+        writeFileSync(join(folder, 'compiled/app'), compiledBunProgram())
+        writeFileSync(join(folder, 'dist/a.js'), 'a();\n//# sourceMappingURL=a.js.map\n')
+
+        const result = await runHog(
+            [
+                'et',
+                'process',
+                'compiled',
+                'dist',
+                '--release-mode',
+                'symbol-set',
+                '--release-name',
+                'app',
+                '--release-version',
+                '1.0',
+            ],
+            {
+                env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                respond: (url) => {
+                    if (url.includes('/error_tracking/releases/hash/')) {
+                        return { status: 404, body: { detail: 'Not found.' } }
+                    }
+                    if (url.includes('/error_tracking/releases')) {
+                        return { status: 201, body: CREATED_RELEASE }
+                    }
+                    if (url.endsWith('/bulk_check_upload')) {
+                        return { status: 200, body: { chunk_ids_to_upload: [] } }
+                    }
+                    return { status: 404, body: { detail: 'Not found.' } }
+                },
+            }
+        )
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        const check = result.requests.find((request) => request.url.endsWith('/bulk_check_upload'))
+        const { symbol_sets } = z
+            .object({
+                symbol_sets: z.array(z.looseObject({ chunk_id: z.string(), release_id: z.string().nullable() })),
+            })
+            .parse(check?.body)
+        expect(symbol_sets.map(({ chunk_id }) => chunk_id)).toContain(BUN_COMPILED_DEBUG_ID)
+        expect(symbol_sets.map(({ release_id }) => release_id)).toEqual([CREATED_RELEASE.id, CREATED_RELEASE.id])
+        expect(result.json(UploadOutput).warnings).not.toContain(MISSING_RELEASE_WARNING)
+    })
 
     // The smallest 64-bit ELF executable that hog-worker reads as a program `bun build --compile` wrote.
     function compiledBunProgram(): Buffer {
