@@ -335,7 +335,7 @@ A flag beats the environment variable, which beats `posthog.json`.
 | `--rate-limit <requests>` | `HOG_RATE_LIMIT`                   | `cli.rateLimit` | The most requests per minute. No limit by default                                                                                  |
 |                           | `HOG_DRY_RUN`                      |                 | Turns on `--dry-run` for every command that has one, and fails the commands that write without one                                 |
 
-`--host` and `HOG_HOST` override the host of every credential source. `host` in `posthog.json` never sends your credentials elsewhere: `hog auth login` uses it, and other commands stop when your credentials are for another host.
+`--host` and `HOG_HOST` override the host of every credential source. `host` in `posthog.json` only picks between the PostHog Cloud regions: `hog auth login` uses it, a key in `HOG_PERSONAL_API_KEY` without `HOG_HOST` goes to it, and other commands stop when your credentials are for another host.
 Commands that only read run as usual in a dry run, and `auth login` and `auth logout` fail.
 hog reads only the `HOG_` names. posthog-cli's `POSTHOG_CLI_` variables, `POSTHOG_HOME` and `POSTHOG_RELEASE_MODE` don't count.
 `HOG_NO_UPDATE_CHECK=1` and `cli.updateCheck: false` stop every update request except setup's. See [Updates](#updates).
@@ -493,7 +493,8 @@ hog uploads the same bytes and content hashes as posthog-cli, so either CLI can 
 hog doesn't read `~/.posthog/credentials.json`, the file `posthog-cli login` writes (`HOG_HOME` moves the folder). Run `hog auth migrate` once to move its key into hog's store.
 
 `--host` and `HOG_HOST` override the host from any of these.
-A `host` in `posthog.json` never sends a key to a host it wasn't made for.
+A key in `HOG_PERSONAL_API_KEY` or `--dotenv-file` without `HOG_HOST` goes to the PostHog Cloud region `posthog.json` names, or else to `https://us.i.posthog.com`.
+A self-hosted `host` in `posthog.json` never receives a key: a self-hosted PostHog needs `HOG_HOST`, and a command stops when `posthog.json` names one without it.
 
 ### Logins and projects
 

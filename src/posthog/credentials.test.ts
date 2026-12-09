@@ -75,6 +75,23 @@ describe('resolveCredentials', () => {
     })
 
     test.each([
+        ['posthog.json picks US Cloud for an env key without a host', US, US],
+        ['posthog.json picks EU Cloud for an env key without a host', EU, EU],
+        ['a self-hosted posthog.json host never receives an env key', 'https://config.example.com', 'host_mismatch'],
+    ])('%s', async (_name, configHost, expected) => {
+        const outcome = await resolveCredentials(fakeRuntime({ env: { HOG_PERSONAL_API_KEY: 'phx_env' } }), {
+            configHost: parseHost(configHost),
+            configProjectId: parseProjectId('7'),
+        }).catch((error: unknown) => (error instanceof HogError ? error.code : error))
+
+        expect(outcome).toEqual(
+            expected === 'host_mismatch'
+                ? expected
+                : expect.objectContaining({ key: expect.objectContaining({ host: expected }) })
+        )
+    })
+
+    test.each([
         ['nothing configured', {}, 'not_authenticated', {}, undefined],
         // `hog auth migrate` is the only command that reads posthog-cli's file.
         ["only posthog-cli's credentials file", {}, 'not_authenticated', { [LEGACY_CLI_FILE]: STORED }, undefined],

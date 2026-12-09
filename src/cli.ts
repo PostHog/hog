@@ -22,7 +22,7 @@ import {
 } from '@/core/command'
 import { complete, COMPLETE_ARG, formatCompletions } from '@/core/completion'
 import { findConfig, loadConfig } from '@/core/config'
-import { Context } from '@/core/context'
+import { configCredentialOptions, Context } from '@/core/context'
 import {
     errnoCode,
     EXIT_CANCELLED,
@@ -264,9 +264,14 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
                 telemetry.disable()
             }
             let ctx: Context | undefined
-            telemetry.credentials = () =>
+            // posthog.json decides where a key may go, as it does for the command. A command that runs
+            // on an invalid posthog.json, like `hog config check`, then sends telemetry without one.
+            telemetry.credentials = async () =>
                 ctx?.requestedCredentials ??
-                resolveCredentials({ ...runtime, writeStderr: () => {} }, { ...globals, envOnly: true })
+                resolveCredentials(
+                    { ...runtime, writeStderr: () => {} },
+                    { ...globals, envOnly: true, ...configCredentialOptions(await (config ?? loadConfig(runtime))) }
+                )
             const commandRuntime = networkRuntime(runtime, globals)
             const options = self.opts()
             // An empty value, often an unset shell variable, fails here instead of falling back to a

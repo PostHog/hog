@@ -14,7 +14,8 @@ import { fallbackHost, readSettings } from './settings'
 import { parsePersonalApiKey } from './tokens'
 import { exchangeWorkloadToken } from './workload'
 
-// posthog-cli falls back to this host when neither --host nor the credentials name one.
+// posthog-cli falls back to this host when neither --host nor the credentials name one. hog does
+// too, unless posthog.json names a PostHog Cloud region.
 export const DEFAULT_HOST = INGESTION_HOSTS.us
 
 export type Credentials = { key: AccessKey } & (
@@ -171,9 +172,9 @@ export function loginQuery(
 // then the OIDC token of a CI job that names a project, then what `hog auth login` stored. The global
 // host overrides the host a key in the environment or --dotenv-file carried. A stored login is kept
 // per host and project, and `chooseLogin` picks it from posthog.json, --host, HOG_HOST and
-// HOG_PROJECT_ID. posthog.json comes from the repository, so its host never redirects a key: it can
-// pick a stored login for that host, and otherwise only stops the command when the key belongs to
-// another host.
+// HOG_PROJECT_ID. posthog.json comes from the repository, so its host only picks between the PostHog
+// Cloud regions: it gives a key that names no host its region, as it does a CI job's token, it picks a
+// stored login for that host, and otherwise it stops the command when the key belongs to another host.
 export async function resolveCredentials(runtime: Runtime, options: CredentialOptions): Promise<Credentials> {
     return renewCredentials(runtime, await findCredentials(runtime, options))
 }
@@ -199,7 +200,9 @@ export async function findCredentials(runtime: Runtime, options: CredentialOptio
     }
     const keyFrom = (raw: RawCredentials): PersonalAPIKey => {
         const failure = { code: 'invalid_credentials' }
-        const host = options.host ?? (raw.host === undefined ? DEFAULT_HOST : parseHost(raw.host, failure))
+        const host =
+            options.host ??
+            (raw.host === undefined ? (cloudRegion(options.configHost) ?? DEFAULT_HOST) : parseHost(raw.host, failure))
         checkConfigHost(host)
         return new PersonalAPIKey({ host, projectId: raw.projectId, apiKey: parsePersonalApiKey(raw.apiKey, failure) })
     }

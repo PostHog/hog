@@ -47,6 +47,19 @@ function withoutWorkspace(properties: Record<string, unknown>): Record<string, u
     return Object.fromEntries(Object.entries(properties).filter(([key]) => !WORKSPACE_PROPERTIES.includes(key)))
 }
 
+// What posthog.json says about credentials: the host and project that pick a login, and the PostHog
+// Cloud region a key without a host goes to. Commands and telemetry both read it this way.
+export function configCredentialOptions(
+    loaded: LoadedConfig | undefined
+): Pick<CredentialOptions, 'configPath' | 'configHost' | 'configProjectId'> {
+    const projectId = loaded?.config.projectId
+    return {
+        configPath: loaded?.path,
+        configHost: loaded?.config.host,
+        configProjectId: projectId === undefined ? undefined : parseProjectId(projectId),
+    }
+}
+
 export class Context {
     private api?: PostHogApi
     private credentialsRequest?: Promise<Credentials>
@@ -270,15 +283,7 @@ export class Context {
     }
 
     private async credentialOptions(): Promise<CredentialOptions> {
-        const loaded = await this.config()
-        const projectId = loaded?.config.projectId
-
-        return {
-            ...this.globals,
-            configPath: loaded?.path,
-            configHost: loaded?.config.host,
-            configProjectId: projectId === undefined ? undefined : parseProjectId(projectId),
-        }
+        return { ...this.globals, ...configCredentialOptions(await this.config()) }
     }
 
     // Throws `not_authenticated` when there are none.

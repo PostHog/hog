@@ -115,6 +115,49 @@ describe('telemetry', () => {
 
     test.each([
         [
+            'an EU Cloud host in posthog.json gets the key',
+            ['commands'],
+            { host: 'https://eu.posthog.com' },
+            ['https://eu.posthog.com'],
+        ],
+        [
+            'a self-hosted host in posthog.json never gets the key',
+            ['commands'],
+            { host: 'https://posthog.corp.example' },
+            [],
+        ],
+        [
+            'hog config check, which runs on any posthog.json, reads it too',
+            ['config', 'check'],
+            { host: 'https://posthog.corp.example' },
+            [],
+        ],
+        ['an invalid posthog.json sends no key', ['config', 'check'], '{ "host": ', []],
+    ])(
+        'telemetry looks up who a key without HOG_HOST belongs to only where posthog.json allows: %s',
+        async (_name, argv, posthogJson, origins) => {
+            const { HOG_HOST: _, ...noHost } = AGENT
+            const respond = (url: string): { status: number; body: unknown } =>
+                url.endsWith('/api/users/@me/')
+                    ? { status: 200, body: { distinct_id: 'user-1', organization: { id: 'org-1' } } }
+                    : { status: 200, body: {} }
+
+            const result = await runHog(argv, {
+                ...ON,
+                env: noHost,
+                respond,
+                files: {
+                    '/work/posthog.json': typeof posthogJson === 'string' ? posthogJson : JSON.stringify(posthogJson),
+                },
+            })
+
+            const lookups = result.requests.map((request) => request.url).filter((url) => url !== TELEMETRY)
+            expect([...new Set(lookups.map((url) => new URL(url).origin))]).toEqual(origins)
+        }
+    )
+
+    test.each([
+        [
             'a GitHub-hosted job',
             { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' },
             'github-actions',
