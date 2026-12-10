@@ -34,6 +34,7 @@ export class SetupRun {
     readonly extraInstructions: string[] = []
     readonly context: SetupContext
     firstStep: StepId | undefined
+    leftOutRecording = false
     private productList?: Promise<Product[]>
 
     constructor(

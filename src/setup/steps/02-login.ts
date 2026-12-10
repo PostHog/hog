@@ -21,8 +21,9 @@ import { finishLogin } from '@/posthog/login/finish'
 import { loginFlow, saveLogin } from '@/posthog/login/flow'
 import type { OAuthLogin } from '@/posthog/oauth'
 
+import type { ProductId } from '../products'
 import type { Stop } from '../result'
-import { runNext, type SetupRun, type Step } from '../setup-run'
+import { completed, runNext, type SetupRun, type Step } from '../setup-run'
 import { SETUP_COMMAND, updateState, type SetupState } from '../state'
 
 function regionNote(host: Host, picked: SetupState['hostPicked'], named: boolean): string {
@@ -36,20 +37,24 @@ function regionNote(host: Host, picked: SetupState['hostPicked'], named: boolean
     return `This uses PostHog ${current.label} (${current.hint})${where}. If your account is on ${other.hint}, or your data has to stay in ${other.value === 'eu' ? 'the EU' : 'the US'}, don't open the link. Tell me instead, and I'll switch to ${other.label}.`
 }
 
-// The project step turns session recording on as soon as the login is approved, so the person reads this
-// before they approve.
 const RECORDING_NOTE =
     "This also turns on session recording, which records what people do in this app. If you don't want that, don't open the link. Tell me instead, and I'll leave it out."
 
 // `--products` needs at least one product, and product analytics is the one to pass when nothing else fits.
-function withoutRecording(run: SetupRun): string | undefined {
-    const { state } = run
-    if (state === undefined || state.adding !== undefined || !state.products.includes('session-replay')) {
-        return undefined
-    }
+function withoutReplay(picked: readonly ProductId[]): ProductId[] {
+    const others = picked.filter((id) => id !== 'session-replay')
+    return others.length > 0 ? others : ['product-analytics']
+}
 
-    const others = state.products.filter((id) => id !== 'session-replay')
-    return `${SETUP_COMMAND} --products ${(others.length > 0 ? others : ['product-analytics']).join(',')}`
+// The project step turns session recording on, so once it ran the login has nothing to say about it.
+function recordingPending(run: SetupRun): boolean {
+    return (run.state?.products.includes('session-replay') ?? false) && !completed(run, 'project')
+}
+
+function withoutRecording(run: SetupRun): string | undefined {
+    return recordingPending(run)
+        ? `${SETUP_COMMAND} --products ${withoutReplay(run.state?.products ?? []).join(',')}`
+        : undefined
 }
 
 function userMessage(url: string, code: string | null, project: string, region: string, recording: string): string {
@@ -113,15 +118,20 @@ function waitingStop(
     }
 }
 
-// Until the login is approved, `--products` replaces the products the purpose step stored, as when the person
-// doesn't want session recording. In a folder that is already set up, `--products` adds products instead.
-async function switchProducts(run: SetupRun): Promise<void> {
-    const { products } = run.input
-    if (products === undefined || run.state === undefined || run.state.adding !== undefined) {
+function sameProducts(a: readonly ProductId[], b: readonly ProductId[]): boolean {
+    return a.length === b.length && a.every((id) => b.includes(id))
+}
+
+// The person approves the message they were sent, and the agent may not send a new one. So only the command
+// that message gives changes the picked products, and no run puts session replay back.
+export async function leaveOutRecording(run: SetupRun): Promise<void> {
+    const kept = withoutReplay(run.state?.products ?? [])
+    if (!recordingPending(run) || !sameProducts(run.input.products ?? [], kept)) {
         return
     }
 
-    run.state = await updateState(run.ctx, run.scope, (state) => state && { ...state, products })
+    run.state = await updateState(run.ctx, run.scope, (state) => state && { ...state, products: kept })
+    run.leftOutRecording = true
 }
 
 async function switchRegion(run: SetupRun, named: boolean): Promise<void> {
@@ -198,7 +208,6 @@ export const login: Step = {
         const { ctx } = run
         const named = (await run.namedHost()) !== undefined
         await switchRegion(run, named)
-        await switchProducts(run)
         const { host, projectId } = await run.target()
         const region = regionNote(host, run.state?.hostPicked, named)
         const leaveOut = withoutRecording(run)
@@ -213,6 +222,12 @@ export const login: Step = {
                       'setup_login_needed',
                       `Run \`${SETUP_COMMAND}\` to get a login link for ${host}, then send the user the message it returns.`
                   )
+        }
+
+        // The person waits for the new message before approving, so this run returns it without waiting.
+        const waiting = run.leftOutRecording && !ctx.prompts ? await reusablePending(ctx.runtime, flow) : undefined
+        if (waiting) {
+            return waitingStop(pendingResult(flow, waiting), projectId, region, leaveOut)
         }
 
         refuseInCi(ctx, SETUP_COMMAND, CI_CREDENTIALS_HINT)

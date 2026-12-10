@@ -80,7 +80,7 @@ sequenceDiagram
 
 ## You with a coding agent
 
-The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. If it picks session replay, the login message says that setup turns on session recording, and you can say no before you approve. With telemetry on, it tells you the reason it passed, that hog sent it to PostHog, and how to turn telemetry off. You approve the login, and it tells you what else PostHog can do at the end of its turn.
+The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. If it picks session replay and you need to log in, the login message says that setup turns on session recording, and you can say no before you approve. With telemetry on, it tells you the reason it passed, that hog sent it to PostHog, and how to turn telemetry off. You approve the login, and it tells you what else PostHog can do at the end of its turn.
 
 ```mermaid
 sequenceDiagram

@@ -984,29 +984,31 @@ describe('hog setup', () => {
         expect(sent(after, '/add_product_intent/')).toEqual([])
     })
 
-    test('a folder set up with session replay that needs a new login adds a product and keeps the products it had', async () => {
-        const machine = world(setUpFolder())
-        machine.files[statePath('/work')] = JSON.stringify({
-            folder: '/work',
-            startedAt: 0,
-            reason: 'Watch signups',
-            products: ['product-analytics', 'session-replay'],
-            host: EU,
-            reads: [],
-            completed: STEP_IDS,
-        })
+    test.each([
+        ['adds a product to a folder set up with it', STEP_IDS, 'error-tracking'],
+        ['logs in again after the project step', ['purpose', 'login', 'project', 'agents-md'], 'product-analytics'],
+    ])(
+        'a setup that already turned session recording on neither mentions it nor drops it when it %s',
+        async (_name, completed, products) => {
+            const machine = world(setUpFolder())
+            const picked = ['product-analytics', 'session-replay']
+            machine.files[statePath('/work')] = JSON.stringify({
+                folder: '/work',
+                startedAt: 0,
+                reason: 'Watch signups',
+                products: picked,
+                host: EU,
+                reads: [],
+                completed,
+            })
 
-        const asked = await machine.run(['setup', '--products', 'error-tracking'])
-        await machine.run(['setup'])
-        const turnedOn = await machine.run(['setup'])
+            const result = await machine.run(['setup', '--products', products])
 
-        expect(asked.json()).toMatchObject({ step: 'login', code: 'setup_login_pending' })
-        expect((asked.json() as any).next.message).not.toContain('session recording')
-        expect(turnedOn.json()).toMatchObject({ status: 'connected' })
-        expect(readJson(machine.files[statePath('/work')] ?? '{}')).toMatchObject({
-            products: ['product-analytics', 'session-replay', 'error-tracking'],
-        })
-    })
+            expect(result.json()).toMatchObject({ step: 'login', code: 'setup_login_pending' })
+            expect((result.json() as any).next.message).not.toContain('session recording')
+            expect(readJson(machine.files[statePath('/work')] ?? '{}')).toMatchObject({ products: picked })
+        }
+    )
 
     test('a product whose ID differs from its PostHog key records that key and reads its skill', async () => {
         const machine = world(setUpFolder())
@@ -1206,12 +1208,14 @@ describe('hog setup', () => {
         async (_name, products, leaveOut) => {
             const machine = world()
             machine.login = 'pending'
+            const first = ['setup', '--reason', 'x', '--products', products]
 
-            const started = await machine.run(['setup', '--reason', 'x', '--products', products])
+            const started = await machine.run(first)
             const status = await machine.run(['setup', 'status'], { person: [] })
+            const other = await machine.run(['setup', '--products', 'error-tracking'])
             const switched = await machine.run(['setup', ...leaveOut.split(' ').slice(2)])
             machine.login = 'approved'
-            const loggedIn = await machine.run(['setup'])
+            const repeated = await machine.run(first)
 
             expect(started.json()).toMatchObject({
                 next: {
@@ -1221,9 +1225,14 @@ describe('hog setup', () => {
                 },
             })
             expect(status.stdout).toContain(`To leave it out, run ${leaveOut} before you approve.`)
+            expect((other.json() as any).next.message).toContain('This also turns on session recording')
+            expect(switched.elapsedMs).toBe(0)
+            expect(switched.json()).toMatchObject({
+                done: [{ step: 'purpose', summary: expect.not.stringContaining('Session replay') }],
+            })
             expect((switched.json() as any).next.message).not.toContain('session recording')
-            expect(loggedIn.json()).toMatchObject({ step: 'install' })
-            expect(sent(loggedIn, '/product_enablement/')).toEqual([])
+            expect(repeated.json()).toMatchObject({ step: 'install' })
+            expect(sent(repeated, '/product_enablement/')).toEqual([])
         }
     )
 

@@ -199,7 +199,7 @@ export default defineCommand({
         '`hog setup` guides you through setting up PostHog step by step. It does the current step and keeps going until a step needs you or your agent. Its output names that step and what to do before you run it again.',
         '`hog setup status` shows the current step and changes nothing.',
         "In a folder that is already set up, `--products` adds those products: hog logs in to the project in posthog.json if it needs to, turns them on, and gives their skills. It doesn't install PostHog again.",
-        'In a setup that is still running, `--products` replaces the picked products until the login is approved.',
+        'In a setup that is still running, `--products` only leaves out session recording, and only with the command the login message gives.',
         'The setup belongs to the folder of the closest posthog.json, or to this folder when there is none, so each app in a monorepo has its own.',
         'An agent works out the answers from the conversation and the code, and passes them as options. It passes `session-replay` only when the user asked for session replay. It runs `hog setup` again only when a step stops.',
     ].join('\n'),
