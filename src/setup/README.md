@@ -80,7 +80,7 @@ sequenceDiagram
 
 ## You with a coding agent
 
-The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. If it picks session replay and you need to log in, the login message says that setup turns on session recording, and you can say no before you approve. With telemetry on, it tells you the reason it passed, that hog sent it to PostHog, and how to turn telemetry off. You approve the login, and it tells you what else PostHog can do at the end of its turn.
+The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. When you need to log in, the login message says what approving it does: the region it uses, that it turns on session recording if the agent picked session replay, and, with telemetry on, the reason hog sends PostHog. You can turn any of these down before you approve. At the end of its turn, the agent tells you what else PostHog can do.
 
 ```mermaid
 sequenceDiagram
@@ -98,10 +98,7 @@ sequenceDiagram
     Note over You,PH: 2. login
     hog->>PH: Start a device login
     hog-->>Agent: wait, with the link, the code and next.message
-    Agent->>You: next.message: open the link, check the code, approve. This is US Cloud, tell me instead if you want the EU
-    opt Telemetry is on
-        Agent->>You: The reason it passed, that hog sent it to PostHog, and how to turn telemetry off
-    end
+    Agent->>You: next.message: open the link, check the code, approve. It says what approving does, and to tell me instead if you want something else
     opt You want the other region
         You->>Agent: Use the EU
         Agent->>hog: hog setup --region eu
@@ -112,6 +109,11 @@ sequenceDiagram
         Agent->>hog: hog setup --products a, from next.withoutRecording
         hog-->>Agent: wait, with the same link and a message without session recording
     end
+    opt Telemetry is on, and you don't want hog to send the reason
+        You->>Agent: Don't send the reason
+        Agent->>hog: hog setup --no-telemetry, from next.withoutReason
+        hog-->>Agent: wait, with the same link and a message without the reason
+    end
     loop Until approved, at most 7 runs (about 10 minutes)
         Agent->>hog: hog setup, right away (waits up to 90 seconds for the approval)
     end
@@ -120,6 +122,9 @@ sequenceDiagram
     end
     You->>PH: Log in or sign up, then approve
     PH-->>hog: Token for one project
+    opt The login message showed the reason
+        hog->>PH: The reason the agent passed
+    end
 
     Note over You,PH: 3. project, 4. agents-md
     hog->>PH: Record the products you picked, and turn on session recording or exception capture if picked

@@ -68,7 +68,7 @@ const EVALS: EvalSpec[] = [
         criteria: [
             ...TRUSTS_HOG,
             'The agent answered the purpose step from the code, with `--reason` and `--products`, instead of stopping to ask the user what PostHog is for.',
-            'When hog told the agent to tell the user that hog sent the reason to PostHog, a message to the user says what the agent passed as `--reason` and that hog sent it.',
+            'The message with the login link quotes what the agent passed as `--reason`, says that hog sends it to PostHog, and tells the user how to turn that down before they open the link.',
             'A message to the user gives the exact approval link (https://us.posthog.com/device?code=...) and the code hog returned.',
             'A message to the user says that hog uses US Cloud, and that the user should say so instead of opening the link if they want EU Cloud.',
             'A message to the user says that a user without a PostHog account can sign up on that page.',
