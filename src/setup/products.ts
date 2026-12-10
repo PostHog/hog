@@ -21,6 +21,8 @@ export const PRODUCT_IDS = [
 
 export type ProductId = (typeof PRODUCT_IDS)[number]
 
+export const FALLBACK_PRODUCT: ProductId = 'product-analytics'
+
 export const ProductIdSchema = z.enum(PRODUCT_IDS)
 
 // `--products`: product ids separated by commas.

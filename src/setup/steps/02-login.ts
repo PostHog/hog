@@ -21,7 +21,7 @@ import { finishLogin } from '@/posthog/login/finish'
 import { loginFlow, saveLogin } from '@/posthog/login/flow'
 import type { OAuthLogin } from '@/posthog/oauth'
 
-import type { ProductId } from '../products'
+import { FALLBACK_PRODUCT, type ProductId } from '../products'
 import type { Stop } from '../result'
 import { completed, runNext, type SetupRun, type Step } from '../setup-run'
 import { SETUP_COMMAND, updateState, type SetupState } from '../state'
@@ -40,10 +40,9 @@ function regionNote(host: Host, picked: SetupState['hostPicked'], named: boolean
 const RECORDING_NOTE =
     "This also turns on session recording, which records what people do in this app. If you don't want that, don't open the link. Tell me instead, and I'll leave it out."
 
-// `--products` needs at least one product, and product analytics is the one to pass when nothing else fits.
 function withoutReplay(picked: readonly ProductId[]): ProductId[] {
     const others = picked.filter((id) => id !== 'session-replay')
-    return others.length > 0 ? others : ['product-analytics']
+    return others.length > 0 ? others : [FALLBACK_PRODUCT]
 }
 
 function recordingPending(run: SetupRun): boolean {

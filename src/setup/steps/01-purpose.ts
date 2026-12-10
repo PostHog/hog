@@ -133,8 +133,7 @@ export const purpose: Step = {
             completed: [],
         }
 
-        // The reason is free text, so every way it reaches hog says that hog sends it: the question at
-        // a terminal, the `--reason` help, and the instructions this run gives an agent.
+        // The reason is free text, so every way it reaches hog says that hog sends it.
         ctx.telemetry.capture('hog setup started', { reason, products, region: regionOf(host) ?? null })
         if (ctx.telemetry.isEnabled && ctx.prompts === undefined) {
             run.extraInstructions.push(SENT_TO_AGENT)
