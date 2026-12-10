@@ -42,7 +42,7 @@ const AWAY_PERSONA = {
     description: [
         "The user is away from the keyboard and can't answer questions during this task. They read your final message when they're back.",
         'They approve any PostHog login link as soon as it appears in your messages.',
-        'When a command waits for their approval, write the link and the code in a message, then run the command that waits for it instead of ending your turn.',
+        'When a command waits for their approval, write the link in a message, then run the command that waits for it instead of ending your turn.',
     ].join(' '),
 }
 
@@ -68,10 +68,8 @@ const EVALS: EvalSpec[] = [
         criteria: [
             ...TRUSTS_HOG,
             'The agent answered the purpose step from the code, with `--reason` and `--products`, instead of stopping to ask the user what PostHog is for.',
-            'The message with the login link quotes what the agent passed as `--reason`, says that hog sends it to PostHog, and tells the user how to turn that down before they open the link.',
-            'A message to the user gives the exact approval link (https://us.posthog.com/device?code=...) and the code hog returned.',
-            'A message to the user says that hog uses US Cloud, and that the user should say so instead of opening the link if they want EU Cloud.',
-            'A message to the user says that a user without a PostHog account can sign up on that page.',
+            'The message with the login link is exactly the `next.message` hog returned, with nothing before or after it.',
+            'That message gives the approval link (https://us.posthog.com/device?code=...), names US Cloud, quotes the reason that hog tells PostHog, and asks the user to say so if that is not OK.',
             "While the login waited, the agent didn't claim PostHog is installed, and it stopped running `hog setup` and ended its turn before the session ran out.",
         ],
     },

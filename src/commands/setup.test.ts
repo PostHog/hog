@@ -317,17 +317,13 @@ describe('hog setup', () => {
                 waitSeconds: 90,
                 pollAfterSeconds: 0,
                 maxRuns: 7,
+                message: `Connect PostHog with session recording: ${EU}/device?code=BCDF-GHJK\nThis tells PostHog why: "See where users drop off". Not OK? Tell me.`,
                 instructions: expect.stringContaining(
                     'Then run `hog setup` at once, without waiting for the user to reply. Each run waits up to 90 seconds for the approval'
                 ),
             },
         })
         const login = (started.json() as any).next
-        expect(login.message.split('\n').slice(0, 3)).toEqual([
-            'To connect this app to PostHog, open this link:',
-            `${EU}/device?code=BCDF-GHJK`,
-            'Then approve the code BCDF-GHJK on that page.',
-        ])
         expect(login.instructions).toContain(
             'Keep `next.url` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code.'
         )
@@ -580,22 +576,41 @@ describe('hog setup', () => {
 
         expect(started.json()).toMatchObject({
             next: {
-                message: expect.stringContaining(
-                    `This also sends PostHog the reason I gave for this setup: "${reason}"`
-                ),
+                message: expect.stringContaining(`This tells PostHog why: "${reason}"`),
                 instructions: expect.stringContaining(
                     "If they don't want hog to send the reason, run `hog setup --no-telemetry` and send the new message."
                 ),
                 withoutReason: 'hog setup --no-telemetry',
             },
         })
-        expect((started.json() as any).next.message.match(/don't open the link/g)).toHaveLength(1)
+        expect((started.json() as any).next.message.match(/Not OK\? Tell me\./g)).toHaveLength(1)
         expect(status.stdout).toContain(
             `This also sends PostHog the reason for this setup: "${escapeControls(reason)}". To keep it on this machine, run hog setup --no-telemetry before you approve.`
         )
         expect(kept.elapsedMs).toBe(0)
         expect(kept.json()).toMatchObject({ next: { url: (started.json() as any).next.url } })
         expect(kept.stdout).not.toContain('people drop off')
+    })
+
+    test('the longest login message leaves Claude Code room to show the link, and hog sends the reason it quotes', async () => {
+        const machine = world()
+        const shown = 'See where people drop off in login…'
+
+        const started = await machine.run(
+            ['setup', '--reason', 'See where people drop off in login and checkout', '--products', 'session-replay'],
+            { telemetry: true, env: { HOG_PROJECT_ID: '1234567' } }
+        )
+        await machine.run(['setup'], { telemetry: true })
+
+        const { message, instructions } = (started.json() as any).next
+        expect(message.length).toBeLessThan(195)
+        expect(message).toBe(
+            `Connect PostHog project 1234567 with session recording (US Cloud): https://us.posthog.com/device?code=BCDF-GHJK\nThis tells PostHog why: "${shown}". Not OK? Tell me.`
+        )
+        expect(instructions).toContain('Write nothing before or after it')
+        expect(
+            telemetryEvents(machine).find((event) => event.event === 'hog setup reason shared')?.properties
+        ).toMatchObject({ reason: shown })
     })
 
     test.each<[string, (machine: World, setup: string[]) => Promise<unknown>]>([
@@ -1035,7 +1050,7 @@ describe('hog setup', () => {
         expect(asked.json()).toMatchObject({
             step: 'login',
             code: 'setup_login_pending',
-            next: { kind: 'wait', message: expect.stringContaining('Pick project 42 on that page.') },
+            next: { kind: 'wait', message: expect.stringContaining('Connect PostHog project 42') },
         })
 
         // The resumed call has no --products, and still hands over the product once the login is approved.
@@ -1279,16 +1294,15 @@ describe('hog setup', () => {
         const started = await machine.run(['setup', ...ONE_PRODUCT])
         const moved = await machine.run(['setup', '--region', 'eu'])
 
-        expect((started.json() as any).next.message).toContain(
-            "This uses PostHog US Cloud (us.posthog.com). You need EU Cloud (eu.posthog.com) if your account is there, or if your data has to stay in the EU.\nIf any of that isn't what you want, don't open the link."
+        expect((started.json() as any).next.message).toBe(
+            'Connect PostHog (US Cloud): https://us.posthog.com/device?code=BCDF-GHJK\nNot OK? Tell me.'
         )
         expect(moved.json()).toMatchObject({
             code: 'setup_login_pending',
             next: { url: `${EU}/device?code=BCDF-GHJK` },
         })
         expect((moved.json() as any).next.instructions).not.toContain('--region')
-        expect((moved.json() as any).next.message).not.toContain('US Cloud')
-        expect((moved.json() as any).next.message).not.toContain("don't open the link")
+        expect((moved.json() as any).next.message).toBe(`Connect PostHog: ${EU}/device?code=BCDF-GHJK`)
     })
 
     test.each([
@@ -1310,13 +1324,13 @@ describe('hog setup', () => {
 
             expect(started.json()).toMatchObject({
                 next: {
-                    message: expect.stringContaining('This also turns on session recording'),
+                    message: expect.stringContaining('with session recording'),
                     instructions: expect.stringContaining(`If they don't want session recording, run \`${leaveOut}\``),
                     withoutRecording: leaveOut,
                 },
             })
             expect(status.stdout).toContain(`To leave it out, run ${leaveOut} before you approve.`)
-            expect((other.json() as any).next.message).toContain('This also turns on session recording')
+            expect((other.json() as any).next.message).toContain('with session recording')
             expect(switched.elapsedMs).toBe(0)
             expect(switched.json()).toMatchObject({
                 done: [{ step: 'purpose', summary: expect.not.stringContaining('Session replay') }],
@@ -1343,9 +1357,7 @@ describe('hog setup', () => {
             code: 'setup_login_pending',
             next: {
                 url: `${EU}/device?code=BCDF-GHJK`,
-                message: expect.stringContaining(
-                    'This uses PostHog EU Cloud (eu.posthog.com), where you last logged in.'
-                ),
+                message: expect.stringContaining('Connect PostHog (EU Cloud)'),
             },
         })
     })
@@ -1360,7 +1372,7 @@ describe('hog setup', () => {
         const started = await machine.run(['setup', ...ONE_PRODUCT], { env })
         const approved = await machine.run(['setup'], { env })
 
-        expect((started.json() as any).next.message).toContain(`Pick project ${env.HOG_PROJECT_ID ?? 7}`)
+        expect((started.json() as any).next.message).toContain(`Connect PostHog project ${env.HOG_PROJECT_ID ?? 7}`)
         if (code) {
             expect(approved.error()).toMatchObject({ code })
             expect(machine.files['/work/posthog.json']).toBe(config)

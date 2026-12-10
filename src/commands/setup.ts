@@ -8,6 +8,7 @@ import { parseOrThrow, type ParseFailure } from '@/core/schema'
 import { plural } from '@/core/text'
 import { REGION_IDS } from '@/posthog/host'
 import { PRODUCT_IDS, ProductListSchema } from '@/setup/products'
+import { AGENT_REASON_LENGTH } from '@/setup/reason'
 import type { NextAction, SetupResult } from '@/setup/result'
 
 const Reason = z
@@ -23,8 +24,7 @@ const OPTIONS = {
         type: 'string',
         placeholder: 'text',
         parse: (raw: string, failure: ParseFailure) => parseOrThrow(Reason, raw, failure),
-        description:
-            'What the project uses PostHog for, from the conversation or the code. hog sends it to PostHog unless telemetry is off',
+        description: `What the project uses PostHog for, from the conversation or the code. hog sends it to PostHog unless telemetry is off, and cuts an agent's reason to ${AGENT_REASON_LENGTH} characters`,
     },
     products: {
         type: 'string',

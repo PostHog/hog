@@ -3,6 +3,7 @@ import { REGION_CHOICES, REGIONS, regionOf, type Host, type RegionId } from '@/p
 import { fallbackHost, readSettings } from '@/posthog/settings'
 
 import { PRODUCT_IDS, productLabel, type ProductId } from '../products'
+import { AGENT_REASON_LENGTH, shortenReason } from '../reason'
 import type { SetupInput } from '../result'
 import type { SetupRun, Step } from '../setup-run'
 import { SETUP_COMMAND } from '../state'
@@ -16,7 +17,8 @@ const KEPT_NOTICE = 'Your answer stays on this machine.'
 function instructions(region: string): string {
     return [
         "Don't ask the user what PostHog is for. Work it out from the conversation and the code.",
-        `Run \`${COMMAND}\` with a short reason and the matching products in \`context.products\`.`,
+        `Run \`${COMMAND}\` with the matching products in \`context.products\`.`,
+        `Write the reason in at most ${AGENT_REASON_LENGTH} characters, about 6 words. hog cuts a longer reason.`,
         'If nothing points to a product, pass `--products product-analytics`.',
         'Session replay records what everyone who uses the app does, so pass `session-replay` only when the user asked for it.',
         'Otherwise leave it out, because the message at the end of setup offers it.',
@@ -125,7 +127,7 @@ export const purpose: Step = {
         run.state = {
             folder: run.scope.folder,
             startedAt: ctx.runtime.now(),
-            reason,
+            reason: fromAgent ? shortenReason(reason) : reason,
             products,
             host,
             hostPicked,

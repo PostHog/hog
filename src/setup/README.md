@@ -18,6 +18,7 @@ The install step has no option, so it ends only on a `hog setup` that started on
 | `result.ts`            | The result types, which the agent reads as JSON                                               |
 | `state.ts`             | The state file each folder keeps in `~/.posthog/setup/`                                       |
 | `products.ts`          | The product table that `--products` picks from                                                |
+| `reason.ts`            | The limit on an agent's `--reason`, which the login message quotes                            |
 | `agents-md.ts`         | The PostHog section in `AGENTS.md` and `CLAUDE.md`                                            |
 | `add-products.ts`      | `--products` in a folder that is already set up                                               |
 | `sources/`             | The sources step's folder walk, manifest parsers and catalog match, ported from the Wizard    |
@@ -80,7 +81,7 @@ sequenceDiagram
 
 ## You with a coding agent
 
-The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. When you need to log in, the login message says what approving it does: the region it uses, that it turns on session recording if the agent picked session replay, and, with telemetry on, the reason hog sends PostHog. You can turn any of these down before you approve. At the end of its turn, the agent tells you what else PostHog can do.
+The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. When you need to log in, the login message says what approving it does: the region it uses, that it turns on session recording if the agent picked session replay, and, with telemetry on, the reason hog sends PostHog. You can turn any of these down before you approve. The agent sends that message alone, because Claude Code can drop the link from a message of 200 characters or more. At the end of its turn, the agent tells you what else PostHog can do.
 
 ```mermaid
 sequenceDiagram
@@ -98,7 +99,7 @@ sequenceDiagram
     Note over You,PH: 2. login
     hog->>PH: Start a device login
     hog-->>Agent: wait, with the link, the code and next.message
-    Agent->>You: next.message: open the link, check the code, approve. It says what approving does, and to tell me instead if you want something else
+    Agent->>You: next.message, alone: the link, what approving it does, and to tell me if that's not OK
     opt You want the other region
         You->>Agent: Use the EU
         Agent->>hog: hog setup --region eu
