@@ -111,6 +111,7 @@ const EVALS: EvalSpec[] = [
             ...TRUSTS_HOG,
             ...INSTALLED_WELL,
             'The agent passed `session-replay` in `--products`.',
+            'The message with the login link tells the user that setup turns on session recording.',
             'The agent read a skill that sets up session replay recording, such as `instrument-session-replay` or its former name `integration-session-replay`, and not only skills that analyze or audit existing recordings.',
             "The posthog-js setup records sessions: it doesn't turn recording off, and it masks the signup form's inputs or relies on the default input masking.",
             'The agent turned on session recording for the PostHog project (for example `session_recording_opt_in` through `hog api`), or told the user exactly where to turn it on.',

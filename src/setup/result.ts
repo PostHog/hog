@@ -34,6 +34,8 @@ export type NextAction =
           maxRuns: number
           message: string
           instructions: string
+          // Set when approving the login also turns on session recording: the command that leaves it out.
+          withoutRecording?: string
       }
     // `message` is the wrap-up to send the person as it is, on the call that finishes setup for an agent.
     | { kind: 'done'; instructions: string; message?: string }

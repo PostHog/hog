@@ -36,7 +36,23 @@ function regionNote(host: Host, picked: SetupState['hostPicked'], named: boolean
     return `This uses PostHog ${current.label} (${current.hint})${where}. If your account is on ${other.hint}, or your data has to stay in ${other.value === 'eu' ? 'the EU' : 'the US'}, don't open the link. Tell me instead, and I'll switch to ${other.label}.`
 }
 
-function userMessage(url: string, code: string | null, project: string, region: string): string {
+// The project step turns session recording on as soon as the login is approved, so the person reads this
+// before they approve.
+const RECORDING_NOTE =
+    "This also turns on session recording, which records what people do in this app. If you don't want that, don't open the link. Tell me instead, and I'll leave it out."
+
+// `--products` needs at least one product, and product analytics is the one to pass when nothing else fits.
+function withoutRecording(run: SetupRun): string | undefined {
+    const { state } = run
+    if (state === undefined || state.adding !== undefined || !state.products.includes('session-replay')) {
+        return undefined
+    }
+
+    const others = state.products.filter((id) => id !== 'session-replay')
+    return `${SETUP_COMMAND} --products ${(others.length > 0 ? others : ['product-analytics']).join(',')}`
+}
+
+function userMessage(url: string, code: string | null, project: string, region: string, recording: string): string {
     return [
         'To connect this app to PostHog, open this link:',
         url,
@@ -44,6 +60,7 @@ function userMessage(url: string, code: string | null, project: string, region: 
         "If you don't have a PostHog account yet, you can sign up on that page first.",
         project,
         region,
+        recording,
         "I'll carry on as soon as you approve it.",
     ]
         .filter(Boolean)
@@ -62,11 +79,19 @@ const AGENT_MAX_RUNS = Math.ceil((KEEP_WAITING_MINUTES * 60) / AGENT_WAIT_SECOND
 // Stopping a run before it stores the tokens of its last poll loses a login PostHog already issued.
 const AGENT_RUN_SECONDS = (AGENT_WAIT_MS + POLL_TIMEOUT_MS + KEYCHAIN_TIMEOUT_MS) / 1000
 
-function waitingStop(pending: PendingResult, projectId: ProjectId | undefined, region: string): Stop {
+function waitingStop(
+    pending: PendingResult,
+    projectId: ProjectId | undefined,
+    region: string,
+    leaveOutCommand: string | undefined
+): Stop {
     const { url, code, expiresAt, next } = pending
     const project = projectId === undefined ? '' : `Pick project ${projectId} on that page.`
     const switchTo = region
         ? ` If they ask for the other region, run \`${SETUP_COMMAND} --region <us|eu>\` and send the new message.`
+        : ''
+    const leaveOut = leaveOutCommand
+        ? ` If they don't want session recording, run \`${leaveOutCommand}\` and send the new message.`
         : ''
 
     return {
@@ -81,10 +106,22 @@ function waitingStop(pending: PendingResult, projectId: ProjectId | undefined, r
             maxRunSeconds: AGENT_RUN_SECONDS,
             pollAfterSeconds: 0,
             maxRuns: AGENT_MAX_RUNS,
-            message: userMessage(url, code, project, region),
-            instructions: `Send the user \`next.message\` as it is, in a message they see now. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${switchTo}`,
+            message: userMessage(url, code, project, region, leaveOutCommand ? RECORDING_NOTE : ''),
+            instructions: `Send the user \`next.message\` as it is, in a message they see now. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${switchTo}${leaveOut}`,
+            withoutRecording: leaveOutCommand,
         },
     }
+}
+
+// Until the login is approved, `--products` replaces the products the purpose step stored, as when the person
+// doesn't want session recording. In a folder that is already set up, `--products` adds products instead.
+async function switchProducts(run: SetupRun): Promise<void> {
+    const { products } = run.input
+    if (products === undefined || run.state === undefined || run.state.adding !== undefined) {
+        return
+    }
+
+    run.state = await updateState(run.ctx, run.scope, (state) => state && { ...state, products })
 }
 
 async function switchRegion(run: SetupRun, named: boolean): Promise<void> {
@@ -161,15 +198,17 @@ export const login: Step = {
         const { ctx } = run
         const named = (await run.namedHost()) !== undefined
         await switchRegion(run, named)
+        await switchProducts(run)
         const { host, projectId } = await run.target()
         const region = regionNote(host, run.state?.hostPicked, named)
+        const leaveOut = withoutRecording(run)
         const identity = { command: SETUP_COMMAND, resume: SETUP_COMMAND, pendingName: run.scope.pendingName }
         const flow = loginFlow(ctx.runtime, host, LOGIN_SCOPES, { identity })
 
         if (!run.input.next) {
             const pending = await reusablePending(ctx.runtime, flow)
             return pending
-                ? waitingStop(pendingResult(flow, pending), projectId, region)
+                ? waitingStop(pendingResult(flow, pending), projectId, region, leaveOut)
                 : runNext(
                       'setup_login_needed',
                       `Run \`${SETUP_COMMAND}\` to get a login link for ${host}, then send the user the message it returns.`
@@ -179,7 +218,7 @@ export const login: Step = {
         refuseInCi(ctx, SETUP_COMMAND, CI_CREDENTIALS_HINT)
         const approval = await approve(ctx, flow)
         if (approval.status === 'pending') {
-            return waitingStop(approval, projectId, region)
+            return waitingStop(approval, projectId, region, leaveOut)
         }
 
         await checkProject(run, approval.value, projectId)

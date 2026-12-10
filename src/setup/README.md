@@ -80,7 +80,7 @@ sequenceDiagram
 
 ## You with a coding agent
 
-The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. With telemetry on, it tells you the reason it passed, that hog sent it to PostHog, and how to turn telemetry off. You approve the login, and it tells you what else PostHog can do at the end of its turn.
+The agent runs every command. It works out what PostHog is for from your conversation and code, and picks session replay only when you ask for it. If it picks session replay, the login message says that setup turns on session recording, and you can say no before you approve. With telemetry on, it tells you the reason it passed, that hog sent it to PostHog, and how to turn telemetry off. You approve the login, and it tells you what else PostHog can do at the end of its turn.
 
 ```mermaid
 sequenceDiagram
@@ -106,6 +106,11 @@ sequenceDiagram
         You->>Agent: Use the EU
         Agent->>hog: hog setup --region eu
         hog-->>Agent: wait, with a new link and code
+    end
+    opt Session replay is picked, and you don't want session recording
+        You->>Agent: Leave session replay out
+        Agent->>hog: hog setup --products a, from next.withoutRecording
+        hog-->>Agent: wait, with the same link and a message without session recording
     end
     loop Until approved, at most 7 runs (about 10 minutes)
         Agent->>hog: hog setup, right away (waits up to 90 seconds for the approval)

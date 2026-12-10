@@ -984,6 +984,30 @@ describe('hog setup', () => {
         expect(sent(after, '/add_product_intent/')).toEqual([])
     })
 
+    test('a folder set up with session replay that needs a new login adds a product and keeps the products it had', async () => {
+        const machine = world(setUpFolder())
+        machine.files[statePath('/work')] = JSON.stringify({
+            folder: '/work',
+            startedAt: 0,
+            reason: 'Watch signups',
+            products: ['product-analytics', 'session-replay'],
+            host: EU,
+            reads: [],
+            completed: STEP_IDS,
+        })
+
+        const asked = await machine.run(['setup', '--products', 'error-tracking'])
+        await machine.run(['setup'])
+        const turnedOn = await machine.run(['setup'])
+
+        expect(asked.json()).toMatchObject({ step: 'login', code: 'setup_login_pending' })
+        expect((asked.json() as any).next.message).not.toContain('session recording')
+        expect(turnedOn.json()).toMatchObject({ status: 'connected' })
+        expect(readJson(machine.files[statePath('/work')] ?? '{}')).toMatchObject({
+            products: ['product-analytics', 'session-replay', 'error-tracking'],
+        })
+    })
+
     test('a product whose ID differs from its PostHog key records that key and reads its skill', async () => {
         const machine = world(setUpFolder())
         await machine.run(['setup', '--products', 'ai-observability,warehouse'])
@@ -1173,6 +1197,35 @@ describe('hog setup', () => {
         expect((moved.json() as any).next.instructions).not.toContain('--region')
         expect((moved.json() as any).next.message).not.toContain('US Cloud')
     })
+
+    test.each([
+        ['with another product', 'session-replay,feature-flags', 'hog setup --products feature-flags'],
+        ['alone', 'session-replay', 'hog setup --products product-analytics'],
+    ])(
+        'the login message says setup turns on session recording, and the command it gives leaves it out, with session-replay %s',
+        async (_name, products, leaveOut) => {
+            const machine = world()
+            machine.login = 'pending'
+
+            const started = await machine.run(['setup', '--reason', 'x', '--products', products])
+            const status = await machine.run(['setup', 'status'], { person: [] })
+            const switched = await machine.run(['setup', ...leaveOut.split(' ').slice(2)])
+            machine.login = 'approved'
+            const loggedIn = await machine.run(['setup'])
+
+            expect(started.json()).toMatchObject({
+                next: {
+                    message: expect.stringContaining('This also turns on session recording'),
+                    instructions: expect.stringContaining(`If they don't want session recording, run \`${leaveOut}\``),
+                    withoutRecording: leaveOut,
+                },
+            })
+            expect(status.stdout).toContain(`To leave it out, run ${leaveOut} before you approve.`)
+            expect((switched.json() as any).next.message).not.toContain('session recording')
+            expect(loggedIn.json()).toMatchObject({ step: 'install' })
+            expect(sent(loggedIn, '/product_enablement/')).toEqual([])
+        }
+    )
 
     test('a folder set up after an earlier login logs in to that region first', async () => {
         const machine = world({}, '/repo/web')
