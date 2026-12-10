@@ -18,6 +18,8 @@ export interface Identity {
     distinctId?: string
     organization?: string
     project?: string
+    // The numeric project id. Flags that target projects match it as the project group's `id` property.
+    projectId?: string
 }
 
 const CachedIdentitySchema = z.object({
@@ -25,6 +27,8 @@ const CachedIdentitySchema = z.object({
     distinctId: z.string().optional(),
     organization: z.string().optional(),
     project: z.string().optional(),
+    // Null records a lookup that found no project id, so hog does not ask again on every run.
+    projectId: z.string().nullable().optional(),
 })
 
 // Only PostHog Cloud users exist in PostHog's own project.
@@ -78,7 +82,7 @@ export async function openLoginCache<T extends { checkedAt: number }>(
 // that field.
 const Text = z.string().min(1).optional().catch(undefined)
 const IdentityUser = z.object({ distinct_id: Text, organization: z.object({ id: Text }).optional().catch(undefined) })
-const IdentityProject = z.object({ organization: Text, uuid: Text })
+const IdentityProject = z.object({ id: z.number().int().optional().catch(undefined), organization: Text, uuid: Text })
 
 // Looks the user up once per key and keeps the answer for 30 days, or a day when PostHog had
 // none, so most runs send no extra request. A key without the scopes stays anonymous. An
@@ -94,15 +98,17 @@ export async function cloudIdentity(
     const cache = await openLoginCache(runtime, IDENTITY_FILE, CachedIdentitySchema, key)
     const cached = cache?.entry
     const now = runtime.now()
-    if (cached && now - cached.checkedAt < (cached.distinctId ? 30 : 1) * DAY_MS) {
-        return cached
+    // An entry with a project but no `projectId` predates that field, so it is looked up again.
+    const complete = !cached?.project || cached.projectId !== undefined
+    if (cached && complete && now - cached.checkedAt < (cached.distinctId ? 30 : 1) * DAY_MS) {
+        return { ...cached, projectId: cached.projectId ?? undefined }
     }
     const { identity, answered } = await lookup(runtime, key, signal)
     if (signal?.aborted) {
         return undefined
     }
     if (answered) {
-        await cache?.save({ ...identity, checkedAt: now }, 30 * DAY_MS)
+        await cache?.save({ ...identity, projectId: identity.projectId ?? null, checkedAt: now }, 30 * DAY_MS)
     }
     return identity
 }
@@ -140,6 +146,7 @@ async function lookup(
             distinctId: user?.distinct_id,
             organization: project?.organization ?? user?.organization?.id,
             project: project?.uuid,
+            projectId: project?.id === undefined ? undefined : String(project.id),
         },
         answered,
     }

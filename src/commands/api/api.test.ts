@@ -958,7 +958,7 @@ describe('hog api feature flags', () => {
                 return me
             }
             if (url === 'https://us.posthog.com/api/projects/7/') {
-                return { status: 200, body: { organization: 'org-1', uuid: 'project-1' } }
+                return { status: 200, body: { id: 7, organization: 'org-1', uuid: 'project-1' } }
             }
             return { status: 404, body: {} }
         }
@@ -1015,6 +1015,7 @@ describe('hog api feature flags', () => {
                     token: 'phc_test',
                     distinct_id: 'user-1',
                     groups: { organization: 'org-1', project: 'project-1' },
+                    group_properties: { organization: { id: 'org-1' }, project: { id: '7' } },
                     flag_keys_to_evaluate: ['gated-flag'],
                     evaluation_runtime: 'server',
                     geoip_disable: true,

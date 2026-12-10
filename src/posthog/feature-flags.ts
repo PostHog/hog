@@ -162,6 +162,10 @@ async function request(
             token,
             distinct_id: identity.distinctId,
             groups: { organization: identity.organization, project: identity.project },
+            group_properties: {
+                ...(identity.organization ? { organization: { id: identity.organization } } : {}),
+                ...(identity.projectId ? { project: { id: identity.projectId } } : {}),
+            },
             flag_keys_to_evaluate: keys,
             evaluation_runtime: 'server',
             geoip_disable: true,
