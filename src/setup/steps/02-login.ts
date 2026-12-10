@@ -61,9 +61,12 @@ function reasonPending(run: SetupRun): boolean {
     return run.state?.reasonNotice !== undefined && !completed(run, 'project')
 }
 
-// On one line, so it stays inside the quotes the login message puts it in.
+function onOneLine(text: string): string {
+    return text.replaceAll(/\s+/g, ' ')
+}
+
 function unsentReason(run: SetupRun): string | undefined {
-    return reasonPending(run) && run.ctx.telemetry.isEnabled ? run.state?.reason.replaceAll(/\s+/g, ' ') : undefined
+    return run.state && reasonPending(run) && run.ctx.telemetry.isEnabled ? onOneLine(run.state.reason) : undefined
 }
 
 function userMessage(url: string, code: string | null, project: string, notes: readonly string[]): string {

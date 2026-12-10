@@ -36,7 +36,6 @@ export type NextAction =
           instructions: string
           // Set when approving the login also turns on session recording: the command that leaves it out.
           withoutRecording?: string
-          // Set when approving the login also sends PostHog this reason, with the command that keeps it here.
           sendsReason?: string
           withoutReason?: string
       }

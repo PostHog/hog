@@ -689,7 +689,7 @@ describe('hog setup', () => {
         expect(finished.exitCode).toBe(EXIT_SUCCESS)
         expect(finished.stdout).toContain('PostHog is set up')
         expect(finished.stdout).toContain("Connect PostHog's MCP server to your agent with hog mcp add --agent <name>")
-        // Telemetry is off for this run, so PostHog gets neither the scan nor the kinds setup found, and the
+        // Telemetry is off here, so PostHog gets neither the scan nor the kinds setup found, and the
         // links go to the new-source page.
         expect(finished.stdout).toContain(
             'Tools in this app whose data PostHog can import. Open a link to connect one:\n  Stripe: https://us.posthog.com/project/42/data-warehouse/new-source?kind=Stripe'
