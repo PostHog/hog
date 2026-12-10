@@ -46,7 +46,6 @@ function withoutReplay(picked: readonly ProductId[]): ProductId[] {
     return others.length > 0 ? others : ['product-analytics']
 }
 
-// The project step turns session recording on, so once it ran the login has nothing to say about it.
 function recordingPending(run: SetupRun): boolean {
     return (run.state?.products.includes('session-replay') ?? false) && !completed(run, 'project')
 }
@@ -224,7 +223,6 @@ export const login: Step = {
                   )
         }
 
-        // The person waits for the new message before approving, so this run returns it without waiting.
         const waiting = run.leftOutRecording && !ctx.prompts ? await reusablePending(ctx.runtime, flow) : undefined
         if (waiting) {
             return waitingStop(pendingResult(flow, waiting), projectId, region, leaveOut)
