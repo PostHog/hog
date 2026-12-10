@@ -5,10 +5,11 @@ import { join } from 'node:path'
 const REPOSITORY = join(import.meta.dir, '..', '..', '..')
 const EXACT = '='
 
-// posthog-cli is frozen and never gains JVM bundles, so hog-worker pins a newer posthog-symbol-data
-// than posthog-cli resolves. The container goldens in hog/worker/src/parity.rs still hold the other
-// symbol set types to posthog-cli's bytes.
-const NEWER_THAN_POSTHOG_CLI = new Set(['posthog-symbol-data'])
+// posthog-cli is frozen, so hog-worker pins newer versions of these crates than posthog-cli resolves:
+// posthog-symbol-data because only 0.6.0 writes JVM bundles, and libz-sys for the zlib fix in
+// RUSTSEC-2026-0544. The container goldens in hog/worker/src/parity.rs still hold the symbol sets
+// posthog-cli writes to its bytes.
+const NEWER_THAN_POSTHOG_CLI = new Set(['libz-sys', 'posthog-symbol-data'])
 
 interface Manifest {
     dependencies: Record<string, string | { version?: string }>
