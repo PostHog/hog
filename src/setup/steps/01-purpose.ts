@@ -120,8 +120,7 @@ export const purpose: Step = {
         const host = named ?? (region === undefined ? lastLogin : REGIONS[region]) ?? REGIONS.us
         const hostPicked =
             named !== undefined || region !== undefined ? undefined : lastLogin === undefined ? 'default' : 'last_login'
-        // A person who types the reason reads that hog sends it. An agent's reason waits for a login message
-        // that shows it to the person.
+        // The prompt tells a person that hog sends the reason. An agent's waits for a login message that shows it.
         const fromAgent = ctx.prompts === undefined
         run.state = {
             folder: run.scope.folder,

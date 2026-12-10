@@ -158,7 +158,7 @@ export async function applyDeclines(run: SetupRun): Promise<void> {
                 ...(noReason ? { reasonNotice: undefined } : {}),
             }
     )
-    run.declined = true
+    run.loginMessageChanged = true
 }
 
 // Changes the state on disk, so a person who turned the reason down while this run waited keeps it here.
@@ -172,8 +172,7 @@ async function markReasonShown(run: SetupRun): Promise<void> {
     )
 }
 
-// Sends the reason once. A person at a terminal approves a link that doesn't show an agent's reason, so
-// their login doesn't send it.
+// A person at a terminal approves a link that doesn't show an agent's reason, so their login doesn't send it.
 async function sendReason(run: SetupRun): Promise<void> {
     const reason = unsentReason(run)
     if (reason === undefined || run.state?.reasonNotice !== 'shown' || run.ctx.prompts) {
@@ -274,7 +273,7 @@ export const login: Step = {
         }
 
         refuseInCi(ctx, SETUP_COMMAND, CI_CREDENTIALS_HINT)
-        const waiting = run.declined && !ctx.prompts ? await reusablePending(ctx.runtime, flow) : undefined
+        const waiting = run.loginMessageChanged && !ctx.prompts ? await reusablePending(ctx.runtime, flow) : undefined
         const approval = waiting ? pendingResult(flow, waiting) : await approve(ctx, flow)
         if (approval.status === 'pending') {
             await markReasonShown(run)

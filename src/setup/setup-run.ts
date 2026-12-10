@@ -33,8 +33,7 @@ export class SetupRun {
     readonly done: DoneStep[] = []
     readonly context: SetupContext
     firstStep: StepId | undefined
-    // The person turned something in the login message down on this run.
-    declined = false
+    loginMessageChanged = false
     private productList?: Promise<Product[]>
 
     constructor(
