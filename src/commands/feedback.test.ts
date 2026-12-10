@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { runHog, type HogRun } from '@/testing'
+import { runHog, telemetryReply, type HogRun } from '@/testing'
 
-const TELEMETRY = 'https://us.i.posthog.com/batch/'
+const TELEMETRY = 'https://us.i.posthog.com/i/v1/analytics/events'
 const ON = { telemetryToken: 'phc_test' }
 const AGENT = { CLAUDECODE: '1' }
 
@@ -27,7 +27,7 @@ describe('hog feedback', () => {
                 '--suggestion',
                 'Wrap long values',
             ],
-            { ...ON, env: AGENT, respond: () => ({ status: 200, body: {} }) }
+            { ...ON, env: AGENT, respond: (_url, body) => telemetryReply(body) }
         )
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
@@ -61,7 +61,7 @@ describe('hog feedback', () => {
         const result = await runHog(['feedback', 'The skills list is useful', '--no-telemetry'], {
             ...ON,
             env: AGENT,
-            respond: () => ({ status: 200, body: {} }),
+            respond: (_url, body) => telemetryReply(body),
         })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
@@ -80,7 +80,7 @@ describe('hog feedback', () => {
             ...ON,
             env: AGENT,
             files: { '/home/test/.posthog/hog-telemetry-id': 'linked-install-id\n' },
-            respond: () => ({ status: 200, body: {} }),
+            respond: (_url, body) => telemetryReply(body),
         })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
@@ -119,7 +119,7 @@ describe('hog feedback', () => {
                 set: async () => {},
                 delete: async () => true,
             }),
-            respond: () => ({ status: 200, body: {} }),
+            respond: (_url, body) => telemetryReply(body),
         })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
@@ -140,12 +140,12 @@ describe('hog feedback', () => {
                 }),
             },
             keychain: { [`${host}#42`]: JSON.stringify({ apiKey: 'phx_secret' }) },
-            respond: (url) =>
+            respond: (url, body) =>
                 url.endsWith('/api/users/@me/')
                     ? { status: 200, body: { distinct_id: 'user-distinct-id', organization: { id: 'org-1' } } }
                     : url.endsWith('/api/projects/42/')
                       ? { status: 200, body: { organization: 'org-1', uuid: 'project-uuid' } }
-                      : { status: 200, body: {} },
+                      : telemetryReply(body),
         })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
@@ -153,12 +153,11 @@ describe('hog feedback', () => {
         expect(feedbackEvents(result)[0]?.distinct_id).toBe('user-distinct-id')
     })
 
-    test('fails when PostHog does not take the feedback', async () => {
-        const result = await runHog(['feedback', 'hog is slow to start'], {
-            ...ON,
-            env: AGENT,
-            respond: () => ({ status: 503, body: {} }),
-        })
+    test.each([
+        ['answers with an error', () => ({ status: 503, body: {} })],
+        ['drops the event', (_url: string, body: unknown) => telemetryReply(body, 'drop')],
+    ])('fails when PostHog %s', async (_name, respond) => {
+        const result = await runHog(['feedback', 'hog is slow to start'], { ...ON, env: AGENT, respond })
 
         expect(result.exitCode).toBe(EXIT_FAILURE)
         expect(result.error().code).toBe('feedback_not_sent')
@@ -181,7 +180,7 @@ describe('hog feedback', () => {
             ...ON,
             stdoutIsTTY: true,
             answers: ['The login page is clear'],
-            respond: () => ({ status: 200, body: {} }),
+            respond: (_url, body) => telemetryReply(body),
         })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)

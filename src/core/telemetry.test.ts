@@ -4,38 +4,53 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
-import { runHog, TEST_CREDENTIALS, type HogRun } from '@/testing'
+import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing'
+import { VERSION } from '@/version'
 
 import { SMALL_MAPPING } from '../../test/parity/fixtures'
 import { detectCi } from './ci'
 import { parseJsonOrUndefined } from './json'
 import { TelemetryBatch } from './telemetry'
 
-const TELEMETRY = 'https://us.i.posthog.com/batch/'
+const TELEMETRY = 'https://us.i.posthog.com/i/v1/analytics/events'
 const ON = { telemetryToken: 'phc_test' }
 const AGENT = { ...TEST_CREDENTIALS, CLAUDECODE: '1' }
 
-function events(
-    result: HogRun
-): { event: string; distinct_id: string; timestamp: string; properties: Record<string, any> }[] {
+function events(result: HogRun): {
+    event: string
+    uuid: string
+    distinct_id: string
+    timestamp: string
+    properties: Record<string, any>
+    options: Record<string, any>
+}[] {
     return result.requests.filter((request) => request.url === TELEMETRY).flatMap((request: any) => request.body.batch)
 }
 
 describe('telemetry', () => {
     test('a command sends one usage event with option names and no values', async () => {
+        const headers: Headers[] = []
         const result = await runHog(['endpoints', 'run', 'by-type', '--var', 'secret=hunter2'], {
             ...ON,
             env: AGENT,
-            respond: (url) =>
-                url === TELEMETRY
-                    ? { status: 200, body: {} }
-                    : { status: 200, body: { columns: ['n'], results: [[1]] } },
+            respond: (url, body, _authorization, sent) => {
+                if (url !== TELEMETRY) {
+                    return { status: 200, body: { columns: ['n'], results: [[1]] } }
+                }
+                headers.push(sent)
+                return telemetryReply(body)
+            },
         })
+        expect(headers.map((sent) => [sent.get('authorization'), sent.get('posthog-sdk-info')])).toEqual([
+            ['Bearer phc_test', `hog/${VERSION}`],
+        ])
         expect(events(result)).toEqual([
             {
                 event: 'posthog cli command run',
+                uuid: expect.any(String),
                 distinct_id: expect.any(String),
                 timestamp: expect.any(String),
+                options: { process_person_profile: false },
                 properties: expect.objectContaining({
                     command_name: 'endpoints_run',
                     command_path: 'endpoints run',
@@ -46,10 +61,10 @@ describe('telemetry', () => {
                     variable_count: 1,
                     env_id: null,
                     agent: 'claude-code',
-                    $process_person_profile: false,
                 }),
             },
         ])
+        expect(events(result)[0]!.properties).not.toHaveProperty('$process_person_profile')
         expect(JSON.stringify(result.requests.filter((request) => request.url === TELEMETRY))).not.toContain('hunter2')
     })
 
@@ -108,6 +123,7 @@ describe('telemetry', () => {
                     $groups: { organization: 'org-1', project: 'project-uuid' },
                 })
                 expect(event!.properties).not.toHaveProperty('$process_person_profile')
+                expect(event!.options).toEqual({})
             }
             expect(second.requests.filter((request) => request.url !== TELEMETRY)).toEqual([])
         }
