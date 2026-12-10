@@ -45,14 +45,14 @@ export function postBatch(
 }
 
 // Capture answers with one result per event, and a 200 can still drop events, such as over quota.
-async function storedAll(response: Response, batch: BatchEvent[]): Promise<boolean> {
+async function storedCount(response: Response, batch: BatchEvent[]): Promise<number> {
     if (!response.ok) {
-        return false
+        return 0
     }
     const body = (await response.json().catch(() => undefined)) as
         | { results?: Record<string, { result?: string }> }
         | undefined
-    return batch.every((event) => ['ok', 'warning'].includes(body?.results?.[event.uuid]?.result ?? ''))
+    return batch.filter((event) => ['ok', 'warning'].includes(body?.results?.[event.uuid]?.result ?? '')).length
 }
 
 interface QueuedEvent {
@@ -266,10 +266,13 @@ export class Telemetry {
         }
         try {
             const response = await postBatch(this.runtime.fetch, token, batch)
+            const stored = await storedCount(response, batch)
             if (debug) {
-                this.runtime.writeStderr(`[debug] telemetry: sent ${batch.length} events, ${response.status}\n`)
+                this.runtime.writeStderr(
+                    `[debug] telemetry: sent ${batch.length} events, ${response.status}, ${stored} stored\n`
+                )
             }
-            return await storedAll(response, batch)
+            return stored === batch.length
         } catch (error) {
             if (debug) {
                 this.runtime.writeStderr(

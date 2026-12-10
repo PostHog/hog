@@ -69,6 +69,18 @@ describe('telemetry', () => {
     })
 
     test.each([
+        ['stores', 'ok', 1],
+        ['drops', 'drop', 0],
+    ])('the --debug line counts the events capture %s', async (_name, answer, stored) => {
+        const result = await runHog(['commands', '--debug'], {
+            ...ON,
+            env: AGENT,
+            respond: (url, body) => (url === TELEMETRY ? telemetryReply(body, answer) : { status: 200, body: {} }),
+        })
+        expect(result.stderr).toContain(`[debug] telemetry: sent 1 events, 200, ${stored} stored`)
+    })
+
+    test.each([
         ['a query that starts with dashes', ['query', 'run', '--secret-customer query']],
         ['a value that starts with dashes', ['et', 'release', '--release-version', '--secret-customer']],
     ])('%s never reaches telemetry', async (_name, argv) => {
