@@ -38,8 +38,9 @@ function regionNote(host: Host, picked: SetupState['hostPicked'], named: boolean
 
 function userMessage(url: string, code: string | null, project: string, region: string): string {
     return [
-        `To connect this app to PostHog, open this link${code ? ` and approve the code ${code}` : ''}:`,
+        'To connect this app to PostHog, open this link:',
         url,
+        code ? `Then approve the code ${code} on that page.` : '',
         "If you don't have a PostHog account yet, you can sign up on that page first.",
         project,
         region,
@@ -81,7 +82,7 @@ function waitingStop(pending: PendingResult, projectId: ProjectId | undefined, r
             pollAfterSeconds: 0,
             maxRuns: AGENT_MAX_RUNS,
             message: userMessage(url, code, project, region),
-            instructions: `Send the user \`next.message\` as it is, with the full link, in a message they see now. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${switchTo}`,
+            instructions: `Send the user \`next.message\` as it is, in a message they see now. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${switchTo}`,
         },
     }
 }

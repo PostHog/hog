@@ -311,12 +311,20 @@ describe('hog setup', () => {
                 waitSeconds: 90,
                 pollAfterSeconds: 0,
                 maxRuns: 7,
-                message: expect.stringContaining(`approve the code BCDF-GHJK:\n${EU}/device?code=BCDF-GHJK\n`),
                 instructions: expect.stringContaining(
                     'Then run `hog setup` at once, without waiting for the user to reply. Each run waits up to 90 seconds for the approval'
                 ),
             },
         })
+        const login = (started.json() as any).next
+        expect(login.message.split('\n').slice(0, 3)).toEqual([
+            'To connect this app to PostHog, open this link:',
+            `${EU}/device?code=BCDF-GHJK`,
+            'Then approve the code BCDF-GHJK on that page.',
+        ])
+        expect(login.instructions).toContain(
+            'Keep `next.url` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code.'
+        )
         expect(started.stdout).not.toContain('device-secret')
         expect(telemetryEvents(started).find((event) => event.event === 'hog setup started')?.properties).toMatchObject(
             {
