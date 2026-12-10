@@ -189,6 +189,21 @@ describe('hog feedback', () => {
         expect(feedbackEvents(result)[0]?.properties.feedback_summary).toBe('The login page is clear')
     })
 
+    test('the terminal shows the question while it waits, and the command as done after', async () => {
+        const result = await runHog(['feedback'], {
+            ...ON,
+            stdoutIsTTY: true,
+            answers: ['The login page is clear'],
+            respond: () => ({ status: 200, body: {} }),
+        })
+
+        expect(result.statuses).toEqual([
+            { state: 'blocked', kind: 'question', app: 'hog', title: 'hog feedback', msg: expect.any(String) },
+            { state: 'working', app: 'hog', title: 'hog feedback' },
+            { state: 'done', app: 'hog', title: 'hog feedback' },
+        ])
+    })
+
     test('--dry-run sends nothing', async () => {
         const result = await runHog(['feedback', 'hog is slow to start', '--dry-run'], {
             ...ON,

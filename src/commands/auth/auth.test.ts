@@ -1732,6 +1732,14 @@ describe('hog auth login', () => {
         expect(readJson(result.files[SETTINGS_FILE] ?? '{}')).toMatchObject({
             logins: { [EU]: { '42': { loginId: 'login-1' } } },
         })
+        expect(result.statuses.map((status) => ('kind' in status ? `blocked ${status.kind}` : status.state))).toEqual([
+            'blocked permission',
+            'working',
+            'working',
+            'blocked auth',
+            'working',
+            'done',
+        ])
     })
 
     test('status treats a challenged 403 as a missing detail and asks nothing', async () => {

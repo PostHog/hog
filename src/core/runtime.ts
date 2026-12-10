@@ -31,6 +31,7 @@ import { BUILD_DATE, VERSION } from '@/version'
 
 import { HogError } from './errors'
 import { clackPrompts, type Prompts } from './prompts'
+import { formatStatus, type StatusReport } from './status'
 import { DEFAULT_TELEMETRY_TOKEN } from './telemetry'
 import { TELEMETRY_WORKER_ARG } from './telemetry-worker'
 
@@ -87,6 +88,7 @@ export interface Runtime {
     terminalBackground: () => Promise<Background | undefined>
     writeStdout: (text: string) => void
     writeStderr: (text: string) => void
+    reportStatus: (report: StatusReport) => void
     fetch: RuntimeFetch
     now: () => number
     // Resolves early when `signal` aborts, so a timer that lost a race doesn't keep hog running.
@@ -375,6 +377,11 @@ export function processRuntime(): Runtime {
         },
         writeStderr: (text) => {
             process.stderr.write(text)
+        },
+        reportStatus: (report) => {
+            if (process.stdout.isTTY) {
+                process.stdout.write(formatStatus(report))
+            }
         },
         fetch: (input, options) => {
             const { timeoutMs, skipRateLimit: _skipRateLimit, posthogApi: _posthogApi, ...init } = options ?? {}

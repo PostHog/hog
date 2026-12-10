@@ -14,6 +14,7 @@ import type { WorkloadProvider } from '@/ci/providers/registry'
 import { parseJson, parseJsonOrUndefined } from '@/core/json'
 import type { Prompts } from '@/core/prompts'
 import type { Env, Runtime, Secrets } from '@/core/runtime'
+import type { StatusReport } from '@/core/status'
 
 import { run } from './cli'
 import { parseProviderIdToken } from './posthog/tokens'
@@ -79,6 +80,7 @@ export interface FakeRuntime extends Runtime {
     executables: Record<string, Uint8Array>
     files: Record<string, string>
     opened: string[]
+    statuses: StatusReport[]
     tls: { verify: boolean }
     keychain: Record<string, string>
 }
@@ -179,6 +181,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     const requests: FakeRuntime['requests'] = []
     const files = { ...options.files }
     const opened: string[] = []
+    const statuses: StatusReport[] = []
     const tls = { verify: true }
     const keychain = { ...options.keychain }
     const commands: string[][] = []
@@ -212,6 +215,9 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         },
         writeStderr: (text) => {
             stderr += text
+        },
+        reportStatus: (report) => {
+            statuses.push(report)
         },
         fetch: (async (input: string | URL | Request, init?: RequestInit) => {
             const url = String(input)
@@ -351,6 +357,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         executables,
         files,
         opened,
+        statuses,
         tls,
         keychain,
     }
@@ -377,6 +384,7 @@ export interface HogRun {
     executables: Record<string, Uint8Array>
     files: Record<string, string>
     opened: string[]
+    statuses: StatusReport[]
     elapsedMs: number
     tls: { verify: boolean }
     keychain: Record<string, string>
@@ -421,6 +429,7 @@ export async function runHog(argv: string[], options: FakeRuntimeOptions = {}): 
         executables: runtime.executables,
         files: runtime.files,
         opened: runtime.opened,
+        statuses: runtime.statuses,
         elapsedMs: runtime.now() - start,
         tls: runtime.tls,
         keychain: runtime.keychain,

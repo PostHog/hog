@@ -378,6 +378,7 @@ export async function runApproval<Pending extends PendingApproval, Value>(
     const spinner = await prompts.spinner(
         opened ? 'Waiting for you to approve in the browser' : 'Open the link above to approve. Waiting'
     )
+    ctx.status.blocked('auth', `Approve the ${flow.noun} in your browser`)
     return { status: 'approved', value: await withSpinner(spinner, flow.noun, waitFor(runtime, flow, pending)) }
 }
 
@@ -396,6 +397,9 @@ export async function resumeApproval<Pending extends PendingApproval, Value>(
     }
     flow.checkResumable?.(pending)
     const spinner = await ctx.prompts?.spinner(`Waiting for you to approve the ${flow.noun} in the browser`)
+    if (spinner) {
+        ctx.status.blocked('auth', `Waiting for the ${flow.noun} to be approved`)
+    }
     return { pending, value: await withSpinner(spinner, flow.noun, waitFor(ctx.runtime, flow, pending)) }
 }
 

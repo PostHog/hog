@@ -594,14 +594,15 @@ describe('hog upgrade', () => {
     })
 
     test.each([
-        ['says yes runs it', ['yes'], 'Updated hog to 1.1.0-alpha.8', [['brew', 'upgrade', 'hog']]],
-        ['says no runs nothing', ['no'], 'Homebrew manages this copy', []],
-    ])('Homebrew: a person who %s', async (_name, answers, stdout, commands) => {
+        ['says yes runs it', ['yes'], 'Updated hog to 1.1.0-alpha.8', [['brew', 'upgrade', 'hog']], 'done' as const],
+        ['says no runs nothing', ['no'], 'Homebrew manages this copy', [], 'clear' as const],
+    ])('Homebrew: a person who %s', async (_name, answers, stdout, commands, last) => {
         const result = await runHog(['upgrade'], { ...PERSON, ...BREW, answers })
 
         expect(result.commands).toEqual(commands)
         expect(result.executables).toEqual({})
         expect(result.stdout).toContain(stdout)
+        expect(result.statuses.map((status) => status.state)).toEqual(['blocked', 'working', last])
     })
 
     test('refuses a version pin for Homebrew, which installs only the latest', async () => {

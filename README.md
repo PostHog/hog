@@ -189,7 +189,9 @@ A person at a terminal with color also sees PostHog's colors:
 - The spinners use them too: the colors rotate while hog waits for an approval, and a tiny bar chart moves while a query runs.
 - `hog` alone and the end of `hog setup` draw the logomark, 5 lines tall. It needs a terminal with millions of colors (`COLORTERM=truecolor`), and hog asks the terminal whether its background is dark or light (OSC 11, or `COLORFGBG` when it's set). A light terminal gets the full-color logomark, a dark one a cream version. A terminal that doesn't answer gets no logo.
 - `NO_COLOR` turns all of it off.
-  Every error ends with the `hog feedback` command to report it, with `--area` set to the command that failed. Agents get it as `feedback` in the error JSON. Errors from `hog feedback` itself and a cancelled prompt don't have it.
+
+A terminal that shows what its programs are doing, such as [Rex](https://www.superlogical.com/rex/docs/build/program-status), sees `hog <command>` wait for an answer, wait for a browser approval, and end done or failed. hog reports it with OSC 7501, only while it asks a person something, so agents, pipes and quick commands report nothing. A command that is cancelled, declined at a confirm, or left waiting on a person or a `--wait` leaves no record.
+Every error ends with the `hog feedback` command to report it, with `--area` set to the command that failed. Agents get it as `feedback` in the error JSON. Errors from `hog feedback` itself and a cancelled prompt don't have it.
 
 The exit code says what happened, so a script or an agent can branch without reading stderr:
 

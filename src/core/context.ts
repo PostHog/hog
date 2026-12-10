@@ -27,6 +27,7 @@ import { tlsVerificationOff, type GlobalOptions } from './globals'
 import type { Prompts } from './prompts'
 import type { Runtime } from './runtime'
 import { SKILL_COMMANDS } from './skill-commands'
+import { TerminalStatus } from './status'
 import { Telemetry } from './telemetry'
 
 // Settings that fail the command once it needs credentials, such as an invalid HOG_PROJECT_ID, count as missing here.
@@ -79,7 +80,8 @@ export class Context {
         readonly mode: Mode,
         readonly tree: CommandTree,
         loaded?: Promise<LoadedConfig | undefined>,
-        readonly telemetry: Telemetry = new Telemetry(runtime, mode, false)
+        readonly telemetry: Telemetry = new Telemetry(runtime, mode, false),
+        readonly status: TerminalStatus = new TerminalStatus(runtime, 'hog')
     ) {
         this.loaded = loaded
         this.featureFlags = new FeatureFlags(runtime, () => this.flagsLogin())
@@ -88,7 +90,7 @@ export class Context {
     // Undefined unless a person is at the terminal, so a command asks questions only when someone can
     // answer them.
     get prompts(): Prompts | undefined {
-        return personAtTerminal(this.mode, this.runtime) ? this.runtime.prompts : undefined
+        return personAtTerminal(this.mode, this.runtime) ? this.status.watch(this.runtime.prompts) : undefined
     }
 
     // The PostHog API client. Credentials resolve on first use, so commands that never call

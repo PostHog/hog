@@ -37,6 +37,7 @@ import { DRY_RUN_ENV, envFlag, GLOBAL_OPTIONS, networkRuntime, optOutFlag, resol
 import { parseJsonOrUndefined } from '@/core/json'
 import { Output } from '@/core/output'
 import { keptPath, type Runtime } from '@/core/runtime'
+import { TerminalStatus } from '@/core/status'
 import { Telemetry } from '@/core/telemetry'
 import { joinList, kebabCase } from '@/core/text'
 import { checkWorker } from '@/error-tracking/worker'
@@ -205,6 +206,7 @@ async function readListArgument(runtime: Runtime, name: string, values: string[]
 
 interface RunState {
     exitCode: number
+    status?: TerminalStatus
     noFail?: boolean
     debug?: boolean
     options?: string[]
@@ -272,6 +274,7 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
                     { ...runtime, writeStderr: () => {} },
                     { ...globals, envOnly: true, ...configCredentialOptions(await (config ?? loadConfig(runtime))) }
                 )
+            state.status = new TerminalStatus(runtime, `hog ${path}`)
             const commandRuntime = networkRuntime(runtime, globals)
             const options = self.opts()
             // An empty value, often an unset shell variable, fails here instead of falling back to a
@@ -300,7 +303,7 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
                 ) as string
             }
 
-            ctx = new Context(commandRuntime, globals, mode, COMMANDS, config, telemetry)
+            ctx = new Context(commandRuntime, globals, mode, COMMANDS, config, telemetry, state.status)
             if (node.refusesCI && inCIWithoutAPerson(ctx)) {
                 throw new HogError(
                     'not_in_ci',
@@ -741,6 +744,8 @@ export async function run(argv: readonly string[], baseRuntime: Runtime): Promis
         const ignore = state.noFail ?? (noFail || safeEnvFlag(runtime.env, GLOBAL_OPTIONS.noFail.env))
         exitCode = ignore && UNFINISHED_CODES.has(failure.exitCode) ? EXIT_SUCCESS : failure.exitCode
     }
+
+    state.status?.finish(failure?.exitCode ?? state.exitCode)
 
     // A `hog_outdated` failure already says to update, and a JSON failure is one object on stderr.
     if (failure?.code !== 'hog_outdated' && !(failure && mode.format === 'json')) {
