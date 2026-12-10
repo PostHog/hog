@@ -10,7 +10,7 @@ import type { DoneStep, EventsContext, SetupInput, SetupResult, SourceInfo } fro
 import { completed, SetupRun, type Step } from './setup-run'
 import { readState, SETUP_COMMAND, setupScope, STEP_IDS, type StepId } from './state'
 import { purpose } from './steps/01-purpose'
-import { leaveOutRecording, login } from './steps/02-login'
+import { applyDeclines, login } from './steps/02-login'
 import { project } from './steps/03-project'
 import { agentsMd } from './steps/04-agents-md'
 import { install } from './steps/05-install'
@@ -250,7 +250,7 @@ export async function runSetup(ctx: Context, input: SetupInput): Promise<SetupRe
         return (await addProducts(run)) ?? connectedResult(run)
     }
 
-    await leaveOutRecording(run)
+    await applyDeclines(run)
     for (const id of STEP_IDS) {
         if (!(await isDone(run, id))) {
             run.firstStep ??= id

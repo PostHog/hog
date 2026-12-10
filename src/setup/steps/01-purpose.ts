@@ -12,8 +12,6 @@ const COMMAND = `${SETUP_COMMAND} --reason "<what the project uses PostHog for>"
 
 const SENT_NOTICE = 'hog sends your answer to PostHog to improve setup.'
 const KEPT_NOTICE = 'Your answer stays on this machine.'
-const SENT_TO_AGENT =
-    "Tell the user the reason you passed, that hog sent it to PostHog to improve setup, and that `HOG_NO_TELEMETRY=1` turns off hog's telemetry."
 
 function instructions(region: string): string {
     return [
@@ -122,6 +120,9 @@ export const purpose: Step = {
         const host = named ?? (region === undefined ? lastLogin : REGIONS[region]) ?? REGIONS.us
         const hostPicked =
             named !== undefined || region !== undefined ? undefined : lastLogin === undefined ? 'default' : 'last_login'
+        // A person who types the reason reads that hog sends it. An agent's reason waits for a login message
+        // that shows it to the person.
+        const fromAgent = ctx.prompts === undefined
         run.state = {
             folder: run.scope.folder,
             startedAt: ctx.runtime.now(),
@@ -129,15 +130,16 @@ export const purpose: Step = {
             products,
             host,
             hostPicked,
+            reasonNotice: fromAgent && ctx.telemetry.isEnabled ? 'due' : undefined,
             reads: [],
             completed: [],
         }
 
-        // The reason is free text, so every way it reaches hog says that hog sends it.
-        ctx.telemetry.capture('hog setup started', { reason, products, region: regionOf(host) ?? null })
-        if (ctx.telemetry.isEnabled && ctx.prompts === undefined) {
-            run.extraInstructions.push(SENT_TO_AGENT)
-        }
+        ctx.telemetry.capture('hog setup started', {
+            ...(fromAgent ? {} : { reason }),
+            products,
+            region: regionOf(host) ?? null,
+        })
         await run.complete('purpose')
 
         return undefined

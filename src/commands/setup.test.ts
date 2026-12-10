@@ -99,6 +99,7 @@ interface World {
         extra?: { cwd?: string; telemetry?: boolean; person?: string[]; env?: Record<string, string> }
     ): Promise<HogRun>
     files: Record<string, string>
+    requests: HogRun['requests']
     // When PostHog received each event, as epoch milliseconds.
     events: number[]
     queryFailure?: (request: number) => Error | { status: number; body: unknown } | undefined
@@ -132,6 +133,7 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
     let queries = 0
     const state: World = {
         files,
+        requests: [],
         events: [],
         intentStatus: 201,
         enablementStatus: 200,
@@ -248,6 +250,7 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
                 telemetryToken: extra.telemetry ? 'phc_telemetry' : undefined,
             })
             state.files = result.files
+            state.requests.push(...result.requests)
             keychain = result.keychain
             return result
         },
@@ -257,7 +260,6 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
 
 const ANSWERS = ['--reason', 'See where users drop off', '--products', 'session-replay,feature-flags', '--region', 'eu']
 const ONE_PRODUCT = ['--reason', 'x', '--products', 'product-analytics']
-const REASON_SENT = 'that hog sent it to PostHog'
 
 // What hog sent to each PostHog URL ending in `path`, in order.
 function sent(result: HogRun, path: string): unknown[] {
@@ -273,7 +275,7 @@ function setUpFolder({ host = EU, before = '', section = 'Project 42.' } = {}): 
 }
 
 function telemetryEvents(
-    result: HogRun
+    result: Pick<HogRun, 'requests'>
 ): { event: string; distinct_id: string; properties: Record<string, unknown> }[] {
     return result.requests.filter((request) => request.url === TELEMETRY).flatMap((request: any) => request.body.batch)
 }
@@ -331,12 +333,9 @@ describe('hog setup', () => {
         )
         expect(started.stdout).not.toContain('device-secret')
         expect(telemetryEvents(started).find((event) => event.event === 'hog setup started')?.properties).toMatchObject(
-            {
-                reason: 'See where users drop off',
-                products: ['session-replay', 'feature-flags'],
-                region: 'eu',
-            }
+            { products: ['session-replay', 'feature-flags'], region: 'eu' }
         )
+        expect(JSON.stringify(started.requests)).not.toContain('See where users drop off')
 
         const loggedIn = await machine.run(['setup'], { telemetry: true })
         expect(loggedIn.json()).toMatchObject({
@@ -378,6 +377,9 @@ describe('hog setup', () => {
             distinct_id: 'user-1',
             properties: { $anon_distinct_id: installId },
         })
+        expect(
+            telemetryEvents(loggedIn).find((event) => event.event === 'hog setup reason shared')?.properties
+        ).toMatchObject({ reason: 'See where users drop off' })
 
         await machine.run(['skills', 'read', 'instrument-integration'])
         await machine.run([
@@ -563,17 +565,97 @@ describe('hog setup', () => {
         expect(result.stdout).not.toContain("Don't ask the user")
     })
 
-    test.each([
-        ['telemetry on', {}, expect.stringContaining(REASON_SENT)],
-        ['HOG_NO_TELEMETRY set', { HOG_NO_TELEMETRY: '1' }, expect.not.stringContaining(REASON_SENT)],
-    ])(
-        'the run that takes the reason tells an agent to say hog sent it only when it did, with %s',
-        async (_name, env, instructions) => {
-            const result = await world().run(['setup', ...ONE_PRODUCT], { telemetry: true, env })
+    test('the login message shows the reason hog sends, with one way to turn anything in it down', async () => {
+        const machine = world()
+        machine.login = 'pending'
+        const reason = 'Find where\u001b people drop off'
 
-            expect(result.json()).toMatchObject({ step: 'login', next: { instructions } })
-        }
-    )
+        const started = await machine.run(
+            ['setup', '--reason', reason.replace(' ', '\n'), '--products', 'session-replay'],
+            { telemetry: true }
+        )
+        await machine.run(['setup', 'status', '--no-telemetry'], { telemetry: true })
+        const status = await machine.run(['setup', 'status'], { telemetry: true, person: [] })
+        const kept = await machine.run(['setup', '--no-telemetry'], { telemetry: true })
+
+        expect(started.json()).toMatchObject({
+            next: {
+                message: expect.stringContaining(
+                    `This also sends PostHog the reason I gave for this setup: "${reason}"`
+                ),
+                instructions: expect.stringContaining(
+                    "If they don't want hog to send the reason, run `hog setup --no-telemetry` and send the new message."
+                ),
+                withoutReason: 'hog setup --no-telemetry',
+            },
+        })
+        expect((started.json() as any).next.message.match(/don't open the link/g)).toHaveLength(1)
+        expect(status.stdout).toContain(
+            `This also sends PostHog the reason for this setup: "${escapeControls(reason)}". To keep it on this machine, run hog setup --no-telemetry before you approve.`
+        )
+        expect(kept.elapsedMs).toBe(0)
+        expect(kept.json()).toMatchObject({ next: { url: (started.json() as any).next.url } })
+        expect(kept.stdout).not.toContain('people drop off')
+    })
+
+    test.each<[string, (machine: World, setup: string[]) => Promise<unknown>]>([
+        [
+            'the user turns it down',
+            async (machine, setup) => {
+                machine.login = 'pending'
+                await machine.run(setup, { telemetry: true })
+                await machine.run(['setup', '--no-telemetry'], { telemetry: true })
+                machine.login = 'approved'
+                await machine.run(setup, { telemetry: true })
+            },
+        ],
+        [
+            'hog wrote the login message with telemetry off',
+            async (machine, setup) => {
+                machine.login = 'pending'
+                await machine.run(setup, { telemetry: true, env: { HOG_NO_TELEMETRY: '1' } })
+                await machine.run(['setup'], { telemetry: true })
+                machine.login = 'approved'
+                await machine.run(['setup'], { telemetry: true })
+            },
+        ],
+        [
+            'the folder is already logged in',
+            async (machine, setup) => {
+                await machine.run(['setup', ...ONE_PRODUCT])
+                await machine.run(['setup'])
+                delete machine.files[statePath('/work')]
+                await machine.run(setup, { telemetry: true })
+            },
+        ],
+        [
+            'the login they approve is from before hog had the reason',
+            async (machine, setup) => {
+                await machine.run(['setup', ...ONE_PRODUCT])
+                delete machine.files[statePath('/work')]
+                await machine.run(setup, { telemetry: true })
+            },
+        ],
+        [
+            'a person at the terminal finishes the login',
+            async (machine, setup) => {
+                await machine.run(setup, { telemetry: true })
+                await machine.run(['setup'], { telemetry: true, person: [] })
+            },
+        ],
+    ])("an agent's reason stays on the machine when %s", async (_name, logIn) => {
+        const machine = world()
+
+        await logIn(machine, ['setup', '--reason', 'Cut churn', '--products', 'product-analytics'])
+
+        expect(telemetryEvents(machine)).toContainEqual(
+            expect.objectContaining({
+                event: 'hog setup step completed',
+                properties: expect.objectContaining({ step: 'project' }),
+            })
+        )
+        expect(JSON.stringify(machine.requests)).not.toContain('Cut churn')
+    })
 
     test('a person answers at the terminal, and options they pass are not asked again', async () => {
         const machine = world({ '/work/package.json': JSON.stringify({ dependencies: { stripe: '1' } }) })
@@ -581,9 +663,15 @@ describe('hog setup', () => {
 
         const result = await machine.run(['setup', '--products', 'product-analytics'], {
             person: ['Track signups', 'us'],
+            telemetry: true,
         })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(
+            telemetryEvents(result).flatMap(({ event, properties }) =>
+                'reason' in properties ? [[event, properties.reason]] : []
+            )
+        ).toEqual([['hog setup started', 'Track signups']])
         expect(result.stdout).toContain('Done  Picked Product analytics')
         expect(result.stdout).toContain('Done  Logged in to https://us.posthog.com, project 42')
         expect(result.stdout).toContain(`Project token: ${escapeControls(machine.token)}`)
@@ -601,7 +689,7 @@ describe('hog setup', () => {
         expect(finished.exitCode).toBe(EXIT_SUCCESS)
         expect(finished.stdout).toContain('PostHog is set up')
         expect(finished.stdout).toContain("Connect PostHog's MCP server to your agent with hog mcp add --agent <name>")
-        // Telemetry is off here, so PostHog gets neither the scan nor the kinds setup found, and the
+        // Telemetry is off for this run, so PostHog gets neither the scan nor the kinds setup found, and the
         // links go to the new-source page.
         expect(finished.stdout).toContain(
             'Tools in this app whose data PostHog can import. Open a link to connect one:\n  Stripe: https://us.posthog.com/project/42/data-warehouse/new-source?kind=Stripe'
@@ -988,7 +1076,7 @@ describe('hog setup', () => {
         ['adds a product to a folder set up with it', STEP_IDS, 'error-tracking'],
         ['logs in again after the project step', ['purpose', 'login', 'project', 'agents-md'], 'product-analytics'],
     ])(
-        'a setup that already turned session recording on neither mentions it nor drops it when it %s',
+        'a setup past its project step mentions neither session recording nor the reason, and keeps both, when it %s',
         async (_name, completed, products) => {
             const machine = world(setUpFolder())
             const picked = ['product-analytics', 'session-replay']
@@ -996,16 +1084,18 @@ describe('hog setup', () => {
                 folder: '/work',
                 startedAt: 0,
                 reason: 'Watch signups',
+                reasonNotice: 'shown',
                 products: picked,
                 host: EU,
                 reads: [],
                 completed,
             })
 
-            const result = await machine.run(['setup', '--products', products])
+            const result = await machine.run(['setup', '--products', products], { telemetry: true })
 
             expect(result.json()).toMatchObject({ step: 'login', code: 'setup_login_pending' })
             expect((result.json() as any).next.message).not.toContain('session recording')
+            expect((result.json() as any).next.message).not.toContain('Watch signups')
             expect(readJson(machine.files[statePath('/work')] ?? '{}')).toMatchObject({ products: picked })
         }
     )
@@ -1190,7 +1280,7 @@ describe('hog setup', () => {
         const moved = await machine.run(['setup', '--region', 'eu'])
 
         expect((started.json() as any).next.message).toContain(
-            "This uses PostHog US Cloud (us.posthog.com). If your account is on eu.posthog.com, or your data has to stay in the EU, don't open the link."
+            "This uses PostHog US Cloud (us.posthog.com). You need EU Cloud (eu.posthog.com) if your account is there, or if your data has to stay in the EU.\nIf any of that isn't what you want, don't open the link."
         )
         expect(moved.json()).toMatchObject({
             code: 'setup_login_pending',
@@ -1198,6 +1288,7 @@ describe('hog setup', () => {
         })
         expect((moved.json() as any).next.instructions).not.toContain('--region')
         expect((moved.json() as any).next.message).not.toContain('US Cloud')
+        expect((moved.json() as any).next.message).not.toContain("don't open the link")
     })
 
     test.each([

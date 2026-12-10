@@ -31,10 +31,10 @@ export function runNext(code: string, instructions: string): Stop {
 // One call of `hog setup` or `hog setup status`, and what the steps found along the way.
 export class SetupRun {
     readonly done: DoneStep[] = []
-    readonly extraInstructions: string[] = []
     readonly context: SetupContext
     firstStep: StepId | undefined
-    leftOutRecording = false
+    // The person turned something in the login message down on this run.
+    declined = false
     private productList?: Promise<Product[]>
 
     constructor(
@@ -138,8 +138,7 @@ export class SetupRun {
     // What `hog setup` returns when a step stops for the person or the agent.
     async stopped(step: StepId, stop: Stop): Promise<SetupResult> {
         await this.fillLoginContext()
-        const next = { ...stop.next, instructions: [stop.next.instructions, ...this.extraInstructions].join(' ') }
-        return { step, status: 'in_progress', ...stop, next, done: this.done, context: this.context }
+        return { step, status: 'in_progress', ...stop, done: this.done, context: this.context }
     }
 
     // The PostHog section with the commands for this folder's project, `chosen` first.

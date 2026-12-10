@@ -54,6 +54,9 @@ const SetupStateSchema = z.object({
     host: HostSchema,
     // Set when nobody named the host or answered the region, so the login step can offer the other region.
     hostPicked: z.enum(['default', 'last_login']).optional().catch(undefined),
+    // Set while hog may still send an agent's reason: `due` until a login message shows it, then `shown`.
+    // hog sends it when the person approves that login. Without it, hog never sends the reason.
+    reasonNotice: z.enum(['due', 'shown']).optional().catch(undefined),
     reads: z.array(SkillFileSchema),
     completed: z.array(z.string()).transform((ids) => ids.filter((id): id is StepId => isStepId(id))),
     // Products asked for in a folder that was already set up, for the project they were asked for. hog

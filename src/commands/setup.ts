@@ -123,6 +123,11 @@ function nextLines(out: Output, next: NextAction): [string, ...string[]] {
                     : [
                           `This also turns on session recording, which records what people do in this app. To leave it out, run ${out.style(next.withoutRecording, 'bold')} before you approve.`,
                       ]),
+                ...(next.sendsReason === undefined || next.withoutReason === undefined
+                    ? []
+                    : [
+                          `This also sends PostHog the reason for this setup: "${escapeControls(next.sendsReason)}". To keep it on this machine, run ${out.style(next.withoutReason, 'bold')} before you approve.`,
+                      ]),
             ]
         case 'read':
             return [escapeControls(next.instructions), ...next.read.map((command) => `  ${out.style(command, 'bold')}`)]

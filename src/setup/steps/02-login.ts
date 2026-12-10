@@ -34,11 +34,13 @@ function regionNote(host: Host, picked: SetupState['hostPicked'], named: boolean
     }
 
     const where = picked === 'default' ? '' : ', where you last logged in'
-    return `This uses PostHog ${current.label} (${current.hint})${where}. If your account is on ${other.hint}, or your data has to stay in ${other.value === 'eu' ? 'the EU' : 'the US'}, don't open the link. Tell me instead, and I'll switch to ${other.label}.`
+    return `This uses PostHog ${current.label} (${current.hint})${where}. You need ${other.label} (${other.hint}) if your account is there, or if your data has to stay in ${other.value === 'eu' ? 'the EU' : 'the US'}.`
 }
 
-const RECORDING_NOTE =
-    "This also turns on session recording, which records what people do in this app. If you don't want that, don't open the link. Tell me instead, and I'll leave it out."
+const RECORDING_NOTE = 'This also turns on session recording, which records what people do in this app.'
+const DECLINE_NOTE = "If any of that isn't what you want, don't open the link. Tell me instead, and I'll change it."
+
+const KEEP_REASON = `${SETUP_COMMAND} --no-telemetry`
 
 function withoutReplay(picked: readonly ProductId[]): ProductId[] {
     const others = picked.filter((id) => id !== 'session-replay')
@@ -55,15 +57,24 @@ function withoutRecording(run: SetupRun): string | undefined {
         : undefined
 }
 
-function userMessage(url: string, code: string | null, project: string, region: string, recording: string): string {
+function reasonPending(run: SetupRun): boolean {
+    return run.state?.reasonNotice !== undefined && !completed(run, 'project')
+}
+
+// On one line, so it stays inside the quotes the login message puts it in.
+function unsentReason(run: SetupRun): string | undefined {
+    return reasonPending(run) && run.ctx.telemetry.isEnabled ? run.state?.reason.replaceAll(/\s+/g, ' ') : undefined
+}
+
+function userMessage(url: string, code: string | null, project: string, notes: readonly string[]): string {
     return [
         'To connect this app to PostHog, open this link:',
         url,
         code ? `Then approve the code ${code} on that page.` : '',
         "If you don't have a PostHog account yet, you can sign up on that page first.",
         project,
-        region,
-        recording,
+        ...notes,
+        notes.length > 0 ? DECLINE_NOTE : '',
         "I'll carry on as soon as you approve it.",
     ]
         .filter(Boolean)
@@ -82,20 +93,24 @@ const AGENT_MAX_RUNS = Math.ceil((KEEP_WAITING_MINUTES * 60) / AGENT_WAIT_SECOND
 // Stopping a run before it stores the tokens of its last poll loses a login PostHog already issued.
 const AGENT_RUN_SECONDS = (AGENT_WAIT_MS + POLL_TIMEOUT_MS + KEYCHAIN_TIMEOUT_MS) / 1000
 
-function waitingStop(
-    pending: PendingResult,
-    projectId: ProjectId | undefined,
-    region: string,
-    leaveOutCommand: string | undefined
-): Stop {
+function waitingStop(run: SetupRun, pending: PendingResult, projectId: ProjectId | undefined, region: string): Stop {
     const { url, code, expiresAt, next } = pending
     const project = projectId === undefined ? '' : `Pick project ${projectId} on that page.`
-    const switchTo = region
-        ? ` If they ask for the other region, run \`${SETUP_COMMAND} --region <us|eu>\` and send the new message.`
-        : ''
-    const leaveOut = leaveOutCommand
-        ? ` If they don't want session recording, run \`${leaveOutCommand}\` and send the new message.`
-        : ''
+    const leaveOutCommand = withoutRecording(run)
+    const reason = unsentReason(run)
+    const notes = [
+        region,
+        leaveOutCommand ? RECORDING_NOTE : '',
+        reason === undefined ? '' : `This also sends PostHog the reason I gave for this setup: "${reason}"`,
+    ].filter(Boolean)
+    const changes = [
+        region ? `If they ask for the other region, run \`${SETUP_COMMAND} --region <us|eu>\`` : '',
+        leaveOutCommand ? `If they don't want session recording, run \`${leaveOutCommand}\`` : '',
+        reason === undefined ? '' : `If they don't want hog to send the reason, run \`${KEEP_REASON}\``,
+    ]
+        .filter(Boolean)
+        .map((change) => ` ${change} and send the new message.`)
+        .join('')
 
     return {
         code: 'setup_login_pending',
@@ -109,9 +124,11 @@ function waitingStop(
             maxRunSeconds: AGENT_RUN_SECONDS,
             pollAfterSeconds: 0,
             maxRuns: AGENT_MAX_RUNS,
-            message: userMessage(url, code, project, region, leaveOutCommand ? RECORDING_NOTE : ''),
-            instructions: `Send the user \`next.message\` as it is, in a message they see now. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${switchTo}${leaveOut}`,
+            message: userMessage(url, code, project, notes),
+            instructions: `Send the user \`next.message\` as it is, in a message they see now. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${changes}`,
             withoutRecording: leaveOutCommand,
+            sendsReason: reason,
+            withoutReason: reason === undefined ? undefined : KEEP_REASON,
         },
     }
 }
@@ -121,15 +138,50 @@ function sameProducts(a: readonly ProductId[], b: readonly ProductId[]): boolean
 }
 
 // The person approves the message they were sent, and the agent may not send a new one. So only the command
-// that message gives changes the picked products, and no run puts session replay back.
-export async function leaveOutRecording(run: SetupRun): Promise<void> {
-    const kept = withoutReplay(run.state?.products ?? [])
-    if (!recordingPending(run) || !sameProducts(run.input.products ?? [], kept)) {
+// that message gives changes the picked products, and no run puts session replay or the reason back.
+export async function applyDeclines(run: SetupRun): Promise<void> {
+    const { ctx, input, state } = run
+    const kept = withoutReplay(state?.products ?? [])
+    const noRecording = recordingPending(run) && sameProducts(input.products ?? [], kept)
+    const noReason = input.next && reasonPending(run) && !ctx.telemetry.isEnabled
+    if (!noRecording && !noReason) {
         return
     }
 
-    run.state = await updateState(run.ctx, run.scope, (state) => state && { ...state, products: kept })
-    run.leftOutRecording = true
+    run.state = await updateState(
+        ctx,
+        run.scope,
+        (current) =>
+            current && {
+                ...current,
+                ...(noRecording ? { products: kept } : {}),
+                ...(noReason ? { reasonNotice: undefined } : {}),
+            }
+    )
+    run.declined = true
+}
+
+// Changes the state on disk, so a person who turned the reason down while this run waited keeps it here.
+async function markReasonShown(run: SetupRun): Promise<void> {
+    if (unsentReason(run) === undefined) {
+        return
+    }
+
+    run.state = await updateState(run.ctx, run.scope, (state) =>
+        state?.reasonNotice === 'due' ? { ...state, reasonNotice: 'shown' } : state
+    )
+}
+
+// Sends the reason once. A person at a terminal approves a link that doesn't show an agent's reason, so
+// their login doesn't send it.
+async function sendReason(run: SetupRun): Promise<void> {
+    const reason = unsentReason(run)
+    if (reason === undefined || run.state?.reasonNotice !== 'shown' || run.ctx.prompts) {
+        return
+    }
+
+    run.state = await updateState(run.ctx, run.scope, (state) => state && { ...state, reasonNotice: undefined })
+    run.ctx.telemetry.capture('hog setup reason shared', { reason })
 }
 
 async function switchRegion(run: SetupRun, named: boolean): Promise<void> {
@@ -208,29 +260,25 @@ export const login: Step = {
         await switchRegion(run, named)
         const { host, projectId } = await run.target()
         const region = regionNote(host, run.state?.hostPicked, named)
-        const leaveOut = withoutRecording(run)
         const identity = { command: SETUP_COMMAND, resume: SETUP_COMMAND, pendingName: run.scope.pendingName }
         const flow = loginFlow(ctx.runtime, host, LOGIN_SCOPES, { identity })
 
         if (!run.input.next) {
             const pending = await reusablePending(ctx.runtime, flow)
             return pending
-                ? waitingStop(pendingResult(flow, pending), projectId, region, leaveOut)
+                ? waitingStop(run, pendingResult(flow, pending), projectId, region)
                 : runNext(
                       'setup_login_needed',
                       `Run \`${SETUP_COMMAND}\` to get a login link for ${host}, then send the user the message it returns.`
                   )
         }
 
-        const waiting = run.leftOutRecording && !ctx.prompts ? await reusablePending(ctx.runtime, flow) : undefined
-        if (waiting) {
-            return waitingStop(pendingResult(flow, waiting), projectId, region, leaveOut)
-        }
-
         refuseInCi(ctx, SETUP_COMMAND, CI_CREDENTIALS_HINT)
-        const approval = await approve(ctx, flow)
+        const waiting = run.declined && !ctx.prompts ? await reusablePending(ctx.runtime, flow) : undefined
+        const approval = waiting ? pendingResult(flow, waiting) : await approve(ctx, flow)
         if (approval.status === 'pending') {
-            return waitingStop(approval, projectId, region, leaveOut)
+            await markReasonShown(run)
+            return waitingStop(run, approval, projectId, region)
         }
 
         await checkProject(run, approval.value, projectId)
@@ -245,6 +293,8 @@ export const login: Step = {
         }
 
         await run.complete('login')
+        await sendReason(run)
+
         return undefined
     },
 }
