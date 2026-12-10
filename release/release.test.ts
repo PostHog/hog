@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
 
+import { usesMusl } from '../src/core/runtime'
 import { readJson } from '../src/testing'
 import type { Artifact } from '../src/updates/manifest'
 import { NoticeSchema } from '../src/updates/notices'
@@ -94,14 +95,9 @@ describe('is-latest', () => {
     })
 })
 
-const hostHasMuslLoader = ['/lib', '/usr/lib'].some((folder) => {
-    try {
-        return readdirSync(folder).some((name) => name.startsWith('ld-musl-'))
-    } catch {
-        return false
-    }
-})
-const here = launcher.targetId(process.platform, process.arch, process.platform === 'linux' && hostHasMuslLoader)
+const here = launcher.targetId(process.platform, process.arch, false)
+const GLIBC_LDD = '#!/bin/bash\n# ldd from the GNU C Library\n'
+const MUSL_LDD = '#!/bin/sh\nexec /lib/ld-musl-x86_64.so.1 --list "$@"\n'
 const INSTALL_SH = join(import.meta.dir, 'install.sh')
 
 const MUSL_MISSING_LIBRARY = 'Error loading shared library libstdc++.so.6: No such file or directory (needed by hog)'
@@ -113,6 +109,7 @@ interface FakeRelease {
     mirror: string
     home: string
     installDir: string
+    sysroot: string
 }
 
 async function sh(command: string[], cwd: string): Promise<void> {
@@ -137,7 +134,9 @@ async function fakeRelease(
         mirror: join(root, 'mirror'),
         home: join(root, 'home'),
         installDir: join(root, 'home', 'bin'),
+        sysroot: join(root, 'sysroot'),
     }
+    await writeSysroot(release.sysroot, { ldd: GLIBC_LDD })
     const target = TARGETS.find((candidate) => candidate.id === (options.target ?? here))!
 
     const build = join(root, 'build')
@@ -203,6 +202,7 @@ async function install(
             HOG_RELEASES_URL: `file://${release.bucket}`,
             HOG_MIRROR_URL: `file://${release.mirror}`,
             HOG_INSTALL_DIR: release.installDir,
+            HOG_SYSROOT: release.sysroot,
         },
         stdout: 'pipe',
         stderr: 'pipe',
@@ -215,11 +215,35 @@ async function install(
     return { exitCode, stdout, stderr }
 }
 
+async function writeSysroot(root: string, files: { ldd?: string; muslLoader?: boolean }): Promise<void> {
+    await mkdir(join(root, 'usr', 'bin'), { recursive: true })
+    await mkdir(join(root, 'lib'), { recursive: true })
+    if (files.ldd !== undefined) {
+        await writeFile(join(root, 'usr', 'bin', 'ldd'), files.ldd)
+    }
+    if (files.muslLoader) {
+        await writeFile(join(root, 'lib', 'ld-musl-x86_64.so.1'), '')
+    }
+}
+
 function receiptPath(release: FakeRelease): string {
     return process.platform === 'darwin'
         ? join(release.home, 'Library', 'Application Support', 'hog', 'install.json')
         : join(release.home, '.config', 'hog', 'install.json')
 }
+
+const LIBC_CASES = [
+    ['glibc with musl installed', { ldd: GLIBC_LDD, muslLoader: true }, 'linux-x64'],
+    ['Alpine', { ldd: MUSL_LDD, muslLoader: true }, 'linux-x64-musl'],
+    ['musl without ldd', { muslLoader: true }, 'linux-x64-musl'],
+    ['glibc without ldd', {}, 'linux-x64'],
+] as const
+
+test.each(LIBC_CASES)('hog upgrade picks the same libc as install.sh for %s', (_name, files, target) => {
+    const libraryFiles = 'muslLoader' in files ? ['ld-musl-x86_64.so.1'] : []
+
+    expect(usesMusl('ldd' in files ? files.ldd : undefined, libraryFiles)).toBe(target.endsWith('-musl'))
+})
 
 describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
     test('installs the latest release and records the install', async () => {
@@ -320,6 +344,17 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
 
         expect(result.exitCode).toBe(0)
         expect(result.stdout).toContain('Installing hog 1.2.3 for linux-x64.')
+    })
+
+    test.each(LIBC_CASES)('picks the Linux build for %s', async (_name, files, target) => {
+        const release = await fakeRelease('1.2.3', 'bucket', { target })
+        await rm(release.sysroot, { recursive: true })
+        await writeSysroot(release.sysroot, files)
+
+        const result = await install(release, [], { s: 'Linux', m: 'x86_64' })
+
+        expect(result.exitCode).toBe(0)
+        expect(result.stdout).toContain(`Installing hog 1.2.3 for ${target}.`)
     })
 })
 

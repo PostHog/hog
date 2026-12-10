@@ -335,14 +335,17 @@ export async function replaceExecutables(files: ExecutableFile[]): Promise<void>
     }
 }
 
+export function usesMusl(ldd: string | undefined, libraryFiles: readonly string[]): boolean {
+    return ldd === undefined ? libraryFiles.some((name) => name.startsWith('ld-musl-')) : ldd.includes('musl')
+}
+
 async function isMusl(): Promise<boolean> {
-    for (const folder of ['/lib', '/usr/lib']) {
-        const names = await readdir(folder).catch(() => [] as string[])
-        if (names.some((name) => name.startsWith('ld-musl-'))) {
-            return true
-        }
-    }
-    return false
+    const ldd = await readFile('/usr/bin/ldd', 'latin1').catch(() => undefined)
+    const libraryFiles =
+        ldd === undefined
+            ? (await Promise.all(['/lib', '/usr/lib'].map((folder) => readdir(folder).catch(() => [])))).flat()
+            : []
+    return usesMusl(ldd, libraryFiles)
 }
 
 export function processRuntime(): Runtime {

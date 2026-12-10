@@ -23,6 +23,7 @@ set -eu
 
 HOG_RELEASES_URL="${HOG_RELEASES_URL:-https://releases.posthog.com/hog}"
 HOG_MIRROR_URL="${HOG_MIRROR_URL:-https://github.com/PostHog/posthog/releases/download}"
+HOG_SYSROOT="${HOG_SYSROOT:-}"
 
 say() {
     printf '%s\n' "$*"
@@ -107,14 +108,21 @@ or in PowerShell:
 
     target="$os-$arch"
 
-    # musl systems such as Alpine have a loader named ld-musl-<arch>.so.1, and glibc systems don't.
+    # npm picks the libc of hog's package from /usr/bin/ldd, so this does too. A glibc system can have
+    # musl's loader installed, so the loader decides only when ldd is missing.
     if [ "$os" = linux ]; then
-        for loader in /lib/ld-musl-* /usr/lib/ld-musl-*; do
-            if [ -e "$loader" ]; then
+        if [ -r "$HOG_SYSROOT/usr/bin/ldd" ]; then
+            if grep -q musl "$HOG_SYSROOT/usr/bin/ldd"; then
                 target="$target-musl"
-                break
             fi
-        done
+        else
+            for loader in "$HOG_SYSROOT"/lib/ld-musl-* "$HOG_SYSROOT"/usr/lib/ld-musl-*; do
+                if [ -e "$loader" ]; then
+                    target="$target-musl"
+                    break
+                fi
+            done
+        fi
     fi
 }
 
