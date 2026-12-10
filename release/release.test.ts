@@ -10,7 +10,7 @@ import { readJson } from '../src/testing'
 import type { Artifact } from '../src/updates/manifest'
 import { NoticeSchema } from '../src/updates/notices'
 import { archiveName, rustTarget, shippedBinaries, TARGETS } from '../src/updates/targets'
-import { buildManifest, sha256Sums, wrapperPackageJson } from './artifacts'
+import { buildManifest, platformPackageJson, sha256Sums, wrapperPackageJson } from './artifacts'
 import noticesFile from './notices.generated.json' with { type: 'json' }
 
 const launcher = createRequire(import.meta.url)('./npm/hog.cjs') as {
@@ -348,6 +348,14 @@ test.skipIf(!Bun.which('npm'))('the npm launcher package installs the hog comman
     expect(tarball!.files.map((file) => file.path).sort()).toEqual(['bin/hog.cjs', 'package.json'])
     expect(wrapperPackageJson('1.1.0-alpha.1').bin).toEqual({ hog: 'bin/hog.cjs' })
     expect((await readFile(join(folder, 'bin', 'hog.cjs'), 'utf8')).startsWith('#!/usr/bin/env node\n')).toBe(true)
+})
+
+// Yarn PnP runs files from its zip cache unless a package is unplugged, and the bundler plugins spawn bin/hog.cjs by its path.
+test('the npm launcher and platform packages ask Yarn to unplug them', () => {
+    expect(wrapperPackageJson('1.1.0-alpha.1').preferUnplugged).toBe(true)
+    for (const target of TARGETS) {
+        expect(platformPackageJson(target, '1.1.0-alpha.1').preferUnplugged).toBe(true)
+    }
 })
 
 const PackOutput = z.array(z.object({ files: z.array(z.object({ path: z.string() })) }))

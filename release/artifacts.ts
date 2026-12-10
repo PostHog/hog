@@ -95,6 +95,8 @@ export function wrapperPackageJson(version: string): PackageJson {
         bin: { hog: 'bin/hog.cjs' },
         files: ['bin/hog.cjs'],
         engines: { node: '>=18' },
+        // Yarn PnP keeps a package zipped unless it is unplugged, and a tool that runs hog by its path can't run a file inside a zip.
+        preferUnplugged: true,
         optionalDependencies: Object.fromEntries(TARGETS.map((target) => [npmPackageName(target), version])),
     }
 }
