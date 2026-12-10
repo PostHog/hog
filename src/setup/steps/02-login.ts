@@ -73,7 +73,9 @@ function userMessage(url: string, { projectId, region, recording, reason }: Logi
         region !== undefined || recording || reason !== undefined ? 'Not OK? Tell me.' : '',
     ]
 
-    return `Connect PostHog${project}${withRecording}${inRegion}: ${url}\n${notes.filter(Boolean).join(' ')}`.trim()
+    return [`Connect PostHog${project}${withRecording}${inRegion}:`, url, notes.filter(Boolean).join(' ')]
+        .filter(Boolean)
+        .join('\n')
 }
 
 // An agent's tool call times out after a few minutes, so one `hog setup` waits this long at most and
@@ -119,7 +121,7 @@ function waitingStop(
             pollAfterSeconds: 0,
             maxRuns: AGENT_MAX_RUNS,
             message: userMessage(url, { projectId, region, recording: leaveOutCommand !== undefined, reason }),
-            instructions: `Send the user \`next.message\` as it is, in a message they see now. Write nothing before or after it in that message, because a longer message can reach them without the link. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send it once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${changes}`,
+            instructions: `Send the user \`next.message\` as it is, in a message they see now. Write nothing before or after it in that message, because a longer message can reach them without the link. Keep \`next.url\` on a line of its own, exactly as given, so the user can open it. Never shorten it to the host or replace it with the code. Send the message once. Don't send it again when a later run returns the same link. Then run \`${SETUP_COMMAND}\` at once, without waiting for the user to reply. Each run waits up to ${AGENT_WAIT_SECONDS} seconds for the approval, and goes on with setup as soon as the user approves. Its last request to PostHog and saving the login can take longer, so give each run ${AGENT_RUN_SECONDS} seconds before you stop it. If a run returns this same link, the user hasn't approved yet. Run \`${SETUP_COMMAND}\` again right away. Don't sleep between runs. After ${AGENT_MAX_RUNS} runs in a row that return this link, about ${KEEP_WAITING_MINUTES} minutes, end your turn with a message that asks the user to tell you once they have approved. When they tell you, run \`${SETUP_COMMAND}\` again.${changes}`,
             withoutRecording: leaveOutCommand,
             sendsReason: reason,
             withoutReason: reason === undefined ? undefined : KEEP_REASON,

@@ -317,7 +317,7 @@ describe('hog setup', () => {
                 waitSeconds: 90,
                 pollAfterSeconds: 0,
                 maxRuns: 7,
-                message: `Connect PostHog with session recording: ${EU}/device?code=BCDF-GHJK\nThis tells PostHog why: "See where users drop off". Not OK? Tell me.`,
+                message: `Connect PostHog with session recording:\n${EU}/device?code=BCDF-GHJK\nThis tells PostHog why: "See where users drop off". Not OK? Tell me.`,
                 instructions: expect.stringContaining(
                     'Then run `hog setup` at once, without waiting for the user to reply. Each run waits up to 90 seconds for the approval'
                 ),
@@ -605,7 +605,7 @@ describe('hog setup', () => {
         const { message, instructions } = (started.json() as any).next
         expect(message.length).toBeLessThan(195)
         expect(message).toBe(
-            `Connect PostHog project 1234567 with session recording (US Cloud): https://us.posthog.com/device?code=BCDF-GHJK\nThis tells PostHog why: "${shown}". Not OK? Tell me.`
+            `Connect PostHog project 1234567 with session recording (US Cloud):\nhttps://us.posthog.com/device?code=BCDF-GHJK\nThis tells PostHog why: "${shown}". Not OK? Tell me.`
         )
         expect(instructions).toContain('Write nothing before or after it')
         expect(
@@ -1295,14 +1295,14 @@ describe('hog setup', () => {
         const moved = await machine.run(['setup', '--region', 'eu'])
 
         expect((started.json() as any).next.message).toBe(
-            'Connect PostHog (US Cloud): https://us.posthog.com/device?code=BCDF-GHJK\nNot OK? Tell me.'
+            'Connect PostHog (US Cloud):\nhttps://us.posthog.com/device?code=BCDF-GHJK\nNot OK? Tell me.'
         )
         expect(moved.json()).toMatchObject({
             code: 'setup_login_pending',
             next: { url: `${EU}/device?code=BCDF-GHJK` },
         })
         expect((moved.json() as any).next.instructions).not.toContain('--region')
-        expect((moved.json() as any).next.message).toBe(`Connect PostHog: ${EU}/device?code=BCDF-GHJK`)
+        expect((moved.json() as any).next.message).toBe(`Connect PostHog:\n${EU}/device?code=BCDF-GHJK`)
     })
 
     test.each([
