@@ -300,6 +300,8 @@ It saves them in `~/.posthog/skills/` (`HOG_HOME` moves the folder), and serves 
 ## MCP server
 
 `hog mcp add` adds PostHog's MCP server to your agent's settings, in the same file and format as the Wizard, so either tool sees what the other added.
+Run `hog mcp add` in an interactive terminal to choose an agent. When a supported agent runs the command, hog connects that agent automatically.
+In a script, pass the agent explicitly, for example `hog mcp add --agent cursor`. Repeat `--agent` to connect several agents.
 
 | Agent          | `--agent`        | File                                                                                                             |
 | -------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -313,7 +315,6 @@ It saves them in `~/.posthog/skills/` (`HOG_HOME` moves the folder), and serves 
 
 - The entry is the server URL, `https://mcp.posthog.com/mcp`, and never a key. The agent logs in to PostHog with OAuth the first time it connects.
 - The server serves PostHog Cloud, so a self-hosted host stops the command.
-- The agent running hog gets the server. `--agent <name>` overrides it and can repeat.
 - Other servers and comments in the file are kept. An agent that already has a `posthog` entry for PostHog's MCP server keeps it, unless you pass `--force`. For Claude Code, such an entry `claude mcp add` put in `~/.claude.json` counts too.
 - A `posthog` entry that connects to another server stops the command with `mcp_foreign_server`, and hog writes nothing. `--force` replaces it.
 - Agents get `{ added: [{ agent, path, status }] }`, where `status` is `added`, `replaced` or `already_added`.

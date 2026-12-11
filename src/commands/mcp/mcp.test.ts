@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { parse } from 'jsonc-parser'
 
+import { run } from '@/cli'
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import type { Env } from '@/core/runtime'
-import { runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
+import { fakeRuntime, runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
 
 const URL = 'https://mcp.posthog.com/mcp'
 const WIZARD_URL = 'https://mcp.posthog.com/mcp?features=flags,insights'
@@ -479,6 +480,30 @@ describe('hog mcp add', () => {
             expect(json(result.files[written])).toEqual({ mcpServers: { posthog: { type: 'http', url: URL } } })
         }
         expect(result.files['/work/.mcp.json']).toBeUndefined()
+    })
+
+    test('a person in a terminal can choose which agent to connect', async () => {
+        const result = await mcp([], {}, { stdoutIsTTY: true, answers: ['cursor'] })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        const path = `${HOME}/.cursor/mcp.json`
+        expect(result.files).toEqual({ ...REPOSITORY, [path]: expect.any(String) })
+        expect(json(result.files[path])).toEqual({ mcpServers: { posthog: { url: URL } } })
+    })
+
+    test.each<[NodeJS.Platform, boolean, boolean]>([
+        ['linux', false, true],
+        ['win32', true, false],
+        ['darwin', true, true],
+    ])('the picker offers agents supported on %s', async (platform, offersClaudeDesktop, offersZed) => {
+        const runtime = fakeRuntime({ platform, stdoutIsTTY: true, answers: ['cursor'] })
+        const picker = spyOn(runtime.prompts, 'select')
+
+        await run(['mcp', 'add'], runtime)
+
+        const choices = picker.mock.calls[0]?.[1].map(({ value }) => value)
+        expect(choices?.includes('claude-desktop')).toBe(offersClaudeDesktop)
+        expect(choices?.includes('zed')).toBe(offersZed)
     })
 
     test('a person is told how the agent logs in, and the detected agent is used', async () => {
