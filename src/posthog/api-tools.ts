@@ -5,7 +5,7 @@ import type {
     ApiToolLibrary,
     ApiToolResult,
     ApiToolSummary,
-} from '@posthog/mcp/src/cli/library-types'
+} from '@posthog/sdk'
 
 import type { Context } from '@/core/context'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, HogError } from '@/core/errors'

@@ -1,4 +1,4 @@
-import type { SkillCommands } from '@posthog/mcp/src/cli/library-types'
+import type { SkillCommands } from '@posthog/sdk'
 
 // The skills commands hog prints. The skills library also names them in the text it serves, in place
 // of the MCP `learn` command.

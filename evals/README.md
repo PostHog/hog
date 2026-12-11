@@ -28,12 +28,12 @@ StuntHog has no simulated user, so an agent can't get a reply mid-session. The `
 You need Docker, Bun, and StuntHog running with an OpenRouter key saved under **API keys**. The default models run through StuntHog's Pi harness on that key. `claude` and `codex` need Anthropic and OpenAI keys, and `opencode` needs OpenCode installed on the host.
 
 ```sh
-hog/evals/mock/start.sh                 # fake PostHog, plus Dockerfiles for the latest hog
-HOG_VERSION=1.0.0 hog/evals/mock/start.sh
-bun hog/evals/stunthog.ts               # create or update the evals
-bun hog/evals/stunthog.ts --run --only replay,eu --count 3
-bun hog/evals/report.ts                 # scores and failed criteria for the latest run of each eval
-bun hog/evals/report.ts --session <id>  # the commands one Pi agent ran, and its final message
+evals/mock/start.sh                 # fake PostHog, plus Dockerfiles for the latest hog
+HOG_VERSION=1.0.0 evals/mock/start.sh
+bun evals/stunthog.ts               # create or update the evals
+bun evals/stunthog.ts --run --only replay,eu --count 3
+bun evals/report.ts                 # scores and failed criteria for the latest run of each eval
+bun evals/report.ts --session <id>  # the commands one Pi agent ran, and its final message
 ```
 
 OpenRouter refuses a request when the credit left can't cover every request in flight. With little credit, set **Session concurrency** to 1 in StuntHog's settings.
@@ -58,10 +58,10 @@ Running the script again updates the evals in place. StuntHog keeps earlier revi
 
 ```sh
 git checkout my-change
-hog/evals/variant.sh my-change                 # SKILLS_ZIP=<path> also serves a local context-mill bundle
-bun hog/evals/stunthog.ts --variant my-change --run --only handoff,basic
-git checkout master && hog/evals/variant.sh base
-bun hog/evals/stunthog.ts --variant base --run --only handoff,basic
+evals/variant.sh my-change                 # SKILLS_ZIP=<path> also serves a local context-mill bundle
+bun evals/stunthog.ts --variant my-change --run --only handoff,basic
+git checkout master && evals/variant.sh base
+bun evals/stunthog.ts --variant base --run --only handoff,basic
 ```
 
 Compare more than one session per model: the same build scores a criterion or two apart between runs.

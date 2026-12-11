@@ -1,4 +1,4 @@
-import type { CatalogSkill, SkillAssetStatus, SkillKind } from '@posthog/mcp/src/cli/library-types'
+import type { CatalogSkill, SkillAssetStatus, SkillKind } from '@posthog/sdk'
 
 import { defineCommand } from '@/core/command'
 import { plural } from '@/core/text'

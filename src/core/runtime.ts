@@ -23,7 +23,7 @@ import type {
     ApiToolLibraryOptions,
     SkillsLibrary,
     SkillsLibraryOptions,
-} from '@posthog/mcp/src/cli/library-types'
+} from '@posthog/sdk'
 
 import { queryTerminalBackground } from '@/brand/background'
 import type { Background } from '@/brand/draw'
@@ -140,17 +140,13 @@ export interface Runtime {
 
 const BROWSER_LAUNCH_MS = 1000
 
-// `pnpm --filter @posthog/mcp build:cli:library` writes both libraries, so a run from source before it fails with a hint.
+// Both libraries come from the @posthog/sdk package, so a run from source before `bun install` fails with a hint.
 async function loadMcpLibrary<T>(load: () => Promise<T>, code: string, name: string): Promise<T> {
     try {
         return await load()
     } catch (error) {
         if ((error as { code?: string }).code === 'ERR_MODULE_NOT_FOUND') {
-            throw new HogError(
-                code,
-                `hog couldn't find ${name}.`,
-                'Run `pnpm --filter hog build:mcp`, then run the command again.'
-            )
+            throw new HogError(code, `hog couldn't find ${name}.`, 'Run `bun install`, then run the command again.')
         }
         throw error
     }
@@ -512,13 +508,13 @@ export function processRuntime(): Runtime {
         },
         loadApiTools: (options) =>
             loadMcpLibrary(
-                async () => (await import('@posthog/mcp/dist/cli-library.mjs')).createApiToolLibrary(options),
+                async () => (await import('@posthog/sdk')).createApiToolLibrary(options),
                 'api_tools_missing',
                 'the API tool catalog'
             ),
         loadSkills: (options) =>
             loadMcpLibrary(
-                async () => (await import('@posthog/mcp/dist/cli-skills.mjs')).createSkillsLibrary(options),
+                async () => (await import('@posthog/sdk/skills')).createSkillsLibrary(options),
                 'skills_missing',
                 'the skills library'
             ),

@@ -31,7 +31,7 @@ function Install-Hog {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
     $releases = if ($env:HOG_RELEASES_URL) { $env:HOG_RELEASES_URL } else { 'https://releases.posthog.com/hog' }
-    $mirror = if ($env:HOG_MIRROR_URL) { $env:HOG_MIRROR_URL } else { 'https://github.com/PostHog/posthog/releases/download' }
+    $mirror = if ($env:HOG_MIRROR_URL) { $env:HOG_MIRROR_URL } else { 'https://github.com/PostHog/hog/releases/download' }
 
     # Color for a person at a terminal, unless NO_COLOR asks for none (https://no-color.org).
     $color = -not $env:NO_COLOR -and -not [Console]::IsOutputRedirected
@@ -119,7 +119,7 @@ function Install-Hog {
                 }
             }
             try {
-                Get-HogFile "$mirror/hog/v$Version/$file" $destination $mode
+                Get-HogFile "$mirror/v$Version/$file" $destination $mode
             } catch {
                 throw "Couldn't download $file for hog $Version."
             }

@@ -1,0 +1,91 @@
+name: CI
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+    contents: read
+
+env:
+    # The bun that hog ships with, as BUN_VERSION in release.yml.
+    BUN_VERSION: 1.4.5
+    # Pinned by digest, so a retagged image can't change what the rules check.
+    SEMGREP_IMAGE: semgrep/semgrep:1.175.0@sha256:b94b53d02fd4a022f9eac4e2af1380f5c3c4c21400e79d3336bdff1d1db5e796
+
+jobs:
+    hog:
+        name: Typecheck and test
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  persist-credentials: false
+
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version: ${{ env.BUN_VERSION }}
+
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+
+            # hog-worker is the Rust program in worker/ that does hog's file work. The tests run hog against
+            # it, so it is built before them.
+            - name: Read the Rust version hog-worker builds with
+              id: rust
+              run: echo "version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' worker/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+              with:
+                  toolchain: ${{ steps.rust.outputs.version }}
+                  components: clippy, rustfmt
+
+            - name: Check hog-worker formatting
+              working-directory: worker
+              run: cargo fmt -- --check
+
+            - name: Lint hog-worker
+              working-directory: worker
+              run: cargo clippy --locked --all-targets -- -D warnings
+
+            - name: Test hog-worker
+              working-directory: worker
+              run: cargo test --locked
+
+            - name: Build hog-worker
+              run: bun run build:worker
+
+            - name: Typecheck
+              run: bun run typecheck
+
+            - name: Test
+              run: bun test
+
+    semgrep:
+        name: Semgrep rules
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  persist-credentials: false
+
+            # The fixture next to each rule says which lines it must flag and which it must leave alone, so a
+            # rule that stops matching fails here before it stops guarding the code.
+            - name: Test the rules
+              run: >-
+                  docker run --rm --network none --volume "$PWD:/src" --workdir /src "$SEMGREP_IMAGE"
+                  semgrep --test --metrics=off --config .semgrep/hog-typed-boundaries.yaml .semgrep/hog-typed-boundaries.test.ts
+
+            - name: Check the code
+              run: >-
+                  docker run --rm --network none --volume "$PWD:/src" --workdir /src "$SEMGREP_IMAGE"
+                  semgrep scan --error --metrics=off --disable-version-check --config .semgrep/hog-typed-boundaries.yaml .

@@ -13,17 +13,17 @@ import { BUILD_DATE, VERSION } from '@/version'
 
 import type { ReleaseMode } from './session'
 
-// hog-worker is the Rust program in hog/worker/ that reads, rewrites and writes build output with
-// the code posthog-cli runs, so the bytes match. hog/worker/src/main.rs describes the requests.
+// hog-worker is the Rust program in worker/ that reads, rewrites and writes build output with
+// the code posthog-cli runs, so the bytes match. worker/src/main.rs describes the requests.
 
-// Must equal PROTOCOL in hog/worker/src/main.rs. hog and the worker are two files, so an upgrade
+// Must equal PROTOCOL in worker/src/main.rs. hog and the worker are two files, so an upgrade
 // that replaced only one of them is caught here instead of in a request the other can't read.
 export const WORKER_PROTOCOL = 4
 
 // A first run of a signed binary can wait on the system's notarization check.
 const WORKER_CHECK_TIMEOUT_MS = 30_000
 
-// Where `pnpm --filter hog build:worker` puts the worker, for a hog that runs from source.
+// Where `bun run build:worker` puts the worker, for a hog that runs from source.
 const SOURCE_BUILD = join(import.meta.dir, '..', '..', 'worker', 'target', 'release')
 
 // The worker sits next to the hog binary, and hog never looks anywhere else: a `hog-worker` found
@@ -244,7 +244,7 @@ export class Worker {
                     'worker_missing',
                     `hog couldn't start hog-worker at ${this.path}: ${(error as Error).message}`,
                     FROM_SOURCE
-                        ? 'Run `pnpm --filter hog build:worker` to build it.'
+                        ? 'Run `bun run build:worker` to build it.'
                         : `hog-worker ships next to hog. ${upgradeHint(this.path)}`
                 )
             }

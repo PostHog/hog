@@ -1,0 +1,316 @@
+name: Release pull request
+
+# Keeps one pull request from chore/release open while changesets wait on main. Each push to main resets
+# the branch to main, runs `sampo release` on it and commits the bump as the hog releaser App, so the pull
+# request always holds the next version and its changelog. Merging it is the release: the Release workflow
+# publishes the version once someone approves it in hog-release. See README.md, "Releases".
+#
+# The check job runs on that pull request and fails unless the App made every commit and only the release
+# files changed. With the code owner review on main's ruleset, that makes the bump the only way to change the
+# version, and team-growth the ones who merge it.
+#
+# The update job runs in the hog-release-pr environment, which holds the App key. README.md, "Setting up
+# releases", lists what has to exist first.
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+env:
+    SAMPO_VERSION: 0.17.4
+    RELEASE_BRANCH: chore/release
+    # The files a release pull request may change. The Release workflow checks the merged commit with the
+    # same pattern.
+    RELEASE_FILES: '^(package\.json|CHANGELOG\.md|\.sampo/(changesets|prerelease)/[^/]+\.md)$'
+
+jobs:
+    update:
+        name: Update the release pull request
+        if: >-
+            github.event_name != 'pull_request' && github.repository == 'PostHog/hog' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        # Holds the hog releaser App key. It has no reviewers and admits only main, so a workflow on another
+        # branch can't read the key.
+        environment: hog-release-pr
+        # The newest main wins: a run still working on an older one would only open a pull request that
+        # this run replaces.
+        concurrency:
+            group: release-pr-update
+            cancel-in-progress: true
+        permissions:
+            contents: read
+            # sampo reads the pull requests that added the changesets, for the changelog.
+            pull-requests: read
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: main
+                  # sampo reads the history to credit each changeset's commit and pull request.
+                  fetch-depth: 0
+                  filter: blob:none
+                  # The steps that write get the App token explicitly, so sampo can't read it from the git
+                  # config.
+                  persist-credentials: false
+
+            - name: Check for changesets
+              id: changesets
+              run: |
+                  changesets=$(find .sampo/changesets -name '*.md' 2>/dev/null | sort)
+                  if [ -z "$changesets" ]; then
+                      echo "pending=false" >> "$GITHUB_OUTPUT"
+                      echo "No changesets wait on main"
+                      exit 0
+                  fi
+                  echo "pending=true" >> "$GITHUB_OUTPUT"
+                  {
+                      echo "### Pending changesets"
+                      echo
+                      printf '%s\n' "$changesets" | sed 's/^/- /'
+                  } >> "$GITHUB_STEP_SUMMARY"
+
+            # GitHub refuses to let an App move the release branch to a commit whose workflow files differ
+            # from the branch's without the workflows permission.
+            - name: Get the hog releaser token
+              id: app-token
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              with:
+                  client-id: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY }}
+                  permission-contents: write
+                  permission-pull-requests: write
+                  permission-workflows: write
+
+            - name: Find the open release pull request
+              id: existing
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  REPOSITORY: ${{ github.repository }}
+              run: |
+                  set -euo pipefail
+                  numbers=$(gh api --paginate "repos/$REPOSITORY/pulls?state=open&base=main&head=${REPOSITORY%%/*}:$RELEASE_BRANCH" --jq '.[].number')
+                  if [ "$(printf '%s\n' "$numbers" | sed '/^$/d' | wc -l)" -gt 1 ]; then
+                      echo "::error::More than one release pull request is open from $RELEASE_BRANCH"
+                      exit 1
+                  fi
+                  echo "number=$(printf '%s\n' "$numbers" | sed -n '1p')" >> "$GITHUB_OUTPUT"
+
+            - name: Close the release pull request
+              if: steps.changesets.outputs.pending == 'false' && steps.existing.outputs.number != ''
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  NUMBER: ${{ steps.existing.outputs.number }}
+                  REPOSITORY: ${{ github.repository }}
+              run: gh pr close "$NUMBER" --repo "$REPOSITORY" --comment 'No changesets wait on main any more, so there is nothing to release.'
+
+            - name: Read the Rust version hog-worker builds with
+              id: rust
+              if: steps.changesets.outputs.pending == 'true'
+              run: echo "version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' worker/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+            - name: Install Rust
+              if: steps.changesets.outputs.pending == 'true'
+              uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+              with:
+                  toolchain: ${{ steps.rust.outputs.version }}
+
+            # Built from crates.io on every run, with no cache, because this job holds the releaser App key.
+            - name: Install Sampo CLI
+              if: steps.changesets.outputs.pending == 'true'
+              run: cargo install sampo --version "$SAMPO_VERSION" --locked
+
+            # While the version is a prerelease, sampo bumps the prerelease number and moves the consumed
+            # changesets to .sampo/prerelease/.
+            - name: Prepare the release with Sampo
+              id: sampo
+              if: steps.changesets.outputs.pending == 'true'
+              env:
+                  # sampo only reads public pull request data, which the job token covers.
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  sampo release
+                  version=$(jq -r '.version' package.json)
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "Prepared hog v$version"
+
+            - name: Check the release changes
+              if: steps.sampo.outputs.version != ''
+              env:
+                  VERSION: ${{ steps.sampo.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+                      echo "::error::Tag v$VERSION already exists"
+                      exit 1
+                  fi
+                  changed=$(git status --porcelain --untracked-files=all | awk '{ print $NF }')
+                  if [ -z "$changed" ]; then
+                      echo "::error::Sampo did not produce any release changes"
+                      exit 1
+                  fi
+                  unexpected=$(grep -Ev "$RELEASE_FILES" <<<"$changed" || true)
+                  if [ -n "$unexpected" ]; then
+                      echo "::error::Sampo changed files a release pull request may not change:"
+                      echo "$unexpected"
+                      exit 1
+                  fi
+
+            # The section sampo just wrote: from the first version heading to the next one.
+            - name: Write the pull request body
+              id: body
+              if: steps.sampo.outputs.version != ''
+              run: |
+                  set -euo pipefail
+                  body="$RUNNER_TEMP/release-pr.md"
+                  {
+                      echo "Merging this pull request releases the version below. The Release workflow publishes it once someone approves it in the \`hog-release\` environment."
+                      echo
+                      awk '/^## / { n++ } n == 1' CHANGELOG.md
+                  } >"$body"
+                  echo "path=$body" >> "$GITHUB_OUTPUT"
+
+            - name: Reset the release branch to main
+              if: steps.sampo.outputs.version != ''
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  REPOSITORY: ${{ github.repository }}
+              run: |
+                  set -euo pipefail
+                  main_sha=$(git rev-parse HEAD)
+                  if gh api "repos/$REPOSITORY/git/ref/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
+                      gh api -X PATCH "repos/$REPOSITORY/git/refs/heads/$RELEASE_BRANCH" -f sha="$main_sha" -F force=true >/dev/null
+                  else
+                      gh api "repos/$REPOSITORY/git/refs" -f ref="refs/heads/$RELEASE_BRANCH" -f sha="$main_sha" >/dev/null
+                  fi
+
+            # Through the API, so GitHub signs the commit as the App, which the check job and the Release
+            # workflow require.
+            - name: Commit the release changes
+              id: commit
+              if: steps.sampo.outputs.version != ''
+              uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
+              with:
+                  commit_message: 'chore(release): hog v${{ steps.sampo.outputs.version }}'
+                  repo: ${{ github.repository }}
+                  branch: ${{ env.RELEASE_BRANCH }}
+              env:
+                  GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
+            - name: Open or update the release pull request
+              if: steps.commit.outputs.commit-hash != ''
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  BODY: ${{ steps.body.outputs.path }}
+                  NUMBER: ${{ steps.existing.outputs.number }}
+                  REPOSITORY: ${{ github.repository }}
+                  VERSION: ${{ steps.sampo.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  title="chore(release): hog v$VERSION"
+                  if [ -n "$NUMBER" ]; then
+                      gh pr edit "$NUMBER" --repo "$REPOSITORY" --title "$title" --body-file "$BODY"
+                      url=$(gh pr view "$NUMBER" --repo "$REPOSITORY" --json url --jq '.url')
+                  else
+                      url=$(gh pr create --repo "$REPOSITORY" --base main --head "$RELEASE_BRANCH" \
+                          --title "$title" --body-file "$BODY")
+                  fi
+                  echo "Release pull request: $url" >> "$GITHUB_STEP_SUMMARY"
+
+            - name: Send failure event to PostHog
+              if: ${{ failure() }}
+              continue-on-error: true
+              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              with:
+                  posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
+                  event: 'posthog-sdk-github-release-workflow-failure'
+                  properties: >-
+                      {
+                        "commitSha": "${{ github.sha }}",
+                        "jobStatus": "${{ job.status }}",
+                        "ref": "${{ github.ref }}",
+                        "repository": "${{ github.repository }}",
+                        "sdk": "hog",
+                        "jobName": "release-pr",
+                        "packageName": "hog",
+                        "packageVersion": "${{ steps.sampo.outputs.version || 'unknown' }}",
+                        "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                        "alertText": ":rotating_light: Failed to update the hog release pull request :rotating_light:",
+                        "alertContext": "The release pull request may not hold the newest changesets."
+                      }
+
+    # A required check on main. On any other pull request it is skipped, which counts as passing. It runs
+    # the pull request's own event with a read-only token and no secrets, and reads everything through the
+    # API, so nothing from the branch runs.
+    check:
+        name: Check the release pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'chore/release'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            pull-requests: read
+        steps:
+            - name: Check who made the commits and what they change
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPOSITORY: ${{ github.repository }}
+                  NUMBER: ${{ github.event.pull_request.number }}
+                  RELEASER_LOGIN: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_LOGIN }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "$RELEASER_LOGIN" ]; then
+                      echo "::error::Set the GH_APP_POSTHOG_HOG_RELEASER_LOGIN variable to the hog releaser App's bot login, like hog-releaser[bot]"
+                      exit 1
+                  fi
+
+                  # Read now, not from the event, so a push after the event can't slip past.
+                  pr_data=$(gh api "repos/$REPOSITORY/pulls/$NUMBER")
+                  if [ "$(jq -r '.head.repo.full_name' <<<"$pr_data")" != "$REPOSITORY" ] \
+                      || [ "$(jq -r '.user.login' <<<"$pr_data")" != "$RELEASER_LOGIN" ]; then
+                      echo "::error::Only $RELEASER_LOGIN opens release pull requests, from $REPOSITORY"
+                      exit 1
+                  fi
+
+                  # GitHub commits and signs what the App writes through the API, so a commit a person
+                  # signed, even one that names the App as its author, doesn't pass.
+                  commits=$(gh api --paginate "repos/$REPOSITORY/pulls/$NUMBER/commits" \
+                      --jq '.[] | [.sha, (.author.login // "-"), (.committer.login // "-"), (.commit.verification.verified | tostring)] | @tsv')
+                  others=$(awk -F '\t' -v login="$RELEASER_LOGIN" '$2 != login || $3 != "web-flow" || $4 != "true" { print $1 }' <<<"$commits")
+                  if [ -n "$others" ]; then
+                      echo "::error::These commits weren't made and signed by $RELEASER_LOGIN through the API:"
+                      echo "$others"
+                      exit 1
+                  fi
+
+                  # A rename has an old path too, and both must be release files.
+                  files=$(gh api --paginate "repos/$REPOSITORY/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')
+                  unexpected=$(grep -Ev "$RELEASE_FILES" <<<"$files" || true)
+                  if [ -n "$unexpected" ]; then
+                      echo "::error::The release pull request changes more than the release files:"
+                      echo "$unexpected"
+                      exit 1
+                  fi
+
+                  base=$(jq -r '.base.sha' <<<"$pr_data")
+                  head=$(jq -r '.head.sha' <<<"$pr_data")
+                  package_at() {
+                      gh api -H "Accept: application/vnd.github.raw" "repos/$REPOSITORY/contents/package.json?ref=$1"
+                  }
+                  before=$(package_at "$base")
+                  after=$(package_at "$head")
+                  if [ "$(jq -S 'del(.version)' <<<"$before")" != "$(jq -S 'del(.version)' <<<"$after")" ]; then
+                      echo "::error::The release pull request changes package.json beyond its version"
+                      exit 1
+                  fi
+                  if [ "$(jq -r '.version' <<<"$before")" = "$(jq -r '.version' <<<"$after")" ]; then
+                      echo "::error::The release pull request doesn't change the version"
+                      exit 1
+                  fi
+                  echo "Every commit is $RELEASER_LOGIN's, and only the release files changed"

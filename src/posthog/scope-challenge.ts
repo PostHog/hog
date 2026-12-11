@@ -1,4 +1,4 @@
-import { parseInsufficientScopeChallenge } from '@posthog/mcp/src/lib/missing-scope'
+import { parseInsufficientScopeChallenge } from '@posthog/sdk/scopes'
 
 import type { Credentials } from './credentials'
 

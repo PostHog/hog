@@ -157,7 +157,7 @@ async function fakeRelease(
     }
 
     const versionFolder =
-        where === 'bucket' ? join(release.bucket, `v${version}`) : join(release.mirror, 'hog', `v${version}`)
+        where === 'bucket' ? join(release.bucket, `v${version}`) : join(release.mirror, `v${version}`)
     await mkdir(versionFolder, { recursive: true })
     const file = archiveName(target)
     await sh(['tar', '-czf', join(versionFolder, file), '-C', build, ...files], root)
@@ -494,7 +494,7 @@ function runtimeImports(entry: string): { files: string[]; packages: string[] } 
 }
 
 describe('the publish job', () => {
-    // release-hog.yml's publish job checks out only these folders and installs no packages.
+    // release.yml's publish job checks out only these folders and installs no packages.
     test('can load release/package.ts from what it checks out', () => {
         const { files, packages } = runtimeImports(join(HOG, 'release/package.ts'))
 

@@ -1,4 +1,4 @@
-import type { SkillAssetStatus, SkillsError } from '@posthog/mcp/src/cli/library-types'
+import type { SkillAssetStatus, SkillsError } from '@posthog/sdk'
 
 import type { KnownAgent } from '@/core/agent'
 import { EXIT_USAGE, HogError } from '@/core/errors'

@@ -2,15 +2,14 @@
 
 This directory stores pending release changesets for `hog`.
 
-Run from `hog/`:
+Run from the repository root:
 
 ```bash
 sampo add --package npm/hog --bump patch --message "Describe the change"
 ```
 
-The `Release hog` workflow consumes the files in `hog/.sampo/changesets/`, bumps `hog/package.json` and updates `hog/CHANGELOG.md`, then opens a release pull request with that bump.
-Merging it runs the workflow again, which builds and publishes the version.
-The file name says when a changeset releases. `weekly-<name>.md` waits for the weekly release on Tuesdays, and so do the `weekly-pr-<number>.md` changesets CI once added. Any other name starts a release when it merges. Rename the file `sampo add` writes after the change, with the `weekly-` prefix when it can wait.
-A change that reaches hog only through code compiled into it, like the MCP code in `services/mcp/`, needs no changeset: each release adds one for the pull requests that changed compiled files without one, and the weekly run releases for it alone. The Releases section of `hog/README.md` says when to add one anyway, and whether to bump `patch` or `minor`.
+Each push to main runs `sampo release` on the `chore/release` branch and keeps one pull request, `chore(release): hog v<version>`, open with the version bump, the changelog and the consumed changesets. A team-growth member merges it, and the `Release` workflow publishes the version once someone else approves it.
+Any file name works: every pending changeset goes into the next release pull request. Rename the file `sampo add` writes after the change.
+A bump of `@posthog/sdk`, which brings hog its built-in API tools and skills, is an ordinary pull request with its own changeset. A change with no changeset still ships in the next release, with no changelog line. The Releases section of `README.md` says whether to bump `patch` or `minor`.
 
-Do not run `sampo publish` or push `hog/v*` tags by hand.
+Do not run `sampo publish`, push `v*` tags or push to `chore/release` by hand.

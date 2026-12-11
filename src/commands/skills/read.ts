@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { SkillReadResult, SkillsError } from '@posthog/mcp/src/cli/library-types'
+import type { SkillReadResult, SkillsError } from '@posthog/sdk'
 
 import { defineCommand } from '@/core/command'
 import { EXIT_USAGE, HogError } from '@/core/errors'

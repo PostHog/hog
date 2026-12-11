@@ -7,7 +7,7 @@ import type {
     ApiToolLibraryOptions,
     SkillsLibrary,
     SkillsLibraryOptions,
-} from '@posthog/mcp/src/cli/library-types'
+} from '@posthog/sdk'
 
 import type { Background } from '@/brand/draw'
 import type { WorkloadProvider } from '@/ci/providers/registry'

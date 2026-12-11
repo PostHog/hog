@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const REPOSITORY = join(import.meta.dir, '..', '..', '..')
+const REPOSITORY = join(import.meta.dir, '..', '..')
 const EXACT = '='
 
 // posthog-cli is frozen, so hog-worker pins newer versions of these crates than posthog-cli resolves:
 // posthog-symbol-data because only 0.6.0 writes JVM bundles, and libz-sys for the zlib fix in
-// RUSTSEC-2026-0544. The container goldens in hog/worker/src/parity.rs still hold the symbol sets
+// RUSTSEC-2026-0544. The container goldens in worker/src/parity.rs still hold the symbol sets
 // posthog-cli writes to its bytes.
 const NEWER_THAN_POSTHOG_CLI = new Set(['libz-sys', 'posthog-symbol-data'])
 
@@ -22,10 +22,12 @@ interface Lockfile {
 const readToml = <T>(path: string): T => Bun.TOML.parse(readFileSync(join(REPOSITORY, path), 'utf8')) as T
 
 // hog-worker copies posthog-cli's byte-deciding code, so the crates that code calls must resolve to
-// the versions posthog-cli builds with. A bump on one side fails here until the other follows.
+// the versions posthog-cli builds with. posthog-cli is frozen in the PostHog/posthog repository, so
+// posthog-cli.Cargo.lock is a copy of its cli/Cargo.lock. A bump in worker/ fails here until it is
+// listed above.
 describe('hog-worker pins the crates posthog-cli resolves', () => {
-    const manifest = readToml<Manifest>('hog/worker/Cargo.toml')
-    const lockfile = readToml<Lockfile>('cli/Cargo.lock')
+    const manifest = readToml<Manifest>('worker/Cargo.toml')
+    const lockfile = readToml<Lockfile>('test/parity/posthog-cli.Cargo.lock')
     const pinned = Object.entries(manifest.dependencies).flatMap(([name, spec]) => {
         const version = typeof spec === 'string' ? spec : spec.version
         return version?.startsWith(EXACT) ? [[name, version.slice(EXACT.length)] as const] : []

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import type { CatalogSkill, SkillAssetStatus, SkillsLibrary, SkillsRelease } from '@posthog/mcp/src/cli/library-types'
+import type { CatalogSkill, SkillAssetStatus, SkillsLibrary, SkillsRelease } from '@posthog/sdk'
 
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
 import type { Env } from '@/core/runtime'

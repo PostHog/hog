@@ -1,8 +1,8 @@
 // Prints the latest StuntHog result for each hog eval and model, then the criteria that failed.
 //
-//   bun hog/evals/report.ts
-//   bun hog/evals/report.ts --session <id>     # the shell commands and the final message of one session
-//   bun hog/evals/report.ts --json > results.json
+//   bun evals/report.ts
+//   bun evals/report.ts --session <id>     # the shell commands and the final message of one session
+//   bun evals/report.ts --json > results.json
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
 

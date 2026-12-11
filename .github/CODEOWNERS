@@ -1,0 +1,7 @@
+# team-growth owns hog releases: the changelog, the release config, the release scripts and the workflows.
+# Changesets stay open to every team. With code owner review required on main, the release pull request,
+# which always changes CHANGELOG.md, needs a team-growth approval.
+/CHANGELOG.md @PostHog/team-growth
+/.sampo/config.toml @PostHog/team-growth
+/release/ @PostHog/team-growth
+/.github/ @PostHog/team-growth

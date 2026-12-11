@@ -43,7 +43,7 @@
 // their pairs, maps and binaries go. The others stay in memory until hog closes stdin, which ends
 // the worker. A dry run sends a null `folder`, and the worker then writes no file and answers a
 // null `path`. PROTOCOL changes whenever a request or an answer does, because hog and
-// the worker ship as two files, and WORKER_PROTOCOL in hog/src/error-tracking/worker.ts must
+// the worker ship as two files, and WORKER_PROTOCOL in src/error-tracking/worker.ts must
 // equal it.
 
 mod cleanup;

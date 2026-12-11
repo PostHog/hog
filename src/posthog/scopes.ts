@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { LEGACY_SCOPE_FALLBACKS, OAUTH_SCOPES_SUPPORTED } from '@posthog/mcp/src/lib/oauth-scopes.generated'
+import { LEGACY_SCOPE_FALLBACKS, OAUTH_SCOPES_SUPPORTED } from '@posthog/sdk/scopes'
 
 import { HogError } from '@/core/errors'
 

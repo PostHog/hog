@@ -43,7 +43,7 @@ const CacheSchema = z.object({
 type Latest = z.infer<typeof LatestSchema>
 type Cache = z.infer<typeof CacheSchema>
 
-// A run from source and a local `pnpm compile` have no build date, so they never check.
+// A run from source and a local `bun run compile` have no build date, so they never check.
 export function checksUpdates(runtime: Pick<Runtime, 'isDevelopment' | 'build'>): boolean {
     return !runtime.isDevelopment && runtime.build.date !== undefined
 }

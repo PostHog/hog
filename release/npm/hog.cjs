@@ -80,7 +80,7 @@ function main() {
     if (targets.length === 0) {
         fail(
             `there is no hog build for ${process.platform} on ${process.arch}. ` +
-                'See https://github.com/PostHog/posthog/tree/master/hog for the supported platforms.'
+                'See https://github.com/PostHog/hog#readme for the supported platforms.'
         )
     }
 

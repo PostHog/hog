@@ -1,7 +1,7 @@
 import { join, relative } from 'node:path'
 import { z } from 'zod'
 
-import type { SkillAssetStatus, SkillsLibrary, SkillsRelease } from '@posthog/mcp/src/cli/library-types'
+import type { SkillAssetStatus, SkillsLibrary, SkillsRelease } from '@posthog/sdk'
 
 import { KNOWN_AGENTS, knownAgent } from '@/core/agent'
 import { defineCommand } from '@/core/command'

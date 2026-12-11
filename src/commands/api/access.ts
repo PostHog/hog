@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { ApiKeyAccess, ApiToolLibrary } from '@posthog/mcp/src/cli/library-types'
+import type { ApiKeyAccess, ApiToolLibrary } from '@posthog/sdk'
 
 import { defineCommand } from '@/core/command'
 import type { Context } from '@/core/context'

@@ -1,9 +1,9 @@
 // Creates or updates the hog evals in a running StuntHog, and optionally starts them.
 //
-//   bun hog/evals/stunthog.ts
-//   bun hog/evals/stunthog.ts --run --only replay --models pi:anthropic/claude-sonnet-5.5 --count 3
+//   bun evals/stunthog.ts
+//   bun evals/stunthog.ts --run --only replay --models pi:anthropic/claude-sonnet-5.5 --count 3
 //
-// Run `hog/evals/mock/start.sh` first: the environments use the Dockerfiles it writes.
+// Run `evals/mock/start.sh` first: the environments use the Dockerfiles it writes.
 import { cpSync, existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -420,8 +420,8 @@ for (const spec of selected) {
     if (!existsSync(dockerfilePath)) {
         throw new Error(
             variant
-                ? `${dockerfilePath} is missing. Run hog/evals/variant.sh ${variant} first.`
-                : `${dockerfilePath} is missing. Run hog/evals/mock/start.sh first.`
+                ? `${dockerfilePath} is missing. Run evals/variant.sh ${variant} first.`
+                : `${dockerfilePath} is missing. Run evals/mock/start.sh first.`
         )
     }
     environments.set(

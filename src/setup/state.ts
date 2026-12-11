@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
-import type { SkillRead } from '@posthog/mcp/src/cli/library-types'
+import type { SkillRead } from '@posthog/sdk'
 
 import type { Context } from '@/core/context'
 import { withFileLock } from '@/core/file-lock'

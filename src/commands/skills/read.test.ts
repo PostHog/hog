@@ -9,7 +9,7 @@ import type {
     SkillsError,
     SkillsLibrary,
     SkillsLibraryOptions,
-} from '@posthog/mcp/src/cli/library-types'
+} from '@posthog/sdk'
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { SKILL_COMMANDS } from '@/core/skill-commands'

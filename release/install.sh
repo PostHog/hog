@@ -22,7 +22,7 @@ echo `# <#` >/dev/null
 set -eu
 
 HOG_RELEASES_URL="${HOG_RELEASES_URL:-https://releases.posthog.com/hog}"
-HOG_MIRROR_URL="${HOG_MIRROR_URL:-https://github.com/PostHog/posthog/releases/download}"
+HOG_MIRROR_URL="${HOG_MIRROR_URL:-https://github.com/PostHog/hog/releases/download}"
 HOG_SYSROOT="${HOG_SYSROOT:-}"
 
 say() {
@@ -155,7 +155,7 @@ fetch_release_file() {
         use_mirror=1
         say "${dim}Couldn't download $1 from $HOG_RELEASES_URL, so the rest comes from the GitHub mirror.${reset}"
     fi
-    download "$HOG_MIRROR_URL/hog/v$version/$1" "$tmp/$1" "${2:-}" ||
+    download "$HOG_MIRROR_URL/v$version/$1" "$tmp/$1" "${2:-}" ||
         err "couldn't download $1 for hog $version."
 }
 

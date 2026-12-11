@@ -7,13 +7,13 @@ So a byte that differs between the two CLIs breaks every customer who switches f
 `hog schema pull` must write the same module as `posthog-cli exp schema pull`, so a project can switch CLIs without a change to its generated code.
 
 These tests compare hog against goldens recorded from the Rust code.
-The goldens are checked in, so the tests need nothing from `cli/`. They do need hog-worker, which `pnpm --filter hog unit` builds from `hog/worker/` first. The container goldens are checked by `cargo test` in `hog/worker/`.
+The goldens are checked in, so the tests need nothing from `cli/`. They do need hog-worker, which `bun run unit` builds from `worker/` first. The container goldens are checked by `cargo test` in `worker/`.
 
 ## What is compared
 
 | Test                       | Golden                                                            | Recorded with                                                           |
 | -------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `hog/worker/src/parity.rs` | The content hash of a symbol set container, for 47 inputs         | `cli/examples/hog_parity_oracle.rs`, which calls posthog-cli's own code |
+| `worker/src/parity.rs` | The content hash of a symbol set container, for 47 inputs         | `cli/examples/hog_parity_oracle.rs`, which calls posthog-cli's own code |
 | `e2e.test.ts`              | Every request the CLI sends, the uploaded bytes and the exit code | The `posthog-cli` binary against `fake-server.ts`                       |
 
 Every scenario runs the real CLI, so the files it writes and the bytes it uploads come from hog-worker.
@@ -75,4 +75,4 @@ bun test/parity/record-e2e.ts "$TARGET/release/posthog-cli"
 Record the JavaScript scenarios with a binary from the same `cli/` version, and keep one bundle per folder in new fixtures: posthog-cli's walk order decides which bundle wins a shared map or a duplicate chunk ID.
 
 Regenerate them when posthog-cli changes what it uploads, and review the diff: a changed golden means hog and posthog-cli no longer agree until hog changes too.
-For a change to posthog-cli's symbol code, that means copying it into `hog/worker/src/` and raising the same dependency versions in `hog/worker/Cargo.toml`.
+For a change to posthog-cli's symbol code, that means copying it into `worker/src/` and raising the same dependency versions in `worker/Cargo.toml`.

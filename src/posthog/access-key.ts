@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { ApiKeyAccess } from '@posthog/mcp/src/cli/library-types'
+import type { ApiKeyAccess } from '@posthog/sdk'
 
 import { HogError } from '@/core/errors'
 import type { Runtime } from '@/core/runtime'

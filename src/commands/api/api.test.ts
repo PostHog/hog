@@ -11,7 +11,7 @@ import type {
     FeatureFlagValues,
     SkillsLibrary,
     SkillsLibraryOptions,
-} from '@posthog/mcp/src/cli/library-types'
+} from '@posthog/sdk'
 
 import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'

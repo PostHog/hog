@@ -1,7 +1,7 @@
 # hog
 
 `hog` is the PostHog command line.
-It replaces `posthog-cli` (in `cli/`), which keeps working until `hog` covers everything it does.
+It replaces `posthog-cli` (in `cli/` of the [PostHog repository](https://github.com/PostHog/posthog)), which keeps working until `hog` covers everything it does.
 
 `hog` is written in TypeScript and compiles to a single binary with [Bun](https://bun.sh).
 
@@ -264,7 +264,7 @@ Each PostHog serves those tools as data at `/api/cli/catalog.json`, built from t
 - A host on plain http gets the built-in tools for the same reason. A PostHog on this computer, such as `http://localhost:8000`, is the exception.
 - A call that PostHog refuses for an unknown or invalid field, or that reaches a missing endpoint, says the tool definitions may be out of date, and how to get newer ones.
 
-To work on the catalog locally, run hog against your dev stack with `--host http://localhost:8010`. `bin/start-backend` builds the catalog of your checkout when the backend starts, and `pnpm --filter=@posthog/mcp run build:cli:catalog` builds it again after you change a tool.
+To work on the catalog locally, run hog against a PostHog dev stack with `--host http://localhost:8010`. In the PostHog repository, `bin/start-backend` builds the catalog of your checkout when the backend starts, and `pnpm --filter=@posthog/mcp run build:cli:catalog` builds it again after you change a tool.
 
 ## Skills
 
@@ -412,7 +412,7 @@ A `typescript` entry with `"sdk": "none"` holds event types only, with no postho
 A `golang` entry with `"sdk": "posthog-go"` or `"posthog-go-v2"` pins the posthog-go version, and `--sdk` sets it. Without it, hog follows the nearest `go.mod`, and at a terminal asks when that does not decide. Older hog versions reject a `golang` entry with `sdk`. posthog-cli always writes 1.x.
 posthog-cli rewrites `posthog.json` with only `languages` when it pulls, so it drops the other settings. Restore them from version control after running it.
 
-`posthog.schema.json` is generated from `src/core/config.ts` with `pnpm --filter hog schema`.
+`posthog.schema.json` is generated from `src/core/config.ts` with `bun run schema`.
 
 ## Error tracking
 
@@ -558,59 +558,40 @@ Each command is one file under `src/commands/`, and declares what people and age
 Install [Bun](https://bun.sh) 1.3.3 or later, then from the repo root:
 
 ```bash
-pnpm --filter hog hog --help  # run hog from source
-pnpm --filter hog build:worker # build hog-worker, which `hog error-tracking` runs
-pnpm --filter hog unit        # build hog-worker, then run the tests
-pnpm --filter hog typecheck   # check types
-pnpm --filter hog compile     # build dist/hog for this machine
+bun install             # install the dependencies
+bun run hog --help     # run hog from source
+bun run build:worker   # build hog-worker, which `hog error-tracking` runs
+bun run unit           # build hog-worker, then run the tests
+bun run typecheck      # check types
+bun run compile        # build dist/hog for this machine
 ```
 
 `hog error-tracking` hands its file work to hog-worker, the Rust program in `worker/`, so those commands and their tests need a Rust toolchain. A run from source starts the worker that `build:worker` leaves in `worker/target/release/`. A compiled hog starts the `hog-worker` next to its own binary, and never looks for one anywhere else.
 
-A build from `pnpm compile` or a run from source reports the version in `package.json` without a build date, and never checks for updates.
+A build from `bun run compile` or a run from source reports the version in `package.json` without a build date, and never checks for updates.
 
 hog reads credentials only from the sources above. Runs from source keep their keychain items under their own name, so they never read or replace an installed hog's login. Bun would otherwise load a `.env` or `bunfig.toml` from the working folder, so the scripts turn that off. Older Bun versions ignore those flags, hence the minimum version.
 
 ## Releases
 
-hog releases the way posthog-cli does: a sampo changeset says what changed, and a person approves each release.
-The `Release hog` workflow (`.github/workflows/release-hog.yml`) runs it, and `release/` holds its scripts.
+hog releases from sampo changesets: a changeset says what changed, team-growth merges the release, and a second person approves publishing it.
+Two workflows run it, and `release/` holds their scripts:
 
-A change to code compiled into hog that the downloadable tool catalog can't deliver, such as a change to the MCP code the CLI library bundles, needs no changeset of its own.
-Every release builds master, so it ships those changes anyway.
-`release/catalog-gap.ts` reads the build metafiles of hog and the CLI library to find the compiled files the catalog can't deliver.
-It also counts every change under `worker/`, because hog-worker ships in every release beside hog.
-A change to the generated API schemas in `services/mcp/src/generated/`, or to the registry of generated tool modules, counts only when it reaches a tool the catalog doesn't carry or hand-written code, because hog builds every tool the catalog carries from its catalog entry.
+- `Release pull request` (`.github/workflows/release-pr.yml`) keeps one pull request from `chore/release` open while changesets wait on main.
+- `Release` (`.github/workflows/release.yml`) publishes the version once that pull request merges.
 
-On a pull request with such a change and no changeset, the `hog release check` workflow comments with the files and the choices below, and deletes the comment once a changeset is added. It runs the pull request's code with no secrets, so it works on forks, and `hog release check comment` posts the comment from the default branch.
-Before each release, and on each weekly run, the release workflow runs `release/catalog-gap.ts` against the last release tag.
-When a pull request changed one of those files and added no changeset, the release adds one changeset that lists every such pull request by number and title: a patch, or a minor when the catalog format version changed.
-That changeset exists only in the release run and never lands on master.
-The weekly run releases for it alone, so those changes reach users within a week.
-The same job fails when the sparse checkout of the release build leaves out a compiled file, since that build would fail after the approval.
+Every release builds main, so it ships every change merged since the last release.
+Only a changeset puts a change in the release pull request and gives it a changelog line.
+That includes a bump of `@posthog/sdk`, which brings hog its built-in API tools and skills: it is an ordinary pull request that changes `package.json` and `bun.lock`, with its own changeset.
 
-To add a changeset yourself, run from `hog/`:
+To add a changeset, run from the repository root:
 
 ```bash
 sampo add --package npm/hog --bump patch --message "Describe the change for the changelog"
 ```
 
-sampo gives the file a random name under `hog/.sampo/changesets/`: rename it after the change, then commit it.
-
-The file name says when the changeset releases:
-
-| File name          | Releases                                    |
-| ------------------ | ------------------------------------------- |
-| `weekly-<name>.md` | In the weekly run, on Tuesdays at 14:00 UTC |
-| Any other name     | When its pull request merges                |
-
-Choose when a change ships:
-
-- No changeset: a change to code compiled into hog ships in the next release, at the latest the weekly one, listed by its pull request title.
-- `weekly-<name>.md`: the same timing, with your own changelog line.
-- `<name>.md`: a release when the pull request merges, which costs one approval. Use it for a new tool or behavior users need now, a fix for a bug users hit, or a security fix.
-
-Use `minor` for a new command, a new capability users can see, or a catalog format change, and `patch` for anything else.
+sampo gives the file a random name under `.sampo/changesets/`: rename it after the change, then commit it.
+Use `minor` for a new command or a new capability users can see, and `patch` for anything else.
 The file holds one sentence that tells users what changed:
 
 ```md
@@ -621,38 +602,58 @@ npm/hog: patch
 Describe the change for users.
 ```
 
-The `weekly-pr-<number>.md` changesets that CI once added wait for the weekly run too. sampo reads every line of the front matter as a package and a bump, so the timing can only live in the file name. Every release ships all pending changesets. To release sooner, run the `Release hog` workflow by hand.
+A change with no changeset, such as a test, docs or CI change, ships in the next release with no changelog line.
 
-> [!NOTE]
-> The approver check is off for now: the workflow still needs one approval in `hog-release`, but it doesn't check who gave it. Steps 2 and 4 describe the check as it runs when it is on.
+How a release goes:
 
-When a release starts, the workflow:
+1. Each push to main resets `chore/release` to main, runs `sampo release` on it, and commits the bump to `package.json`, `CHANGELOG.md` and the consumed changesets as the hog releaser App. It opens or updates one pull request, `chore(release): hog v<version>`, with the new changelog section as its body. With no changeset left on main, it closes that pull request. Run the `Release pull request` workflow by hand to refresh it.
+2. The `Check the release pull request` check fails unless the App made and signed every commit on it and it changes only the release files and the version in `package.json`. `.github/CODEOWNERS` makes team-growth the reviewers of `CHANGELOG.md`, `.sampo/config.toml`, `release/` and `.github/`. The release pull request always changes the changelog, so a team-growth member approves and merges it. Pull requests that only add a changeset need no team-growth review.
+3. The merge starts the `Release` workflow. It checks the merged pull request the same way, posts an approval request in the hog releases Slack channel, and waits for approval in the `hog-release` environment.
+4. Nobody who opened, merged or pushed commits to a pull request merged since the last release tag can approve, because everything in this repository ships in the release. Merging the release pull request itself doesn't count. `release/check-approvers.sh` runs the check as the last release tag has it, so a change to the rule applies from the release after the one that ships it.
+5. While the approval waits, it compiles hog for every target, with the version and the merged commit's date as the build date, and cross-compiles `hog-worker`, the Rust program in `worker/`, in the Docker image `release/worker-cross.Dockerfile` pins.
+6. After the approval, it signs and notarizes the macOS builds in the `hog-publish` environment, which has no reviewers, admits only main, and is the only environment the release bucket trusts. It packs both binaries into each archive and npm platform package, and uploads the archives to `releases.posthog.com/hog/v<version>/`.
+7. It runs the signed Apple silicon build in a job without secrets, to check that hog starts and runs `error-tracking inject` with its `hog-worker`.
+8. It publishes the npm packages, platform packages first, waits until npm serves each one, and checks that a clean `npm install hog@<version>` installs the binaries this run built. Only then does it tag the merged commit `v<version>`, create the GitHub release, and point `hog/latest/manifest.json`, the install scripts and `Formula/hog.rb` in `PostHog/homebrew-tap` at it. One release at a time does this step.
 
-1. Posts an approval request in the hog releases Slack channel, naming the pull requests the release ships and who can't approve it.
-2. Waits for approval in the `hog-release` environment. Nobody who opened, merged or pushed commits to a pull request that added one of those changesets, or changed anything the release build reads, can approve. `hog/release/check-approvers.sh` holds that list of paths: the trees hog compiles in, all of `hog/` and `services/mcp/`, the dependency files and local actions the build installs with, and the release workflow. A pull request that edits the check or `catalog-gap.ts` owns the release that ships it. The workflow also passes `HOG_SOURCE_PATHS`, and the compiled files once the release builds, as extra paths, which only add owners. So a tree hog starts building from counts before a tag carries a longer list, and the gap job warns until it does. The check runs as the last release tag has it, so a change to the rule applies from the release after the one that ships it. A tag whose copy predates the list runs the copy the workflow names by its git blob in `COMPILED_OWNERS_CHECKER_BLOB` instead, and only when master's history has that blob as the checker.
-3. Adds the changeset for compiled changes when the release needs one, then runs `sampo release`, which bumps `hog/package.json` and writes `hog/CHANGELOG.md`, and opens a release pull request with the bump. A second App approves it, and it goes through the merge queue.
+When publishing stops:
 
-Merging the release pull request runs the workflow again, which:
+- A rejected approval, an approver the owner check refuses, or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
+- To abandon the version instead, leave the run. The version stays in `package.json` and `CHANGELOG.md` without a tag, and the next release pull request bumps past it. The owner check compares with the newest `v*` tag, so it still covers everything since the last published release.
 
-4. Checks that the releaser App made the release commit, and that it changes only the release files and the version in `hog/package.json`. Then it runs the approver check again on everything since the last release tag, since the changes that merged while the release pull request waited ship in the build too. When an approver owns one of them, nothing publishes: revert the release pull request, which restores the changesets it consumed, and run the `Release hog` workflow by hand so someone else approves a new release.
-5. Compiles hog for every target, with the version and the release commit's date as the build date. A second job cross-compiles `hog-worker`, the Rust program in `worker/` that ships next to hog, for the same targets with the same version. It runs `release/build-worker.sh`, which builds in the Docker image `release/worker-cross.Dockerfile` pins.
-6. Signs and notarizes the macOS builds of hog and `hog-worker` in the `hog-publish` environment, which has no reviewers, admits only master, and is the only environment the release bucket trusts. A missing certificate or notarization credential fails the release. Then it packs both binaries into each archive and npm platform package, and uploads the archives to `releases.posthog.com/hog/v<version>/`.
-7. Runs the signed Apple silicon build in a job without secrets, to check that hog starts and that it runs `error-tracking inject` with its `hog-worker`.
-8. Publishes the npm packages, platform packages first, and waits until npm serves each one. npm takes minutes to serve a new version, and an install in that window gets `hog` without its binary. Then it checks that a clean `npm install hog@<version>` installs that version and the Linux x64 binaries this run built, comparing the bytes without running them. Only after that does it create the GitHub release and the `hog/v<version>` tag, and point `hog/latest/manifest.json`, the install scripts and `Formula/hog.rb` in `PostHog/homebrew-tap` at it. One release at a time does this step.
+Other things to know:
 
-A release takes two merges, the change and then the release pull request, and one approval.
-
-- Re-run the failed jobs to finish a release that stopped. Files under a version never change: once a version's upload is complete, a rerun reuses its files instead of signing again. An upload that stopped halfway starts over. GitHub, npm and the formula skip what they already have.
-- A stable release moves `hog/latest/manifest.json`, npm's `latest` tag, the install scripts and the formula. A prerelease moves only `hog/beta/manifest.json` and npm's `beta` tag. Either moves the beta manifest when it's the newest release of any kind. A rerun of an older version never moves any of them back, and a manifest the workflow can't read stops the release instead.
-- To release prereleases, run `sampo pre enter beta --package npm/hog` in `hog/` and merge that change. It turns the version into `<version>-beta` without a release. From then on each release is a prerelease, such as `1.2.0-beta` and then `1.2.0-beta.1`, and sampo moves the changesets it uses to `.sampo/prerelease/`.
-- To go back to stable releases, run `sampo pre exit --package npm/hog`, then set `version` in `hog/package.json` to the last stable release before you merge. The next release applies every change since that release, so `1.2.0-beta.1` ends in `1.2.0`. Without that edit, sampo applies the prerelease changes again on top of `1.2.0` and releases a later version, such as `1.3.0`.
-- Changesets that merge while a release pull request waits start the next release when it merges.
+- A stable release moves `hog/latest/manifest.json`, npm's `latest` tag, the install scripts and the formula. A prerelease moves only `hog/beta/manifest.json` and npm's `beta` tag. Either moves the beta manifest when it's the newest release of any kind. A rerun of an older version never moves any of them back.
+- To release prereleases, run `sampo pre enter beta --package npm/hog` and merge that change. Each release is then a prerelease, such as `1.2.0-beta` and then `1.2.0-beta.1`, and sampo moves the changesets it uses to `.sampo/prerelease/`.
+- To go back to stable releases, run `sampo pre exit --package npm/hog`, then set `version` in `package.json` to the last stable release before you merge. Without that edit, sampo applies the prerelease changes again on top of it and releases a later version.
 - To retire a broken release, set `minimumVersion` in `release/minimum-version.json`. The next release carries it in its manifest.
-- To send a message to installed hogs, such as an end of support, add a notice to `CLI_NOTICES` in `posthog/cli_notices.py`, as [Notices](#notices) describes.
-- Don't run `sampo publish` or push `hog/v*` tags by hand.
+- To send a message to installed hogs, such as an end of support, add a notice to `CLI_NOTICES` in `posthog/cli_notices.py` in the PostHog repository, as [Notices](#notices) describes.
+- Releases up to 1.2.1 were published from the PostHog repository, with `hog/v<version>` tags. `hog upgrade` still trusts the GitHub mirror their manifests name.
+- Don't run `sampo publish`, push `v*` tags or push to `chore/release` by hand.
 
 ```bash
 bun release/compile.ts --version 1.0.0 --target darwin-arm64   # a release build for this machine
 release/build-worker.sh --version 1.0.0 --target darwin-arm64  # its hog-worker, built in Docker
 bun test release/                                              # the install script and launcher tests
 ```
+
+### Setting up releases
+
+Both release workflows run on every push to main. Until each step below is done, their jobs fail where they need what is missing.
+
+1. Install the hog releaser App on `PostHog/hog` and `PostHog/homebrew-tap`, with contents, pull requests and workflows write. It commits the release pull request, creates the release tag and updates the formula.
+2. Environments, all limited to the `main` branch:
+    - `hog-release-pr`, with no reviewers, for the job that updates the release pull request.
+    - `hog-release`, with team-growth as required reviewers. It holds no secrets.
+    - `hog-publish`, with no reviewers.
+3. Secrets:
+    - In `hog-release-pr`: `GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY`.
+    - In `hog-publish`: `GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY`, `APPLE_CODESIGN_CERT_BASE64` and `APPLE_CODESIGN_CERT_PASSWORD`, then either `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`, or `APPLE_APP_SPECIFIC_PASSWORD`.
+    - In the repository: `SLACK_CLIENT_LIBRARIES_BOT_TOKEN` and `POSTHOG_PROJECT_API_KEY`. The App key stays out of the repository secrets, so only jobs on main can read it.
+4. Variables:
+    - In `hog-publish`: `AWS_HOG_RELEASES_ROLE_ARN`, `AWS_CLI_RELEASES_BUCKET`, `AWS_CLI_RELEASES_CLOUDFRONT_ID` and `APPLE_TEAM_ID`, plus `APPLE_ID` when Apple notarizes with an Apple ID.
+    - In the repository: `GH_APP_POSTHOG_HOG_RELEASER_APP_ID`, `GH_APP_POSTHOG_HOG_RELEASER_LOGIN`, the App's bot login, `releaser-hog[bot]`, `SLACK_APPROVALS_HOG_CHANNEL_ID` and `SLACK_HOG_RELEASE_APPROVERS_GROUP_ID`.
+5. A ruleset on `main` that requires a pull request with code owner review, and the `Check the release pull request`, `Typecheck and test` and `Semgrep rules` checks. `.github/CODEOWNERS` gives team-growth the changelog, `.sampo/config.toml`, `release/` and `.github/`.
+6. npm trusted publishing: for `hog` and every `@posthog/hog-*` platform package, set the trusted publisher to repository `PostHog/hog`, workflow `release.yml` and environment `hog-publish`.
+7. AWS: let the role `AWS_HOG_RELEASES_ROLE_ARN` names trust GitHub's token for `repo:PostHog/hog:environment:hog-publish`.
+8. Tag the commit `chore(cli): release hog v1.2.1` as `v1.2.1`, so the first release has a last release to compare with.
+9. Turn off the `Release hog` workflow in the PostHog repository, so one repository publishes hog.

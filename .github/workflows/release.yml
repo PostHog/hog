@@ -1,0 +1,1221 @@
+name: Release
+
+# Publishes the version a merged release pull request bumped. The Release pull request workflow keeps that
+# pull request open while changesets wait on main, and team-growth reviews and merges it. The merge starts
+# this workflow: it checks the merged commit, asks for approval in Slack and in the hog-release environment,
+# then builds, signs and publishes the version in the hog-publish environment, which has no reviewers and
+# admits only main. See README.md, "Releases".
+#
+# A push that isn't a release merge ends after the first job. A rejected or failed run is finished by
+# re-running its failed jobs.
+on:
+    push:
+        branches: [main]
+        paths:
+            - 'package.json'
+            - 'CHANGELOG.md'
+
+permissions:
+    contents: read
+
+env:
+    # The bun that hog ships with. ci.yml and release/worker-cross.Dockerfile pin the same version, so CI
+    # tests the bun that ships.
+    BUN_VERSION: 1.4.5
+    # The Node that npm publishes with. Trusted publishing needs npm 11.5.1 or later, which the publish
+    # step installs.
+    NODE_VERSION: 26.15.0
+    RELEASE_BRANCH: chore/release
+    # The files a release pull request may change, as in release-pr.yml.
+    RELEASE_FILES: '^(package\.json|CHANGELOG\.md|\.sampo/(changesets|prerelease)/[^/]+\.md)$'
+
+jobs:
+    # Only a merged release pull request publishes. Its commit lands as the squash of the release branch, so
+    # this checks what landed on main as well as who made the pull request.
+    release:
+        name: Identify the merged release
+        if: github.repository == 'PostHog/hog' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            pull-requests: read
+        outputs:
+            is-release: ${{ steps.release-metadata.outputs.is-release }}
+            version: ${{ steps.release-metadata.outputs.version }}
+            release-tag: ${{ steps.release-metadata.outputs.release-tag }}
+            release-commit: ${{ steps.release-metadata.outputs.release-commit }}
+            build-date: ${{ steps.release-metadata.outputs.build-date }}
+            last-tag: ${{ steps.release-metadata.outputs.last-tag }}
+            release-pr: ${{ steps.release-metadata.outputs.release-pr }}
+        steps:
+            # The whole history and its tags, to compare with the release commit's parent and find the last
+            # release tag.
+            - name: Checkout repository
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ github.sha }}
+                  fetch-depth: 0
+                  filter: blob:none
+                  persist-credentials: false
+                  sparse-checkout: |
+                      package.json
+                  sparse-checkout-cone-mode: false
+
+            - name: Identify the release commit
+              id: release-metadata
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  RELEASE_COMMIT: ${{ github.sha }}
+                  REPOSITORY: ${{ github.repository }}
+                  RELEASER_LOGIN: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_LOGIN }}
+              run: |
+                  set -euo pipefail
+
+                  # Every main commit comes from a merged pull request. None listed means GitHub hasn't
+                  # linked it yet, which can take a little while after a merge, and skipping would leave a
+                  # release unpublished without a word.
+                  merged_prs=""
+                  for attempt in $(seq 1 12); do
+                      merged_prs=$(gh api --paginate "repos/$REPOSITORY/commits/$RELEASE_COMMIT/pulls" \
+                          --jq '.[] | select(.merged_at != null) | "\(.number) \(.head.ref) \(.base.ref)"')
+                      [ -n "$merged_prs" ] && break
+                      echo "GitHub lists no merged pull request for $RELEASE_COMMIT yet (attempt $attempt of 12)"
+                      sleep 10
+                  done
+                  if [ -z "$merged_prs" ]; then
+                      echo "::error::GitHub lists no merged pull request for $RELEASE_COMMIT after 2 minutes. Re-run the failed jobs."
+                      exit 1
+                  fi
+                  release_prs=$(awk -v branch="$RELEASE_BRANCH" '$2 == branch && $3 == "main" { print $1 }' <<<"$merged_prs")
+                  release_count=$(printf '%s\n' "$release_prs" | sed '/^$/d' | wc -l)
+                  if [ "$release_count" -eq 0 ]; then
+                      echo "is-release=false" >> "$GITHUB_OUTPUT"
+                      echo "$RELEASE_COMMIT isn't a release commit, so nothing publishes"
+                      exit 0
+                  fi
+                  if [ "$release_count" -ne 1 ]; then
+                      echo "::error::Expected one merged release pull request for $RELEASE_COMMIT"
+                      exit 1
+                  fi
+
+                  if [ -z "$RELEASER_LOGIN" ]; then
+                      echo "::error::Set the GH_APP_POSTHOG_HOG_RELEASER_LOGIN variable to the hog releaser App's bot login, like hog-releaser[bot]"
+                      exit 1
+                  fi
+                  release_pr=$(printf '%s\n' "$release_prs" | sed -n '1p')
+                  pr_data=$(gh api "repos/$REPOSITORY/pulls/$release_pr")
+                  if [ "$(jq -r '.head.repo.full_name' <<<"$pr_data")" != "$REPOSITORY" ] \
+                      || [ "$(jq -r '.user.login' <<<"$pr_data")" != "$RELEASER_LOGIN" ]; then
+                      echo "::error::The release pull request wasn't opened by $RELEASER_LOGIN from $REPOSITORY"
+                      exit 1
+                  fi
+
+                  # GitHub commits and signs what the App writes through the API, so a commit a person
+                  # signed, even one that names the App as its author, doesn't pass.
+                  commits=$(gh api --paginate "repos/$REPOSITORY/pulls/$release_pr/commits" \
+                      --jq '.[] | [.sha, (.author.login // "-"), (.committer.login // "-"), (.commit.verification.verified | tostring)] | @tsv')
+                  others=$(awk -F '\t' -v login="$RELEASER_LOGIN" '$2 != login || $3 != "web-flow" || $4 != "true" { print $1 }' <<<"$commits")
+                  if [ -n "$others" ]; then
+                      echo "::error::These commits of the release pull request weren't made and signed by $RELEASER_LOGIN:"
+                      echo "$others"
+                      exit 1
+                  fi
+
+                  # What landed on main, whatever the pull request held: release files only, and a
+                  # package.json that differs in its version alone, so nothing the build runs changed.
+                  landed=$(git diff --name-only "$RELEASE_COMMIT^1" "$RELEASE_COMMIT")
+                  unexpected=$(grep -Ev "$RELEASE_FILES" <<<"$landed" || true)
+                  if [ -n "$unexpected" ]; then
+                      echo "::error::The release commit changes more than the release files:"
+                      echo "$unexpected"
+                      exit 1
+                  fi
+                  if [ "$(git show "$RELEASE_COMMIT^1:package.json" | jq -S 'del(.version)')" != "$(git show "$RELEASE_COMMIT:package.json" | jq -S 'del(.version)')" ]; then
+                      echo "::error::The release commit changes package.json beyond its version"
+                      exit 1
+                  fi
+
+                  # A rename has an old path too, and both must be release files.
+                  files=$(gh api --paginate "repos/$REPOSITORY/pulls/$release_pr/files" --jq '.[] | .filename, (.previous_filename // empty)')
+                  unexpected=$(grep -Ev "$RELEASE_FILES" <<<"$files" || true)
+                  if [ -n "$unexpected" ]; then
+                      echo "::error::Unexpected files in the release pull request:"
+                      echo "$unexpected"
+                      exit 1
+                  fi
+                  version=$(jq -r '.version' package.json)
+                  if [ "$(git show "$RELEASE_COMMIT^1:package.json" | jq -r '.version')" = "$version" ]; then
+                      echo "::error::The release pull request doesn't change the version"
+                      exit 1
+                  fi
+                  release_tag="v$version"
+                  # A tag on this commit means an earlier run got that far. Publishing again is safe,
+                  # because every step skips what is already published.
+                  tag_sha=$(git ls-remote --tags "https://github.com/$REPOSITORY.git" "refs/tags/$release_tag" | awk '{ print $1 }')
+                  if [ -n "$tag_sha" ] && [ "$tag_sha" != "$RELEASE_COMMIT" ]; then
+                      echo "::error::$release_tag already names another commit, $tag_sha"
+                      exit 1
+                  fi
+
+                  # The newest release tag before this commit, rather than the tag of the version it bumps
+                  # from: that version may have been abandoned without a tag.
+                  if ! last_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$RELEASE_COMMIT^1" 2>/dev/null); then
+                      echo "::error::No v* release tag comes before $RELEASE_COMMIT, so the approver check has no first commit. README.md, \"Setting up releases\", says which commit to tag."
+                      exit 1
+                  fi
+
+                  # The commit time, so a rerun builds the same date into the binary.
+                  build_date=$(git show -s --format=%cI "$RELEASE_COMMIT")
+
+                  {
+                      echo "is-release=true"
+                      echo "version=$version"
+                      echo "release-tag=$release_tag"
+                      echo "release-commit=$RELEASE_COMMIT"
+                      echo "build-date=$build_date"
+                      echo "last-tag=$last_tag"
+                      echo "release-pr=$(jq -r '.html_url' <<<"$pr_data")"
+                  } >> "$GITHUB_OUTPUT"
+
+    notify-approval-needed:
+        name: Notify Slack - Approval Needed
+        needs: release
+        if: needs.release.outputs.is-release == 'true'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            # The pull requests of the released commits, to name who can't approve them.
+            pull-requests: read
+        outputs:
+            slack_ts: ${{ steps.notify.outputs.ts }}
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ needs.release.outputs.release-commit }}
+                  fetch-depth: 0
+                  filter: blob:none
+                  persist-credentials: false
+                  sparse-checkout: |
+                      package.json
+                  sparse-checkout-cone-mode: false
+
+            # Informational only: the approve job enforces the rule. The report runs as the last release
+            # shipped the check, so it never names a different group of people than the check blocks.
+            - name: List who can't approve
+              id: owners
+              continue-on-error: true
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPOSITORY: ${{ github.repository }}
+                  LAST_TAG: ${{ needs.release.outputs.last-tag }}
+                  RELEASE_COMMIT: ${{ needs.release.outputs.release-commit }}
+              run: |
+                  set -euo pipefail
+                  base=$(git rev-parse --verify "refs/tags/$LAST_TAG^{commit}")
+                  checker="$RUNNER_TEMP/check-approvers.sh"
+                  gh api -H "Accept: application/vnd.github.raw" \
+                      "repos/$REPOSITORY/contents/release/check-approvers.sh?ref=$base" >"$checker"
+                  bash "$checker" --report "$base" "$RELEASE_COMMIT^1"
+
+            - name: Build Slack payload
+              id: payload
+              env:
+                  CHANNEL: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  USER_GROUP: ${{ vars.SLACK_HOG_RELEASE_APPROVERS_GROUP_ID }}
+                  REPOSITORY: ${{ github.repository }}
+                  RUN_ID: ${{ github.run_id }}
+                  VERSION: ${{ needs.release.outputs.version }}
+                  LAST_TAG: ${{ needs.release.outputs.last-tag }}
+                  SHA: ${{ needs.release.outputs.release-commit }}
+                  RELEASE_PR: ${{ needs.release.outputs.release-pr }}
+                  PRS_MRKDWN: ${{ steps.owners.outputs.prs_mrkdwn }}
+                  OWNERS_MRKDWN: ${{ steps.owners.outputs.owners_mrkdwn }}
+              run: |
+                  set -euo pipefail
+                  # Slack refuses a section over 3000 characters, and a release can list dozens of pull
+                  # requests, so each list keeps the entries that fit and counts the rest.
+                  payload=$(jq -nc '
+                    def fit($separator):
+                      if length <= 2900 then .
+                      else
+                        reduce (split($separator)[]) as $entry ({kept: [], size: 0, dropped: 0};
+                          if .dropped == 0 and .size + ($entry | length) + ($separator | length) <= 2850
+                          then .kept += [$entry] | .size += ($entry | length) + ($separator | length)
+                          else .dropped += 1 end)
+                        | (.kept | join($separator)) + "\($separator)…and \(.dropped) more"
+                      end;
+                    {
+                      channel: $ENV.CHANNEL,
+                      text: "🚀 hog \($ENV.VERSION) needs publish approval",
+                      blocks: (
+                        [
+                          {type: "header", text: {type: "plain_text", text: "🚀 hog \($ENV.VERSION) needs publish approval", emoji: true}},
+                          {type: "section", text: {type: "mrkdwn", text: "<\($ENV.RELEASE_PR)|The release pull request> merged in `\($ENV.REPOSITORY)`. Approve it to publish."}}
+                        ]
+                        + (if $ENV.PRS_MRKDWN != "" then [{type: "section", text: {type: "mrkdwn", verbatim: true, text: "*Ships changes from:*\n\($ENV.PRS_MRKDWN | fit("\n"))"}}] else [] end)
+                        + (if $ENV.OWNERS_MRKDWN != "" then [
+                            {type: "section", text: {type: "mrkdwn", text: "⛔ *Cannot approve this release:* \($ENV.OWNERS_MRKDWN | fit(", "))"}},
+                            {type: "context", elements: [{type: "mrkdwn", text: "Whoever opened, merged or pushed commits to a pull request this release ships can'"'"'t approve it."}]}
+                          ] else [] end)
+                        + (if $ENV.USER_GROUP != "" then [{type: "section", text: {type: "mrkdwn", text: "<!subteam^\($ENV.USER_GROUP)> Please review and approve the release."}}] else [] end)
+                        + [{
+                            type: "actions",
+                            elements: [
+                              {type: "button", text: {type: "plain_text", text: "View Diff on GitHub", emoji: true},
+                               url: "https://github.com/\($ENV.REPOSITORY)/compare/\($ENV.LAST_TAG)...\($ENV.SHA)"},
+                              {type: "button", text: {type: "plain_text", text: "Approve/Reject on GitHub", emoji: true},
+                               url: "https://github.com/\($ENV.REPOSITORY)/actions/runs/\($ENV.RUN_ID)", style: "primary"}
+                            ]
+                          }]
+                      )
+                    }')
+                  delimiter="payload_$(openssl rand -hex 8)"
+                  {
+                      echo "payload<<$delimiter"
+                      echo "$payload"
+                      echo "$delimiter"
+                  } >> "$GITHUB_OUTPUT"
+
+            - name: Send Slack notification
+              id: notify
+              uses: slackapi/slack-github-action@0d95c9a7becc1e6e297d76df9bc735c44f4cbcbc # v3.0.5
+              continue-on-error: true
+              with:
+                  method: chat.postMessage
+                  token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  payload: ${{ steps.payload.outputs.payload }}
+
+    # The approval. hog-release has team-growth as reviewers and holds no secrets. Nobody who opened, merged
+    # or pushed commits to a pull request merged since the last release tag may approve. The range ends
+    # before the release commit, so merging the release pull request doesn't count. The check runs as the
+    # last release tag has it, so a pull request that changes it can't clear its own author.
+    approve:
+        name: Approve publishing
+        needs: [release, notify-approval-needed]
+        # always(), so a Slack outage doesn't stop the release, while slack_ts stays available.
+        if: always() && needs.release.result == 'success' && needs.release.outputs.is-release == 'true'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        environment: hog-release
+        permissions:
+            contents: read
+            # The approvals of this run, and the pull requests of the released commits.
+            actions: read
+            pull-requests: read
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ needs.release.outputs.release-commit }}
+                  fetch-depth: 0
+                  filter: blob:none
+                  persist-credentials: false
+                  sparse-checkout: |
+                      package.json
+                  sparse-checkout-cone-mode: false
+
+            - name: Check approvers against the owners of the released changes
+              id: approvers
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPOSITORY: ${{ github.repository }}
+                  LAST_TAG: ${{ needs.release.outputs.last-tag }}
+                  RELEASE_COMMIT: ${{ needs.release.outputs.release-commit }}
+              run: |
+                  set -euo pipefail
+
+                  # Every approval of this run, including ones a re-run collected earlier.
+                  approvers=$(gh api "repos/$REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+                      --jq '[.[] | select(.state == "approved") | .user.login] | unique | .[]')
+                  if [ -z "$approvers" ]; then
+                      echo "::error::This run has no approval in hog-release to check"
+                      exit 1
+                  fi
+                  echo "Approved by: $(paste -sd ' ' - <<<"$approvers")"
+
+                  base=$(git rev-parse --verify "refs/tags/$LAST_TAG^{commit}")
+                  checker="$RUNNER_TEMP/check-approvers.sh"
+                  if ! gh api -H "Accept: application/vnd.github.raw" \
+                      "repos/$REPOSITORY/contents/release/check-approvers.sh?ref=$base" >"$checker"; then
+                      echo "::error::$LAST_TAG has no release/check-approvers.sh to run"
+                      exit 1
+                  fi
+                  chmod +x "$checker"
+
+                  mapfile -t approver_list <<<"$approvers"
+                  if ! "$checker" "$base" "$RELEASE_COMMIT^1" "${approver_list[@]}"; then
+                      echo "::error::Re-run the failed jobs and have someone else approve."
+                      exit 1
+                  fi
+
+            - name: Notify Slack - Approval rejected by the owner check
+              if: failure() && steps.approvers.outputs.violations != '' && needs.notify-approval-needed.outputs.slack_ts != ''
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: '🚫 Approval by ${{ steps.approvers.outputs.violations }} rejected: they opened, merged or pushed commits to a pull request this release ships. <https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|Re-run the failed jobs> and have someone else approve.'
+                  emoji_reaction: 'no_entry'
+
+            - name: Notify Slack - Approved
+              if: needs.notify-approval-needed.outputs.slack_ts != ''
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: 'Release approved. <https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|Publishing hog ${{ needs.release.outputs.version }}>.'
+                  emoji_reaction: 'white_check_mark'
+
+    # A rejected deployment fails the approve job without running a step, so this asks the approvals API
+    # whether that is what happened.
+    notify-rejected:
+        name: Notify Slack - Rejected
+        needs: [approve, notify-approval-needed]
+        if: always() && needs.approve.result == 'failure' && needs.notify-approval-needed.outputs.slack_ts != ''
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions:
+            actions: read
+        steps:
+            - name: Check for rejection
+              id: check-rejection
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPOSITORY: ${{ github.repository }}
+              run: |
+                  response=$(gh api "repos/$REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals")
+                  rejected=$(printf '%s' "$response" | jq '[.[] | select(.state == "rejected")] | length')
+                  if [ "$rejected" -eq 0 ]; then
+                      echo "was_rejected=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  comment=$(printf '%s' "$response" | jq -r '[.[] | select(.state == "rejected") | .comment // empty][0] // empty')
+                  {
+                      echo "was_rejected=true"
+                      echo 'message<<EOF'
+                      if [ -n "$comment" ]; then echo "🚫 Publishing was rejected: $comment"; else echo "🚫 Publishing was rejected."; fi
+                      echo 'EOF'
+                  } >> "$GITHUB_OUTPUT"
+
+            - name: Notify Slack - Rejected
+              if: steps.check-rejection.outputs.was_rejected == 'true'
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: ${{ steps.check-rejection.outputs.message }}
+                  emoji_reaction: 'no_entry_sign'
+
+    # Holds no secret, because it installs the dependencies and runs the tests and the build. It runs while
+    # the approval waits, and its output waits for it.
+    build:
+        name: Test and compile
+        needs: release
+        if: needs.release.outputs.is-release == 'true'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ needs.release.outputs.release-commit }}
+                  persist-credentials: false
+
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version: ${{ env.BUN_VERSION }}
+                  # The installed packages are compiled into the signed binary, so they come from the
+                  # registry, checked against the lockfile, and not from a cache other jobs can write.
+                  no-cache: true
+
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+
+            # The tests run hog against hog-worker, the Rust program in worker/, built for this runner as
+            # in ci.yml. The build-worker job builds the copies that ship.
+            - name: Read the Rust version hog-worker builds with
+              id: rust
+              run: echo "version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' worker/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+              with:
+                  toolchain: ${{ steps.rust.outputs.version }}
+
+            - name: Build hog-worker for the tests
+              run: bun run build:worker
+
+            - name: Typecheck
+              run: bun run typecheck
+
+            - name: Test
+              run: bun test
+
+            - name: Compile every target
+              env:
+                  VERSION: ${{ needs.release.outputs.version }}
+                  BUILD_DATE: ${{ needs.release.outputs.build-date }}
+              run: bun release/compile.ts --version "$VERSION" --build-date "$BUILD_DATE"
+
+            - name: Check the Linux build reports its version
+              env:
+                  VERSION: ${{ needs.release.outputs.version }}
+              run: test "$(HOG_NO_TELEMETRY=1 HOG_NO_UPDATE_CHECK=1 dist/release/bin/linux-x64/hog --version)" = "$VERSION"
+
+            - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                  name: hog-binaries
+                  path: dist/release/bin/
+                  if-no-files-found: error
+
+    # hog-worker for every target, which ships next to hog. release/build-worker.sh cross-compiles them in
+    # the image release/worker-cross.Dockerfile pins, so a local run builds with the same tools. Like the
+    # build job it holds no secrets, and it reads no cache, because its output is signed.
+    build-worker:
+        name: Compile hog-worker
+        needs: release
+        if: needs.release.outputs.is-release == 'true'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        env:
+            VERSION: ${{ needs.release.outputs.version }}
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ needs.release.outputs.release-commit }}
+                  persist-credentials: false
+                  sparse-checkout: |
+                      /release/
+                      /src/updates/
+                      /worker/
+                  sparse-checkout-cone-mode: false
+
+            - name: Compile every target
+              run: release/build-worker.sh --version "$VERSION"
+
+            - name: Check the Linux build reports its version
+              run: release/check-worker.sh dist/release/bin/linux-x64/hog-worker "$VERSION"
+
+            - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                  name: hog-worker-binaries
+                  path: dist/release/bin/
+                  if-no-files-found: error
+
+    # Signing, packaging and the upload under hog/v<version>/ in the bucket run here. hog-publish holds the
+    # Apple secrets and the App key, and the release bucket's role trusts only this environment. It has no
+    # reviewers: the approve job already waited for one in hog-release. Nothing here runs the build,
+    # because a run executes every bundled dependency next to these secrets.
+    publish:
+        name: Sign, package and upload
+        needs: [release, approve, build, build-worker]
+        runs-on: macos-15
+        timeout-minutes: 60
+        environment: hog-publish
+        concurrency:
+            group: release-hog-publish-${{ needs.release.outputs.version }}
+            cancel-in-progress: false
+        permissions:
+            contents: read
+            # AssumeRoleWithWebIdentity into the release bucket's publisher role.
+            id-token: write
+        env:
+            VERSION: ${{ needs.release.outputs.version }}
+            BUILD_DATE: ${{ needs.release.outputs.build-date }}
+            BUCKET: ${{ vars.AWS_CLI_RELEASES_BUCKET }}
+            DISTRIBUTION_ID: ${{ vars.AWS_CLI_RELEASES_CLOUDFRONT_ID }}
+        steps:
+            - name: Check the release configuration
+              env:
+                  ROLE_ARN: ${{ vars.AWS_HOG_RELEASES_ROLE_ARN }}
+                  CERT_BASE64: ${{ secrets.APPLE_CODESIGN_CERT_BASE64 }}
+                  CERT_PASSWORD: ${{ secrets.APPLE_CODESIGN_CERT_PASSWORD }}
+                  API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+                  API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+                  API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+                  APPLE_ID: ${{ vars.APPLE_ID }}
+                  APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+              run: |
+                  missing=()
+                  [ -n "$ROLE_ARN" ] || missing+=('variable AWS_HOG_RELEASES_ROLE_ARN')
+                  [ -n "$BUCKET" ] || missing+=('variable AWS_CLI_RELEASES_BUCKET')
+                  [ -n "$DISTRIBUTION_ID" ] || missing+=('variable AWS_CLI_RELEASES_CLOUDFRONT_ID')
+                  [ -n "$CERT_BASE64" ] || missing+=('secret APPLE_CODESIGN_CERT_BASE64')
+                  [ -n "$CERT_PASSWORD" ] || missing+=('secret APPLE_CODESIGN_CERT_PASSWORD')
+                  if [ -z "$API_KEY" ] || [ -z "$API_KEY_ID" ] || [ -z "$API_ISSUER_ID" ]; then
+                      if [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+                          missing+=('notarization credentials: secrets APPLE_API_KEY_P8_BASE64, APPLE_API_KEY_ID and APPLE_API_ISSUER_ID, or variable APPLE_ID, secret APPLE_APP_SPECIFIC_PASSWORD and variable APPLE_TEAM_ID')
+                      fi
+                  fi
+                  if [ "${#missing[@]}" -gt 0 ]; then
+                      for item in "${missing[@]}"; do echo "::error::The hog-publish environment has no $item"; done
+                      exit 1
+                  fi
+
+            - name: Configure AWS credentials for the release bucket
+              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              with:
+                  role-to-assume: ${{ vars.AWS_HOG_RELEASES_ROLE_ARN }}
+                  # The bucket and its distribution live in the prod-us account, us-east-1.
+                  aws-region: us-east-1
+                  mask-aws-account-id: true
+                  unset-current-credentials: true
+
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ needs.release.outputs.release-commit }}
+                  persist-credentials: false
+                  sparse-checkout: |
+                      /package.json
+                      /tsconfig.json
+                      /release/
+                      /src/updates/
+                  sparse-checkout-cone-mode: false
+
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version: ${{ env.BUN_VERSION }}
+                  no-cache: true
+
+            # Files under a version never change. A rerun after the upload reuses what the bucket has,
+            # because signing again would give the same version different bytes.
+            - name: Check whether the bucket has this version
+              id: existing
+              # head-object fails the same way for a missing marker and for a timeout or a denied read, and
+              # a read error must not let a rerun sign and upload over a finished version. A listing tells
+              # them apart: an error stops the job, and an empty listing is absent.
+              run: |
+                  set -euo pipefail
+                  key="hog/v$VERSION/.upload-complete"
+                  listing=$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$key" --output json)
+                  [ -n "$listing" ] || listing='{}'
+                  found=$(jq --arg key "$key" '[.Contents[]? | select(.Key == $key)] | length' <<<"$listing")
+                  if [ "$found" -gt 0 ]; then
+                      echo "uploaded=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "uploaded=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              if: steps.existing.outputs.uploaded == 'false'
+              with:
+                  name: hog-binaries
+                  path: dist/release/bin
+
+            # Into the same folders, so each target's folder holds hog and its hog-worker.
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              if: steps.existing.outputs.uploaded == 'false'
+              with:
+                  name: hog-worker-binaries
+                  path: dist/release/bin
+
+            - name: Sign and notarize the macOS builds
+              if: steps.existing.outputs.uploaded == 'false'
+              env:
+                  CERT_BASE64: ${{ secrets.APPLE_CODESIGN_CERT_BASE64 }}
+                  CERT_PASSWORD: ${{ secrets.APPLE_CODESIGN_CERT_PASSWORD }}
+                  API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+                  API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+                  API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+                  APPLE_ID: ${{ vars.APPLE_ID }}
+                  APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+              run: |
+                  set -euo pipefail
+
+                  keychain="$RUNNER_TEMP/signing.keychain-db"
+                  keychain_password=$(uuidgen)
+                  printf '%s' "$CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+                  security create-keychain -p "$keychain_password" "$keychain"
+                  security set-keychain-settings -lut 3600 "$keychain"
+                  security unlock-keychain -p "$keychain_password" "$keychain"
+                  security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+                  security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+                  security list-keychains -d user -s "$keychain"
+                  rm "$RUNNER_TEMP/cert.p12"
+
+                  identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')
+                  [ -n "$identity" ] || { echo "::error::The certificate holds no Developer ID Application identity"; exit 1; }
+
+                  # An App Store Connect API key when there is one, otherwise an Apple ID.
+                  if [ -n "$API_KEY" ] && [ -n "$API_KEY_ID" ] && [ -n "$API_ISSUER_ID" ]; then
+                      printf '%s' "$API_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+                      notary=(--key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID")
+                  else
+                      notary=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
+                  fi
+
+                  for target in darwin-arm64 darwin-x64; do
+                      folder="dist/release/bin/$target"
+                      for binary in "$folder"/*; do
+                          name=$(basename "$binary")
+                          chmod +x "$binary"
+                          sign=(codesign --force --timestamp --options runtime
+                              --identifier "com.posthog.$name" --sign "$identity")
+                          # The entitlements let Bun's JIT write and run machine code. hog-worker is
+                          # compiled Rust, so it gets the hardened runtime with none of them.
+                          if [ "$name" = hog ]; then
+                              sign+=(--entitlements release/entitlements.plist)
+                          fi
+                          "${sign[@]}" "$binary"
+                          codesign --verify --strict --verbose=2 "$binary"
+                          # The Authority lines need --verbose=2, and the output goes through a variable because
+                          # grep -q closing a pipe early fails the pipeline under pipefail.
+                          signature=$(codesign -d --verbose=2 "$binary" 2>&1)
+                          grep -q 'Authority=Developer ID Application' <<<"$signature" \
+                              || { echo "::error::$name for $target is not signed with a Developer ID"; exit 1; }
+                      done
+
+                      # A bare executable can't be stapled, so Gatekeeper checks the ticket online. One
+                      # submission holds the target's folder, which is every file the archive ships.
+                      ditto -c -k "$folder" "$RUNNER_TEMP/hog-$target.zip"
+                      status=$(xcrun notarytool submit "$RUNNER_TEMP/hog-$target.zip" "${notary[@]}" \
+                          --wait --timeout 20m --output-format json | jq -r '.status')
+                      if [ "$status" != Accepted ]; then
+                          echo "::error::Apple did not notarize the $target build: $status"
+                          exit 1
+                      fi
+                  done
+
+                  rm -f "$RUNNER_TEMP/notary.p8"
+                  security delete-keychain "$keychain"
+
+            - name: Package
+              env:
+                  UPLOADED: ${{ steps.existing.outputs.uploaded }}
+              run: |
+                  set -euo pipefail
+                  if [ "$UPLOADED" = true ]; then
+                      mkdir -p "$RUNNER_TEMP/published"
+                      aws s3 cp "s3://$BUCKET/hog/v$VERSION/" "$RUNNER_TEMP/published/" --recursive \
+                          --exclude .upload-complete --only-show-errors
+                      bun release/package.ts --reuse "$RUNNER_TEMP/published"
+                  else
+                      bun release/package.ts --version "$VERSION" --build-date "$BUILD_DATE"
+                  fi
+
+            # Before the GitHub release, so the bucket has the files before anything links to them. The
+            # role can't delete, so nothing here removes an object. The marker goes last. Without it, a
+            # rerun signs and uploads the version again, over the files a failed upload left. Nothing reads
+            # them before latest points at this version.
+            - name: Upload to the release bucket
+              if: steps.existing.outputs.uploaded == 'false'
+              run: |
+                  set -euo pipefail
+                  immutable="public, max-age=31536000, immutable"
+                  aws s3 cp dist/release/out/assets/ "s3://$BUCKET/hog/v$VERSION/" --recursive \
+                      --cache-control "$immutable" --only-show-errors
+                  printf '%s\n' "$GITHUB_RUN_ID" | aws s3 cp - "s3://$BUCKET/hog/v$VERSION/.upload-complete" \
+                      --cache-control "$immutable" --only-show-errors
+
+            - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                  name: hog-release
+                  path: |
+                      dist/release/out/assets/
+                      dist/release/out/npm/
+                      dist/release/out/hog.rb
+                  if-no-files-found: error
+
+    # Runs the signed Apple silicon build, in a job with no secrets, no environment and no OIDC token, so
+    # the dependencies it bundles never run next to the signing identity or the release session. The
+    # inject run starts the signed hog-worker from the signed hog, as an install does.
+    check-macos-build:
+        name: Check the signed macOS build runs
+        needs: [release, publish]
+        runs-on: macos-15
+        timeout-minutes: 10
+        permissions: {}
+        steps:
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: hog-release
+                  path: release
+
+            - name: Check the signed build reports its version
+              env:
+                  VERSION: ${{ needs.release.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  mkdir unpacked
+                  tar -xzf release/assets/hog-darwin-arm64.tar.gz -C unpacked
+                  for binary in unpacked/*; do
+                      codesign --verify --strict --verbose=2 "$binary"
+                  done
+                  # HOG_CHECK_INSTALL makes hog start the hog-worker next to it and compare versions, as the installers do.
+                  test "$(HOG_CHECK_INSTALL=1 HOG_NO_TELEMETRY=1 HOG_NO_UPDATE_CHECK=1 unpacked/hog --version)" = "$VERSION"
+
+            # hog reads the release from the GitHub Actions variables when GITHUB_ACTIONS is set, and
+            # creating that release needs a login. Without GITHUB_ACTIONS, and with no checkout to read git
+            # from, hog finds no release, so the symbol-set run needs no login and no network.
+            - name: Check the signed build injects with its hog-worker
+              run: |
+                  set -euo pipefail
+                  mkdir site
+                  printf 'console.log(1)\n//# sourceMappingURL=app.js.map\n' > site/app.js
+                  printf '{"version":3,"file":"app.js","sources":["app.ts"],"names":[],"mappings":"AAAA"}\n' > site/app.js.map
+                  env -u GITHUB_ACTIONS HOG_NO_TELEMETRY=1 HOG_NO_UPDATE_CHECK=1 unpacked/hog error-tracking inject site --release-mode symbol-set
+                  grep -q '^//# chunkId=' site/app.js
+
+    # Creates the GitHub release, then moves latest, the install scripts, the formula and npm's latest tag
+    # when this version is the newest stable release, and the beta manifest when it is the newest release of
+    # any kind. A prerelease moves only beta and npm's beta tag. One promotion runs at a time across
+    # versions, and each reads the manifest latest names from the bucket itself, past CloudFront's cache,
+    # inside that boundary. So two releases can't both pass the check and leave the older one as latest.
+    # GitHub keeps one pending job per group: a third release cancels the promotion still waiting,
+    # notify-publish-failed reports it, and re-running the failed jobs finishes it.
+    promote:
+        name: Promote and publish
+        needs: [release, notify-approval-needed, publish, check-macos-build]
+        runs-on: ubuntu-24.04
+        # Up to 45 minutes of that is waiting for npm to serve the packages.
+        timeout-minutes: 75
+        environment: hog-publish
+        concurrency:
+            group: release-hog-promote
+            cancel-in-progress: false
+        permissions:
+            contents: read
+            # The release bucket's role, and npm trusted publishing, which exchanges the job's OIDC token so
+            # no npm token is stored. Each package's trusted publisher names this workflow and hog-publish.
+            id-token: write
+        outputs:
+            latest: ${{ steps.latest.outputs.latest }}
+            beta: ${{ steps.latest.outputs.beta }}
+            prerelease: ${{ steps.latest.outputs.prerelease }}
+        env:
+            VERSION: ${{ needs.release.outputs.version }}
+            BUCKET: ${{ vars.AWS_CLI_RELEASES_BUCKET }}
+            DISTRIBUTION_ID: ${{ vars.AWS_CLI_RELEASES_CLOUDFRONT_ID }}
+            AWS_REGION: us-east-1
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  ref: ${{ needs.release.outputs.release-commit }}
+                  persist-credentials: false
+                  sparse-checkout: |
+                      /release/is-latest.ts
+                      /src/updates/version.ts
+                  sparse-checkout-cone-mode: false
+
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version: ${{ env.BUN_VERSION }}
+                  no-cache: true
+
+            - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+              with:
+                  name: hog-release
+                  path: dist/release/out
+
+            # Credentials as step outputs rather than job env, so setup-node and npm never see them.
+            - name: Configure AWS credentials for the release bucket
+              id: aws
+              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              with:
+                  role-to-assume: ${{ vars.AWS_HOG_RELEASES_ROLE_ARN }}
+                  aws-region: us-east-1
+                  mask-aws-account-id: true
+                  unset-current-credentials: true
+                  output-env-credentials: false
+                  output-credentials: true
+
+            # A listing proves a manifest is missing. A read can't: S3 answers a missing key with 403 unless
+            # the role may list the whole bucket, and this role may list only under hog/. Any failed call
+            # stops the job, so nothing is promoted on a guess. latest names the newest stable release, and
+            # beta the newest release of any kind, so a stable release can move both and a prerelease moves
+            # only beta.
+            - name: Check whether this is the latest release
+              id: latest
+              env:
+                  AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+                  AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+                  AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+              run: |
+                  set -euo pipefail
+
+                  # Downloads the manifest at $1 to $2, or returns 1 when the bucket has none.
+                  read_manifest() {
+                      local listing found
+                      listing=$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$1" --output json)
+                      [ -n "$listing" ] || listing='{}'
+                      found=$(jq --arg key "$1" '[.Contents[]? | select(.Key == $key)] | length' <<<"$listing")
+                      [ "$found" -gt 0 ] || return 1
+                      aws s3api get-object --bucket "$BUCKET" --key "$1" "$2" >/dev/null
+                  }
+
+                  at_least() {
+                      bun release/is-latest.ts --version "$VERSION" --current "$1"
+                  }
+
+                  # npm publishes before the manifests move, so a release that stopped in between leaves a
+                  # dist-tag ahead of its manifest. Comparing with both keeps either from moving back.
+                  npm_tags=$(curl -fsS --max-time 30 https://registry.npmjs.org/-/package/hog/dist-tags)
+                  at_least_npm_tag() {
+                      local tagged
+                      tagged=$(jq -r --arg tag "$1" '.[$tag] // empty' <<<"$npm_tags")
+                      [ -n "$tagged" ] || { echo true; return; }
+                      jq -n --arg version "$tagged" '{version: $version}' > "$RUNNER_TEMP/npm-$1.json"
+                      at_least "$RUNNER_TEMP/npm-$1.json"
+                  }
+
+                  stable_manifest="$RUNNER_TEMP/latest-manifest.json"
+                  has_stable=false
+                  if read_manifest hog/latest/manifest.json "$stable_manifest"; then
+                      has_stable=true
+                  fi
+
+                  prerelease=false
+                  latest=false
+                  if [[ "$VERSION" == *-* ]]; then
+                      prerelease=true
+                      echo "hog $VERSION is a prerelease, so latest stays where it is"
+                  elif [ "$has_stable" = false ]; then
+                      echo "The bucket has no hog/latest/manifest.json yet, so hog $VERSION becomes the first latest release"
+                      latest=true
+                  else
+                      latest=$(at_least "$stable_manifest")
+                  fi
+                  if [ "$latest" = true ]; then
+                      latest=$(at_least_npm_tag latest)
+                  fi
+
+                  # Before the first beta manifest, the stable one is the newest release of any kind.
+                  beta_manifest="$RUNNER_TEMP/beta-manifest.json"
+                  if read_manifest hog/beta/manifest.json "$beta_manifest"; then
+                      beta=$(at_least "$beta_manifest")
+                  elif [ "$has_stable" = true ]; then
+                      beta=$(at_least "$stable_manifest")
+                  else
+                      beta=true
+                  fi
+                  if [ "$beta" = true ] && [ "$prerelease" = true ]; then
+                      beta=$(at_least_npm_tag beta)
+                  fi
+
+                  for value in "$latest" "$beta"; do
+                      case "$value" in
+                          true | false) ;;
+                          *) echo "::error::release/is-latest.ts printed '$value' instead of true or false"; exit 1 ;;
+                      esac
+                  done
+                  {
+                      echo "latest=$latest"
+                      echo "beta=$beta"
+                      echo "prerelease=$prerelease"
+                  } >> "$GITHUB_OUTPUT"
+
+            - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  registry-url: 'https://registry.npmjs.org'
+
+            - name: Ensure modern npm (OIDC support)
+              run: npm install -g npm@11.6.4
+
+            - name: Notify Slack - Publishing to npm
+              if: needs.notify-approval-needed.outputs.slack_ts != ''
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: 'Publishing hog ${{ needs.release.outputs.version }} to npm. npm takes a few minutes to serve a new version, so the GitHub release, the manifest and Homebrew wait until `npm install` gets it.'
+
+            # Before the GitHub release, the manifest and Homebrew, so nothing names this version before npm
+            # can install it. npm accepts a publish minutes before it serves the file, and an install in
+            # between skips the missing platform package, an optional dependency, without an error. So the
+            # wrapper waits until npm serves every platform package. In this job because npm sets the
+            # dist-tag at publish time, and trusted publishing can't move it later. A version npm already has
+            # is skipped, so a rerun finishes what a failed run started. A prerelease goes to the beta tag, so
+            # `npm install hog` never installs one.
+            - name: Publish the npm packages
+              working-directory: dist/release/out
+              env:
+                  DIST_TAG: ${{ steps.latest.outputs.latest == 'true' && 'latest' || (steps.latest.outputs.prerelease == 'true' && steps.latest.outputs.beta == 'true') && 'beta' || 'backfill' }}
+                  NPM_CONFIG_PROVENANCE: true
+                  NODE_AUTH_TOKEN: ''
+              run: |
+                  set -euo pipefail
+                  deadline=$((SECONDS + 45 * 60))
+
+                  publish() {
+                      local folder=$1 name
+                      chmod +x "$folder"/bin/* 2>/dev/null || true
+                      name=$(jq -r '.name' "$folder/package.json")
+                      if timeout 60 npm view "$name@$VERSION" version --prefer-online >/dev/null 2>&1; then
+                          echo "$name@$VERSION is already on npm"
+                          return
+                      fi
+                      # ./ makes npm read the folder: npm/hog-linux-x64 alone is GitHub shorthand.
+                      npm publish "./$folder" --access public --tag "$DIST_TAG" --ignore-scripts
+                  }
+
+                  wait_until_served() {
+                      local name url
+                      name=$(jq -r '.name' "$1/package.json")
+                      until url=$(timeout 60 npm view "$name@$VERSION" dist.tarball --prefer-online 2>/dev/null) \
+                          && [ -n "$url" ] && curl -fsI --max-time 30 -o /dev/null "$url"; do
+                          if [ "$SECONDS" -ge "$deadline" ]; then
+                              echo "::error::npm doesn't serve $name@$VERSION yet. Rerun this job to finish the release."
+                              return 1
+                          fi
+                          sleep 20
+                      done
+                      echo "npm serves $name@$VERSION"
+                  }
+
+                  for folder in npm/hog-*; do publish "$folder"; done
+                  for folder in npm/hog-*; do wait_until_served "$folder"; done
+                  publish npm/hog
+                  wait_until_served npm/hog
+
+            # Installs the version the way a person does, with an empty cache and no user npmrc, so a package
+            # npm doesn't serve fails the job before the release, the manifest or Homebrew name it. It
+            # compares the binary npm serves with the one this run built and never runs it: this job can
+            # publish, and a run executes every dependency the binary bundles.
+            - name: Check npm installs this version
+              run: |
+                  set -euo pipefail
+                  project="$RUNNER_TEMP/npm-install-check"
+                  mkdir -p "$project"
+                  cd "$project"
+                  touch "$RUNNER_TEMP/empty-npmrc"
+                  npm init -y >/dev/null
+                  npm install "hog@$VERSION" --ignore-scripts --userconfig "$RUNNER_TEMP/empty-npmrc" \
+                      --cache "$RUNNER_TEMP/npm-install-check-cache" --no-audit --no-fund
+
+                  installed=$(jq -r '.version' node_modules/hog/package.json)
+                  if [ "$installed" != "$VERSION" ]; then
+                      echo "::error::npm install hog@$VERSION installed hog $installed."
+                      exit 1
+                  fi
+                  installed_bin=node_modules/@posthog/hog-linux-x64/bin
+                  if [ ! -d "$installed_bin" ]; then
+                      echo "::error::npm install hog@$VERSION left out @posthog/hog-linux-x64, which holds the binaries."
+                      exit 1
+                  fi
+                  for built in "$GITHUB_WORKSPACE"/dist/release/out/npm/hog-linux-x64/bin/*; do
+                      if ! cmp -s "$installed_bin/$(basename "$built")" "$built"; then
+                          echo "::error::npm serves no $(basename "$built") for $VERSION, or a different one than this run built."
+                          exit 1
+                      fi
+                  done
+                  echo "npm install hog@$VERSION installs the binaries this run built"
+
+            - name: Notify Slack - npm installs the release
+              if: needs.notify-approval-needed.outputs.slack_ts != ''
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: 'npm installs hog ${{ needs.release.outputs.version }}. Moving the GitHub release, the manifest and Homebrew to it.'
+
+            # GitHub refuses to let an App create a tag whose workflow files differ from main's without the
+            # workflows permission, and main can change workflows while a release signs and publishes.
+            - name: Get the hog releaser token for the release tag
+              id: release-token
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              with:
+                  client-id: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY }}
+                  owner: PostHog
+                  repositories: hog
+                  permission-contents: write
+                  permission-workflows: write
+
+            # After npm and before latest moves, so the GitHub mirror the install scripts fall back to has
+            # the files. Creating the release creates the tag. A rerun uploads the files to the existing
+            # release. GitHub's Latest badge follows hog's own latest, so a backfill or a prerelease leaves it.
+            - name: Create or update the GitHub release
+              env:
+                  GH_TOKEN: ${{ steps.release-token.outputs.token }}
+                  GH_REPO: ${{ github.repository }}
+                  RELEASE_TAG: ${{ needs.release.outputs.release-tag }}
+                  RELEASE_COMMIT: ${{ needs.release.outputs.release-commit }}
+                  PRERELEASE: ${{ steps.latest.outputs.prerelease }}
+                  LATEST: ${{ steps.latest.outputs.latest }}
+              run: |
+                  set -euo pipefail
+                  assets=dist/release/out/assets
+                  if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+                      gh release upload "$RELEASE_TAG" "$assets"/* --clobber
+                      exit 0
+                  fi
+
+                  gh release create "$RELEASE_TAG" "$assets"/* \
+                      --target "$RELEASE_COMMIT" --latest="$LATEST" --prerelease="$PRERELEASE" \
+                      --title "hog $VERSION" \
+                      --notes "hog $VERSION. README.md describes how to install it, and CHANGELOG.md lists the changes."
+
+            # Rewritten for every release, so they get a short cache lifetime and an invalidation. A rerun of
+            # an older version leaves them alone.
+            - name: Point latest at this release
+              if: steps.latest.outputs.latest == 'true'
+              env:
+                  AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+                  AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+                  AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+              run: |
+                  set -euo pipefail
+                  assets=dist/release/out/assets
+                  rolling="public, max-age=60"
+                  aws s3 cp "$assets/manifest.json" "s3://$BUCKET/hog/latest/manifest.json" \
+                      --cache-control "$rolling" --content-type application/json --only-show-errors
+                  aws s3 cp "$assets/install.sh" "s3://$BUCKET/hog/install.sh" \
+                      --cache-control "$rolling" --content-type text/plain --only-show-errors
+                  aws s3 cp "$assets/install.ps1" "s3://$BUCKET/hog/install.ps1" \
+                      --cache-control "$rolling" --content-type text/plain --only-show-errors
+                  aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" \
+                      --paths /hog/latest/manifest.json /hog/install.sh /hog/install.ps1 \
+                      --query 'Invalidation.Id' --output text
+
+            # Only the manifest: the install scripts and the formula follow stable releases.
+            - name: Point beta at this release
+              if: steps.latest.outputs.beta == 'true'
+              env:
+                  AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+                  AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+                  AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+              run: |
+                  set -euo pipefail
+                  aws s3 cp dist/release/out/assets/manifest.json "s3://$BUCKET/hog/beta/manifest.json" \
+                      --cache-control "public, max-age=60" --content-type application/json --only-show-errors
+                  aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" \
+                      --paths /hog/beta/manifest.json --query 'Invalidation.Id' --output text
+
+            - name: Get the hog releaser token for the Homebrew tap
+              id: tap-token
+              if: steps.latest.outputs.latest == 'true'
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              with:
+                  client-id: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY }}
+                  owner: PostHog
+                  repositories: homebrew-tap
+                  permission-contents: write
+
+            # Through the contents API, which signs the commit as the App. The tap has one formula and no
+            # channels, so only the latest release moves it.
+            - name: Update the Homebrew formula
+              if: steps.latest.outputs.latest == 'true'
+              env:
+                  GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+              run: |
+                  set -euo pipefail
+                  path=Formula/hog.rb
+                  current_sha=$(gh api "repos/PostHog/homebrew-tap/contents/$path?ref=main" --jq '.sha' 2>/dev/null || true)
+                  current=$(gh api "repos/PostHog/homebrew-tap/contents/$path?ref=main" --jq '.content' 2>/dev/null | base64 --decode || true)
+                  if [ "$current" = "$(cat dist/release/out/hog.rb)" ]; then
+                      echo "The formula already names hog $VERSION"
+                      exit 0
+                  fi
+                  args=(-X PUT "repos/PostHog/homebrew-tap/contents/$path" \
+                      -f message="chore: update hog formula to $VERSION" \
+                      -f content="$(base64 < dist/release/out/hog.rb | tr -d '\n')" \
+                      -f branch=main)
+                  [ -z "$current_sha" ] || args+=(-f sha="$current_sha")
+                  gh api "${args[@]}" >/dev/null
+
+    notify-released:
+        name: Notify Slack - Release published
+        needs: [release, notify-approval-needed, promote]
+        if: needs.notify-approval-needed.outputs.slack_ts != ''
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+            - name: Write the message
+              id: message
+              env:
+                  VERSION: ${{ needs.release.outputs.version }}
+                  LATEST: ${{ needs.promote.outputs.latest }}
+                  BETA: ${{ needs.promote.outputs.beta }}
+                  PRERELEASE: ${{ needs.promote.outputs.prerelease }}
+              run: |
+                  if [ "$PRERELEASE" = true ] && [ "$BETA" = true ]; then
+                      echo "text=hog $VERSION is published as a prerelease. \`hog upgrade --channel beta\` and npm's beta tag install it, and latest, npm latest and Homebrew stay on the last stable release." >> "$GITHUB_OUTPUT"
+                  elif [ "$PRERELEASE" = true ]; then
+                      echo "text=hog $VERSION is published as a prerelease. A newer release is out, so beta stays on it." >> "$GITHUB_OUTPUT"
+                  elif [ "$LATEST" = true ]; then
+                      echo "text=hog $VERSION is published to the release bucket, GitHub, npm and Homebrew." >> "$GITHUB_OUTPUT"
+                  else
+                      echo "text=hog $VERSION is published. A newer release is out, so latest, npm latest and Homebrew stay on it." >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Notify Slack - Release published
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: ${{ steps.message.outputs.text }}
+                  emoji_reaction: 'rocket'
+
+    # A cancelled job counts too: a retired runner label, a timeout or a newer promotion ends a job as
+    # cancelled.
+    notify-publish-failed:
+        name: Notify - Publish failed
+        needs: [release, notify-approval-needed, build, build-worker, publish, check-macos-build, promote]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        if: >-
+            always() && (contains(fromJSON('["failure", "cancelled"]'), needs.release.result)
+            || contains(fromJSON('["failure", "cancelled"]'), needs.build.result)
+            || contains(fromJSON('["failure", "cancelled"]'), needs.build-worker.result)
+            || contains(fromJSON('["failure", "cancelled"]'), needs.publish.result)
+            || contains(fromJSON('["failure", "cancelled"]'), needs.check-macos-build.result)
+            || contains(fromJSON('["failure", "cancelled"]'), needs.promote.result))
+        steps:
+            - name: Collect failed jobs
+              id: failed
+              env:
+                  NEEDS_JSON: ${{ toJSON(needs) }}
+              run: |
+                  failed=$(printf '%s' "$NEEDS_JSON" | jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled") | .key) | join(", ")')
+                  echo "jobs=${failed:-unknown}" >> "$GITHUB_OUTPUT"
+
+            - name: Send failure event to PostHog
+              continue-on-error: true
+              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              with:
+                  posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
+                  event: 'posthog-sdk-github-release-workflow-failure'
+                  properties: >-
+                      {
+                        "commitSha": "${{ github.sha }}",
+                        "jobStatus": "failure",
+                        "ref": "${{ github.ref }}",
+                        "repository": "${{ github.repository }}",
+                        "sdk": "hog",
+                        "jobName": "publish",
+                        "failedJobs": "${{ steps.failed.outputs.jobs }}",
+                        "packageName": "hog",
+                        "packageVersion": "${{ needs.release.outputs.version || 'unknown' }}",
+                        "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                        "alertText": ":rotating_light: Failed to publish hog@v${{ needs.release.outputs.version || 'unknown' }} :rotating_light:",
+                        "alertContext": "The release commit landed. Re-run the failed jobs: each step skips what is already published. Failed jobs: ${{ steps.failed.outputs.jobs }}."
+                      }
+
+            - name: Notify Slack - Failed
+              if: needs.notify-approval-needed.outputs.slack_ts != ''
+              continue-on-error: true
+              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
+              with:
+                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
+                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
+                  message: "❌ Failed to publish `hog@v${{ needs.release.outputs.version || 'unknown' }}` (${{ steps.failed.outputs.jobs }}). <https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|View workflow run>"
+                  emoji_reaction: 'x'

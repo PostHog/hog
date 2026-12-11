@@ -244,7 +244,7 @@ pub fn read_pair(
     })
 }
 
-// By path component, as `isInside` in hog/src/core/paths.ts, so a folder named `..maps` is inside.
+// By path component, as `isInside` in src/core/paths.ts, so a folder named `..maps` is inside.
 fn is_within_roots(roots: &[PathBuf], path: &Path) -> bool {
     roots.iter().any(|root| {
         path.strip_prefix(root)

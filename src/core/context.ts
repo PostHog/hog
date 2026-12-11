@@ -1,4 +1,4 @@
-import type { ApiToolLibrary, SkillsLibrary } from '@posthog/mcp/src/cli/library-types'
+import type { ApiToolLibrary, SkillsLibrary } from '@posthog/sdk'
 
 import { PostHogApi } from '@/posthog/api'
 import { resolveCatalog, type ResolvedCatalog } from '@/posthog/api-catalog'

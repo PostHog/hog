@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
-import type { ApiKeyAccess } from '@posthog/mcp/src/cli/library-types'
+import type { ApiKeyAccess } from '@posthog/sdk'
 
 import { errnoDetails, HogError, wrapFailure } from '@/core/errors'
 import { withFileLock } from '@/core/file-lock'

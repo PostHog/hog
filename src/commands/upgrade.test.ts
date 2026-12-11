@@ -80,11 +80,11 @@ function manifest(version: string, publishedAt: string, extra: Partial<Manifest>
         schema: 1,
         name: 'hog',
         version,
-        tag: `hog/v${version}`,
+        tag: `v${version}`,
         publishedAt,
         buildDate: publishedAt,
         baseUrl: `https://releases.posthog.com/hog/v${version}/`,
-        mirrorUrl: `https://github.com/PostHog/posthog/releases/download/hog/v${version}/`,
+        mirrorUrl: `https://github.com/PostHog/hog/releases/download/v${version}/`,
         artifacts: { 'linux-x64': { file: 'hog-linux-x64.tar.gz', sha256: ARCHIVE_SHA, size: ARCHIVE.length } },
         ...extra,
     }
@@ -526,6 +526,18 @@ describe('hog upgrade', () => {
         expect(result.error()).toMatchObject({ code })
         expect(result.requests.filter((request) => request.url.endsWith('.tar.gz'))).toEqual([])
         expect(result.executables).toEqual({})
+    })
+
+    test('trusts the GitHub mirror of a release published from the PostHog repository', async () => {
+        const latest = manifest('1.1.0-alpha.8', '2025-12-30T00:00:00Z', {
+            tag: 'hog/v1.1.0-alpha.8',
+            mirrorUrl: 'https://github.com/PostHog/posthog/releases/download/hog/v1.1.0-alpha.8/',
+        })
+
+        const result = await runHog(['upgrade'], { env: AGENT, build: RUNNING, respond: release(latest) })
+
+        expect(result.json()).toMatchObject({ action: 'upgraded' })
+        expect(HOG in result.executables).toBe(true)
     })
 
     test.each([

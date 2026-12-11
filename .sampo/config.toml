@@ -1,11 +1,11 @@
-# Sampo configuration for hog releases. The Release hog workflow runs `sampo release` from hog/.
+# Sampo configuration for hog releases.
 version = 1
 
 [git]
-default_branch = "master"
+default_branch = "main"
 
 [github]
-repository = "PostHog/posthog"
+repository = "PostHog/hog"
 
 [packages]
 ignore_unpublished = false

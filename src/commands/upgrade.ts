@@ -19,7 +19,7 @@ import {
     upgradeCommand,
 } from '@/updates/install-method'
 import { type Artifact, fetchManifest, type Manifest } from '@/updates/manifest'
-import { GITHUB_REPOSITORY, releasesUrl } from '@/updates/release-urls'
+import { GITHUB_REPOSITORY, LEGACY_GITHUB_REPOSITORY, releasesUrl } from '@/updates/release-urls'
 import { binaryName, targetFor } from '@/updates/targets'
 import { isNewer, parseVersion } from '@/updates/version'
 
@@ -59,7 +59,11 @@ const MANAGER_NAMES: Partial<Record<InstallKind, string>> = {
 // The checksum comes from the same manifest as the URLs, so the URLs must point at a PostHog release
 // location, or whoever wrote the manifest could serve any binary with a matching checksum.
 function trustedDownloadUrls(runtime: Runtime, manifest: Manifest, artifact: Artifact): string[] {
-    const trusted = [`${releasesUrl(runtime)}/`, `https://github.com/${GITHUB_REPOSITORY}/releases/download/`]
+    const trusted = [
+        `${releasesUrl(runtime)}/`,
+        `https://github.com/${GITHUB_REPOSITORY}/releases/download/`,
+        `https://github.com/${LEGACY_GITHUB_REPOSITORY}/releases/download/`,
+    ]
         .map((prefix) => URL.parse(prefix)?.href)
         .filter((prefix) => prefix !== undefined)
     return [manifest.baseUrl, manifest.mirrorUrl].map((base) => {

@@ -89,14 +89,12 @@ beforeAll(async () => {
     await commit('README.md', 'founder', 'start (#1)')
     base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim()
 
-    await commit('hog/.sampo/changesets/weekly-login.md', 'alice', 'feat(cli): add a changeset (#2)')
-    await commit('services/mcp/src/tools/exec.ts', 'bob', 'fix(mcp): change compiled code (#3)')
+    await commit('.sampo/changesets/weekly-login.md', 'alice', 'feat(cli): add a changeset (#2)')
+    await commit('src/commands/exec.ts', 'bob', 'fix(cli): change a command (#3)')
     await commit('docs/notes.md', 'carol', 'chore: change docs (#4)')
-    await commit('products/surveys/mcp/tools.yaml', 'dana', 'feat(surveys): change a product tool (#5)')
-    await commit('hog/release/check-approvers.sh', 'erin', 'chore(cli): change the approver check (#6)')
-    await commit('packages/charts/index.ts', 'hana', 'feat(charts): add a package hog starts to build from (#9)')
+    await commit('release/check-approvers.sh', 'erin', 'chore(cli): change the approver check (#6)')
     await commit('drafts/exec-helper.ts', 'frank', 'chore: draft a helper (#7)')
-    execFileSync('git', ['mv', 'drafts/exec-helper.ts', 'services/mcp/src/tools/exec-helper.ts'], { cwd: repo })
+    execFileSync('git', ['mv', 'drafts/exec-helper.ts', 'src/commands/exec-helper.ts'], { cwd: repo })
     execFileSync(
         'git',
         [
@@ -109,22 +107,22 @@ beforeAll(async () => {
             'commit',
             '-q',
             '-m',
-            'refactor(mcp): move the helper in (#8)',
+            'refactor(cli): move the helper in (#8)',
         ],
         { cwd: repo }
     )
-    await commit('products/notebooks/app.ts', 'ivan', 'feat(notebooks): land a stack layer (#10)')
+    await commit('src/setup/app.ts', 'ivan', 'feat(cli): land a stack layer (#10)')
     const stackLayer = revParse('HEAD')
 
     const branch = execFileSync('git', ['branch', '--show-current'], { cwd: repo, encoding: 'utf8' }).trim()
     unlinkedHeads = {}
     for (const [name, author, subject] of [
-        ['names none', 'judy', 'fix(notebooks): change notebooks with no pull request'],
-        ['names a pull request someone else opened', 'mallory', 'fix(notebooks): reuse a stack layer number (#10)'],
-        ['names a merged pull request', 'alice', 'fix(notebooks): reuse a merged number (#2)'],
+        ['names none', 'judy', 'fix(cli): change setup with no pull request'],
+        ['names a pull request someone else opened', 'mallory', 'fix(cli): reuse a stack layer number (#10)'],
+        ['names a merged pull request', 'alice', 'fix(cli): reuse a merged number (#2)'],
     ] as const) {
         execFileSync('git', ['checkout', '-q', '--detach', stackLayer], { cwd: repo })
-        await commit(`products/notebooks/${author}.ts`, author, subject)
+        await commit(`src/setup/${author}.ts`, author, subject)
         unlinkedHeads[name] = revParse('HEAD')
     }
     execFileSync('git', ['checkout', '-q', branch], { cwd: repo })
@@ -139,26 +137,17 @@ function revParse(ref: string): string {
     return execFileSync('git', ['rev-parse', ref], { cwd: repo, encoding: 'utf8' }).trim()
 }
 
-async function check(
-    approver: string,
-    extraPaths?: string[],
-    head = 'HEAD'
-): Promise<{ status: number | null; output: string }> {
+async function check(approver: string, head = 'HEAD'): Promise<{ status: number | null; output: string }> {
     const output = join(repo, '.github-output')
     await writeFile(output, '')
-    const options: string[] = []
-    if (extraPaths) {
-        await writeFile(join(repo, '.extra-paths'), extraPaths.join('\n'))
-        options.push('--extra-paths', join(repo, '.extra-paths'))
-    }
 
-    const run = spawnSync(BASH!, [CHECKER, ...options, base, head, approver], {
+    const run = spawnSync(BASH!, [CHECKER, base, head, approver], {
         cwd: repo,
         env: {
             ...process.env,
             PATH: `${fakeBin}:${process.env.PATH}`,
             GH_TOKEN: 'token',
-            REPOSITORY: 'PostHog/posthog',
+            REPOSITORY: 'PostHog/hog',
             GITHUB_OUTPUT: output,
         },
     })
@@ -168,10 +157,11 @@ async function check(
 describe.skipIf(!BASH)('check-approvers.sh', () => {
     test.each([
         ['the author of a changeset', 'alice', 'alice (#2)'],
-        ['the author of a change to the MCP code', 'bob', 'bob (#3)'],
-        ["the author of a change to a product's MCP tools", 'dana', 'dana (#5)'],
+        ['the author of a change to the code', 'bob', 'bob (#3)'],
+        ['the author of a change to the docs', 'carol', 'carol (#4)'],
         ['the author of a change to the approver check itself', 'erin', 'erin (#6)'],
-        ['the author of a move into the MCP code', 'gina', 'gina (#8)'],
+        ['the author of a file that moved later', 'frank', 'frank (#7)'],
+        ['the author of a move', 'gina', 'gina (#8)'],
         ['the author of a stack layer that GitHub landed without marking it merged', 'ivan', 'ivan (#10)'],
     ])('blocks %s', async (_name, approver, violation) => {
         const result = await check(approver)
@@ -181,37 +171,20 @@ describe.skipIf(!BASH)('check-approvers.sh', () => {
     })
 
     test.each([
-        ['a change hog does not compile', 'carol'],
-        ['a file before it moved into the MCP code, when hog did not compile it', 'frank'],
-        ['a path outside the release paths when the caller adds none', 'hana'],
-    ])('clears the author of %s', async (_name, approver) => {
+        ['a change from before the last release', 'founder'],
+        ['someone who changed nothing in the release', 'zoe'],
+    ])('clears %s', async (_name, approver) => {
         const result = await check(approver)
 
         expect(result).toEqual({ status: 0, output: '' })
     })
 
-    test('blocks the author of a change to a path the caller adds', async () => {
-        const result = await check('hana', ['packages/charts'])
-
-        expect(result).toEqual({ status: 1, output: 'violations=hana (#9)\n' })
-    })
-
     test.each(['names none', 'names a pull request someone else opened', 'names a merged pull request'])(
         'stops on a released commit with no merged pull request whose subject %s',
         async (name) => {
-            const result = await check('carol', undefined, unlinkedHeads[name])
+            const result = await check('zoe', unlinkedHeads[name])
 
             expect(result).toEqual({ status: 1, output: '' })
         }
     )
-
-    test.each([
-        ['a glob', ['packages/*']],
-        ['a pathspec magic word', [':(glob)packages/**']],
-        ['a path that climbs out', ['hog/../packages/charts']],
-    ])('stops on an extra path that is %s', async (_name, extraPaths) => {
-        const result = await check('hana', extraPaths)
-
-        expect(result).toEqual({ status: 1, output: '' })
-    })
 })

@@ -1,4 +1,4 @@
-import type { SkillSearchResult } from '@posthog/mcp/src/cli/library-types'
+import type { SkillSearchResult } from '@posthog/sdk'
 
 import { defineCommand } from '@/core/command'
 import { escapeControls } from '@/core/output'
