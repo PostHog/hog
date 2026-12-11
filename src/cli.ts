@@ -627,13 +627,21 @@ function httpStatus(error: HogError): number | undefined {
     return typeof status === 'number' ? status : undefined
 }
 
+// PostHog's code, such as `permission_denied`, when a command wrapped the refused request in its own
+// error code. An ApiError already uses PostHog's code as its own.
+function apiErrorCode(error: HogError): string | null {
+    const code = error.details?.api_error_code
+    return typeof code === 'string' ? code : null
+}
+
 function errnoOf(error: HogError, cause: unknown): string | null {
     const errno = cause instanceof HogError ? error.details?.errno : errnoCode(cause)
     return typeof errno === 'string' ? errno : null
 }
 
 // Messages and hints can hold paths, setting values and API response text, so like posthog-cli the
-// event carries only the error code, its HTTP details, a system error's code and, for a bug, the stack.
+// event carries only the error code, its HTTP details, PostHog's error code, a system error's code
+// and, for a bug, the stack.
 function captureFailure(telemetry: Telemetry, command: string | undefined, error: HogError, cause: unknown): void {
     const status = httpStatus(error)
     const bug = !(cause instanceof HogError)
@@ -653,6 +661,7 @@ function captureFailure(telemetry: Telemetry, command: string | undefined, error
         error_code: error.code,
         http_status: status ?? null,
         api_error_type: error instanceof ApiError ? (error.type ?? null) : null,
+        api_error_code: apiErrorCode(error),
         errno: errnoOf(error, cause),
     })
 }

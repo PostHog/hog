@@ -927,7 +927,7 @@ describe('hog error-tracking upload', () => {
     })
 
     test.each([
-        ['a proxy error page', 502, '<html>Bad gateway for BODY_SECRET</html>', '.'],
+        ['a proxy error page', 502, '<html>Bad gateway for BODY_SECRET</html>', '.', null],
         [
             'a PostHog error',
             400,
@@ -938,8 +938,54 @@ describe('hog error-tracking upload', () => {
                 extra: 'BODY_SECRET',
             }),
             ': Release is locked.',
+            'invalid',
         ],
-    ])('a refused upload start shows only the path and the detail of %s', async (_name, status, body, ending) => {
+    ])(
+        'a refused upload start shows only the path and the detail of %s',
+        async (_name, status, body, ending, apiCode) => {
+            const folder = project({
+                'posthog.json': JSON.stringify({ errorTracking: { sources: [{ path: 'build', mapId: 'map-1' }] } }),
+                'build/mapping.txt': SMALL_MAPPING,
+            })
+
+            const result = await runHog(['et', 'upload'], {
+                env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                telemetryToken: 'phc_test',
+                respond: (url) => {
+                    if (url === TELEMETRY) {
+                        return { status: 200, body: {} }
+                    }
+                    if (url.endsWith('/bulk_check_upload')) {
+                        return { status: 200, body: { chunk_ids_to_upload: ['map-1'] } }
+                    }
+                    if (url.endsWith('/bulk_start_upload')) {
+                        return { status, body }
+                    }
+                    return { status: 404, body: { detail: 'Not found.' } }
+                },
+            })
+
+            expect(result.exitCode).toBe(EXIT_FAILURE)
+            expect(result.error()).toMatchObject({
+                code: 'upload_start_failed',
+                http_status: status,
+                message: `PostHog didn't start the upload: PostHog answered ${status} for /api/projects/7/error_tracking/symbol_sets/bulk_start_upload${ending}`,
+            })
+            expect(result.stderr + result.stdout).not.toContain('BODY_SECRET')
+            const event = exception(result)
+            expect(event).toMatchObject({
+                $exception_fingerprint: `hog:error-tracking upload:upload_start_failed:${status}`,
+                error_code: 'upload_start_failed',
+                http_status: status,
+                api_error_code: apiCode,
+            })
+            expect(JSON.stringify(event)).not.toContain('BODY_SECRET')
+        }
+    )
+
+    test('an upload start PostHog refuses with a 403 fails as access_denied and names the scope', async () => {
         const folder = project({
             'posthog.json': JSON.stringify({ errorTracking: { sources: [{ path: 'build', mapId: 'map-1' }] } }),
             'build/mapping.txt': SMALL_MAPPING,
@@ -958,24 +1004,28 @@ describe('hog error-tracking upload', () => {
                     return { status: 200, body: { chunk_ids_to_upload: ['map-1'] } }
                 }
                 if (url.endsWith('/bulk_start_upload')) {
-                    return { status, body }
+                    return {
+                        status: 403,
+                        body: { type: 'authentication_error', code: 'permission_denied', detail: 'BODY_SECRET' },
+                    }
                 }
                 return { status: 404, body: { detail: 'Not found.' } }
             },
         })
 
-        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.exitCode).toBe(EXIT_NEEDS_PERSON)
         expect(result.error()).toMatchObject({
-            code: 'upload_start_failed',
-            http_status: status,
-            message: `PostHog didn't start the upload: PostHog answered ${status} for /api/projects/7/error_tracking/symbol_sets/bulk_start_upload${ending}`,
+            code: 'access_denied',
+            http_status: 403,
+            api_error_code: 'permission_denied',
+            hint: expect.stringContaining('error_tracking:write'),
         })
-        expect(result.stderr + result.stdout).not.toContain('BODY_SECRET')
         const event = exception(result)
         expect(event).toMatchObject({
-            $exception_fingerprint: `hog:error-tracking upload:upload_start_failed:${status}`,
-            error_code: 'upload_start_failed',
-            http_status: status,
+            $exception_fingerprint: 'hog:error-tracking upload:access_denied:403',
+            error_code: 'access_denied',
+            http_status: 403,
+            api_error_code: 'permission_denied',
         })
         expect(JSON.stringify(event)).not.toContain('BODY_SECRET')
     })
