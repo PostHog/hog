@@ -1,4 +1,4 @@
-import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import type { ArtifactKind } from '@/core/config'
@@ -129,13 +129,15 @@ const otherBunMapSkip = (path: string, map: string, executable: string): Skip =>
 })
 
 // Bun names the map after `--outfile`: `app.map` beside `app`, and `app.exe.map` or `app.map` beside a
-// Windows `app.exe`. A selected program lists only itself, so these are asked about besides.
+// Windows `app.exe`. A selected program lists only itself, so these are asked about besides. Neither
+// these lookups nor the bundle lookup below follow a link: on Windows, following one to a network
+// share makes Windows sign in to that server with the user's NTLM credentials.
 export function mapsBeside(executable: string): string[] {
     const names = [`${executable}${MAP_EXTENSION}`]
     if (executable.endsWith(WINDOWS_EXECUTABLE_EXTENSION)) {
         names.push(`${executable.slice(0, -WINDOWS_EXECUTABLE_EXTENSION.length)}${MAP_EXTENSION}`)
     }
-    return names.filter((name) => statSync(name, { throwIfNoEntry: false })?.isFile())
+    return names.filter((name) => lstatSync(name, { throwIfNoEntry: false })?.isFile())
 }
 
 function detect(
@@ -356,7 +358,7 @@ export async function discover(
         // A map with its bundle beside it belongs to that bundle, not to the program.
         for (const file of unclaimedMaps) {
             const map = bunMaps.get(dirname(file))
-            if (map !== undefined && !statSync(file.slice(0, -MAP_EXTENSION.length), { throwIfNoEntry: false })) {
+            if (map !== undefined && !lstatSync(file.slice(0, -MAP_EXTENSION.length), { throwIfNoEntry: false })) {
                 const executable = join(dirname(map), answers.mapOnly.get(map)!)
                 skipped.push(otherBunMapSkip(relative(cwd, file), relative(cwd, map), relative(cwd, executable)))
             }
