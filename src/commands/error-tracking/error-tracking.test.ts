@@ -540,7 +540,8 @@ describe('hog error-tracking upload', () => {
     ])(
         'upload sends only the map next to a $platform Bun executable, under its debug ID, and --delete-after deletes only that map',
         async ({ executable, map, header, selected = 'compiled', others = {}, skipped }) => {
-            // An old bundle's map: `app.js` is not the executable, so it stays skipped beside `app.exe`.
+            // No bundle `app.js` is beside this map, so it can be an old bundle's map or the map of another entry
+            // point of the program. hog can't tell which, so it doesn't upload it and says so.
             const staleMap =
                 '{"version":3,"sources":["src/old.ts"],"sourcesContent":["export const old = 1"],"names":[],"mappings":"AAAA","debugId":"6C1D3A7F0E2B4C9864756E2164756E21"}'
             const folder = project({ [map]: BUN_COMPILED_MAP, 'compiled/app.js.map': staleMap })
@@ -559,10 +560,16 @@ describe('hog error-tracking upload', () => {
                         : { status: 404, body: { detail: 'Not found.' } },
             })
 
+            const notice = {
+                path: 'compiled/app.js.map',
+                reason: expect.stringContaining(`only ${map}`),
+                intended: true,
+            }
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             expect(result.json()).toMatchObject({
                 symbolSets: [{ path: map, kind: 'js', chunkId: BUN_COMPILED_DEBUG_ID }],
-                skipped,
+                // Only a folder lists the other map.
+                skipped: selected === 'compiled' ? [notice, ...skipped] : skipped,
                 deletedMaps: [map],
             })
             expect(readFileSync(join(folder, executable))).toEqual(Buffer.from(header))
@@ -697,12 +704,20 @@ describe('hog error-tracking upload', () => {
             message: 'compiled/app: it has no debug info.',
             hint: 'Build with debug info and a build ID, and upload before stripping.',
         },
-    ])('upload says what $program needs', async ({ binary, map, message, hint }) => {
+        {
+            program: 'a compiled Bun program whose sourcemap --kind elf leaves out',
+            binary: compiledBunProgram,
+            map: BUN_COMPILED_MAP,
+            kind: 'elf',
+            message: 'compiled/app: it is a compiled Bun program, and `--kind` left out its sourcemap compiled/app.map',
+            hint: 'Run the upload without `--kind`, or with `--kind js`.',
+        },
+    ])('upload says what $program needs', async ({ binary, map, kind, message, hint }) => {
         const folder = project(map ? { 'compiled/app.map': map } : {})
         mkdirSync(join(folder, 'compiled'), { recursive: true })
         writeFileSync(join(folder, 'compiled/app'), binary())
 
-        const result = await runHog(['et', 'upload', 'compiled', '--dry-run'], {
+        const result = await runHog(['et', 'upload', 'compiled', '--dry-run', ...(kind ? ['--kind', kind] : [])], {
             env: { CLAUDECODE: '1' },
             cwd: folder,
             useDisk: true,

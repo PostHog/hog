@@ -1,5 +1,5 @@
 import { readdirSync, realpathSync, statSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import type { ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
@@ -120,9 +120,17 @@ export const compiledBunSkip = (executable: string, map: string): Skip => ({
     intended: true,
 })
 
+// A program built from several entry points has one map for each, and only the first is named after the
+// program. hog can't tell those maps from a leftover one, so it uploads none of them and says so.
+const otherBunMapSkip = (path: string, map: string, executable: string): Skip => ({
+    path,
+    reason: `hog uploads only ${map} for the compiled Bun program ${executable}, so if this map is for another entry point, PostHog can't symbolicate that code yet.`,
+    intended: true,
+})
+
 // Bun names the map after `--outfile`: `app.map` beside `app`, and `app.exe.map` or `app.map` beside a
 // Windows `app.exe`. A selected program lists only itself, so these are asked about besides.
-function mapsBeside(executable: string): string[] {
+export function mapsBeside(executable: string): string[] {
     const names = [`${executable}${MAP_EXTENSION}`]
     if (executable.endsWith(WINDOWS_EXECUTABLE_EXTENSION)) {
         names.push(`${executable.slice(0, -WINDOWS_EXECUTABLE_EXTENSION.length)}${MAP_EXTENSION}`)
@@ -332,10 +340,25 @@ export async function discover(
                 add({ kind: 'dsym', path: bundle, display: relative(cwd, bundle) || bundle, root })
             }
         }
+        const unclaimedMaps: string[] = []
+        const bunMaps = new Map<string, string>()
         for (const file of files) {
             const kind = detect(file, true, root.kind, answers)
             if (kind) {
                 add(artifactOf(kind, file, root))
+            } else if (file.endsWith(MAP_EXTENSION)) {
+                unclaimedMaps.push(file)
+            }
+            if (kind === 'js' && answers.mapOnly.has(file)) {
+                bunMaps.set(dirname(file), file)
+            }
+        }
+        // A map with its bundle beside it belongs to that bundle, not to the program.
+        for (const file of unclaimedMaps) {
+            const map = bunMaps.get(dirname(file))
+            if (map !== undefined && !statSync(file.slice(0, -MAP_EXTENSION.length), { throwIfNoEntry: false })) {
+                const executable = join(dirname(map), answers.mapOnly.get(map)!)
+                skipped.push(otherBunMapSkip(relative(cwd, file), relative(cwd, map), relative(cwd, executable)))
             }
         }
     }
