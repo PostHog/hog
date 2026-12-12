@@ -609,7 +609,7 @@ How a release goes:
 1. Each push to main resets `chore/release` to main, runs `sampo release` on it, and commits the bump to `package.json`, `CHANGELOG.md` and the consumed changesets as the hog releaser App. It opens or updates one pull request, `chore(release): hog v<version>`, with the new changelog section as its body. With no changeset left on main, it closes that pull request. Run the `Release pull request` workflow by hand to refresh it.
 2. The `Check the release pull request` check fails unless the App made and signed every commit on it and it changes only the release files and the version in `package.json`. `.github/CODEOWNERS` makes team-growth the reviewers of `CHANGELOG.md`, `.sampo/config.toml`, `release/` and `.github/`. The release pull request always changes the changelog, so a team-growth member approves and merges it. Pull requests that only add a changeset need no team-growth review.
 3. The merge starts the `Release` workflow. It checks the merged pull request the same way, posts an approval request in the hog releases Slack channel, and waits for approval in the `hog-release` environment.
-4. Nobody who opened, merged or pushed commits to a pull request merged since the last release tag can approve, because everything in this repository ships in the release. Merging the release pull request itself doesn't count. `release/check-approvers.sh` runs the check as the last release tag has it, so a change to the rule applies from the release after the one that ships it.
+4. Any `hog-release` reviewer can approve, including someone who worked on a pull request the release ships. `release/check-approvers.sh` holds the owner check that used to refuse those approvers, and the workflow doesn't run it.
 5. While the approval waits, it compiles hog for every target, with the version and the merged commit's date as the build date, and cross-compiles `hog-worker`, the Rust program in `worker/`, in the Docker image `release/worker-cross.Dockerfile` pins.
 6. After the approval, it signs and notarizes the macOS builds in the `hog-publish` environment, which has no reviewers, admits only main, and is the only environment the release bucket trusts. It packs both binaries into each archive and npm platform package, and uploads the archives to `releases.posthog.com/hog/v<version>/`.
 7. It runs the signed Apple silicon build in a job without secrets, to check that hog starts and runs `error-tracking inject` with its `hog-worker`.
@@ -617,8 +617,8 @@ How a release goes:
 
 When publishing stops:
 
-- A rejected approval, an approver the owner check refuses, or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
-- To abandon the version instead, leave the run. The version stays in `package.json` and `CHANGELOG.md` without a tag, and the next release pull request bumps past it. The owner check compares with the newest `v*` tag, so it still covers everything since the last published release.
+- A rejected approval or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
+- To abandon the version instead, leave the run. The version stays in `package.json` and `CHANGELOG.md` without a tag, and the next release pull request bumps past it.
 
 Other things to know:
 

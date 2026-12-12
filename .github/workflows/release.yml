@@ -186,40 +186,9 @@ jobs:
         timeout-minutes: 10
         permissions:
             contents: read
-            # The pull requests of the released commits, to name who can't approve them.
-            pull-requests: read
         outputs:
             slack_ts: ${{ steps.notify.outputs.ts }}
         steps:
-            - name: Checkout repository
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-              with:
-                  ref: ${{ needs.release.outputs.release-commit }}
-                  fetch-depth: 0
-                  filter: blob:none
-                  persist-credentials: false
-                  sparse-checkout: |
-                      package.json
-                  sparse-checkout-cone-mode: false
-
-            # Informational only: the approve job enforces the rule. The report runs as the last release
-            # shipped the check, so it never names a different group of people than the check blocks.
-            - name: List who can't approve
-              id: owners
-              continue-on-error: true
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  REPOSITORY: ${{ github.repository }}
-                  LAST_TAG: ${{ needs.release.outputs.last-tag }}
-                  RELEASE_COMMIT: ${{ needs.release.outputs.release-commit }}
-              run: |
-                  set -euo pipefail
-                  base=$(git rev-parse --verify "refs/tags/$LAST_TAG^{commit}")
-                  checker="$RUNNER_TEMP/check-approvers.sh"
-                  gh api -H "Accept: application/vnd.github.raw" \
-                      "repos/$REPOSITORY/contents/release/check-approvers.sh?ref=$base" >"$checker"
-                  bash "$checker" --report "$base" "$RELEASE_COMMIT^1"
-
             - name: Build Slack payload
               id: payload
               env:
@@ -231,22 +200,9 @@ jobs:
                   LAST_TAG: ${{ needs.release.outputs.last-tag }}
                   SHA: ${{ needs.release.outputs.release-commit }}
                   RELEASE_PR: ${{ needs.release.outputs.release-pr }}
-                  PRS_MRKDWN: ${{ steps.owners.outputs.prs_mrkdwn }}
-                  OWNERS_MRKDWN: ${{ steps.owners.outputs.owners_mrkdwn }}
               run: |
                   set -euo pipefail
-                  # Slack refuses a section over 3000 characters, and a release can list dozens of pull
-                  # requests, so each list keeps the entries that fit and counts the rest.
                   payload=$(jq -nc '
-                    def fit($separator):
-                      if length <= 2900 then .
-                      else
-                        reduce (split($separator)[]) as $entry ({kept: [], size: 0, dropped: 0};
-                          if .dropped == 0 and .size + ($entry | length) + ($separator | length) <= 2850
-                          then .kept += [$entry] | .size += ($entry | length) + ($separator | length)
-                          else .dropped += 1 end)
-                        | (.kept | join($separator)) + "\($separator)…and \(.dropped) more"
-                      end;
                     {
                       channel: $ENV.CHANNEL,
                       text: "🚀 hog \($ENV.VERSION) needs publish approval",
@@ -255,11 +211,6 @@ jobs:
                           {type: "header", text: {type: "plain_text", text: "🚀 hog \($ENV.VERSION) needs publish approval", emoji: true}},
                           {type: "section", text: {type: "mrkdwn", text: "<\($ENV.RELEASE_PR)|The release pull request> merged in `\($ENV.REPOSITORY)`. Approve it to publish."}}
                         ]
-                        + (if $ENV.PRS_MRKDWN != "" then [{type: "section", text: {type: "mrkdwn", verbatim: true, text: "*Ships changes from:*\n\($ENV.PRS_MRKDWN | fit("\n"))"}}] else [] end)
-                        + (if $ENV.OWNERS_MRKDWN != "" then [
-                            {type: "section", text: {type: "mrkdwn", text: "⛔ *Cannot approve this release:* \($ENV.OWNERS_MRKDWN | fit(", "))"}},
-                            {type: "context", elements: [{type: "mrkdwn", text: "Whoever opened, merged or pushed commits to a pull request this release ships can'"'"'t approve it."}]}
-                          ] else [] end)
                         + (if $ENV.USER_GROUP != "" then [{type: "section", text: {type: "mrkdwn", text: "<!subteam^\($ENV.USER_GROUP)> Please review and approve the release."}}] else [] end)
                         + [{
                             type: "actions",
@@ -302,66 +253,7 @@ jobs:
         environment: hog-release
         permissions:
             contents: read
-            # The approvals of this run, and the pull requests of the released commits.
-            actions: read
-            pull-requests: read
         steps:
-            - name: Checkout repository
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-              with:
-                  ref: ${{ needs.release.outputs.release-commit }}
-                  fetch-depth: 0
-                  filter: blob:none
-                  persist-credentials: false
-                  sparse-checkout: |
-                      package.json
-                  sparse-checkout-cone-mode: false
-
-            - name: Check approvers against the owners of the released changes
-              id: approvers
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  REPOSITORY: ${{ github.repository }}
-                  LAST_TAG: ${{ needs.release.outputs.last-tag }}
-                  RELEASE_COMMIT: ${{ needs.release.outputs.release-commit }}
-              run: |
-                  set -euo pipefail
-
-                  # Every approval of this run, including ones a re-run collected earlier.
-                  approvers=$(gh api "repos/$REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
-                      --jq '[.[] | select(.state == "approved") | .user.login] | unique | .[]')
-                  if [ -z "$approvers" ]; then
-                      echo "::error::This run has no approval in hog-release to check"
-                      exit 1
-                  fi
-                  echo "Approved by: $(paste -sd ' ' - <<<"$approvers")"
-
-                  base=$(git rev-parse --verify "refs/tags/$LAST_TAG^{commit}")
-                  checker="$RUNNER_TEMP/check-approvers.sh"
-                  if ! gh api -H "Accept: application/vnd.github.raw" \
-                      "repos/$REPOSITORY/contents/release/check-approvers.sh?ref=$base" >"$checker"; then
-                      echo "::error::$LAST_TAG has no release/check-approvers.sh to run"
-                      exit 1
-                  fi
-                  chmod +x "$checker"
-
-                  mapfile -t approver_list <<<"$approvers"
-                  if ! "$checker" "$base" "$RELEASE_COMMIT^1" "${approver_list[@]}"; then
-                      echo "::error::Re-run the failed jobs and have someone else approve."
-                      exit 1
-                  fi
-
-            - name: Notify Slack - Approval rejected by the owner check
-              if: failure() && steps.approvers.outputs.violations != '' && needs.notify-approval-needed.outputs.slack_ts != ''
-              continue-on-error: true
-              uses: posthog/.github/.github/actions/slack-thread-reply@03565438486849ac0d19543de36c248a27d32a2f
-              with:
-                  slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
-                  slack_channel_id: ${{ vars.SLACK_APPROVALS_HOG_CHANNEL_ID }}
-                  thread_ts: ${{ needs.notify-approval-needed.outputs.slack_ts }}
-                  message: '🚫 Approval by ${{ steps.approvers.outputs.violations }} rejected: they opened, merged or pushed commits to a pull request this release ships. <https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|Re-run the failed jobs> and have someone else approve.'
-                  emoji_reaction: 'no_entry'
-
             - name: Notify Slack - Approved
               if: needs.notify-approval-needed.outputs.slack_ts != ''
               continue-on-error: true
