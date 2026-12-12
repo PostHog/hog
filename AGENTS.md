@@ -2,6 +2,28 @@
 
 `hog` is the PostHog command line. Read [README.md](README.md) for what it does and how to run it.
 
+Load the skill for your task before you start. Each one lives in `.agents/skills/` (`.claude/skills/` links there):
+
+| Skill                       | Use it before                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `/developing-hog`           | Any change to hog or hog-worker: uploads and parity, tests, changesets, the PR mockups |
+| `/writing-tests`            | Adding or changing what a test asserts or sets up                                      |
+| `/writing-user-facing-copy` | Any string a person reads: help, errors, hints, notes, prompts, changesets, docs       |
+| `/writing-code-comments`    | Writing or editing a code comment                                                      |
+| `/writing-pr-descriptions`  | Writing or editing a PR body                                                           |
+
+## Commands
+
+```sh
+bun install
+bun run hog --help    # hog from source
+bun run unit          # builds hog-worker, then runs every test. Needs a Rust toolchain
+bun run typecheck
+bun run schema        # rewrite posthog.schema.json after changing src/core/config.ts
+```
+
+From `worker/`: `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`.
+
 ## Layout
 
 | Path                  | Holds                                                                                                                                                                                   |
@@ -96,3 +118,26 @@ export default defineCommand({
 - hog starts only the `hog-worker` next to its own binary, and never one from `PATH`. A run from source starts the one `bun run build:worker` builds.
 - Code under `src/error-tracking/` walks real folders with `node:fs` and the worker reads real files, so its tests use temporary folders instead of `ctx.runtime` files.
 - Every string a person reads follows `/writing-user-facing-copy`: sentence case, no em dashes.
+
+## Pull requests
+
+- Commit messages and PR titles are [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <description>`, with `feat`, `fix` or `chore`, lowercase, no period, under 72 characters, such as `fix(error-tracking): keep the release name on re-upload`.
+- A user-visible change carries a named sampo changeset. `/developing-hog` and the README's "Releases" section have the rules. Only the release workflows push to `chore/release`, push `v*` tags or publish.
+- Fill `.github/pull_request_template.md`. A change to what hog prints, asks or exits with shows the terminal for each changed case.
+- main takes squash merges of signed commits, after one approval and the required checks. Never bypass a hook with `--no-verify`.
+- Agents open PRs as drafts, and never approve or merge one without the person directing the work asking for it.
+
+## Review and ownership
+
+- `owners.yaml` files name the team that owns each path. Ask the resolver rather than reading them: `uvx owners-yaml who <path>`. team-error-tracking owns the upload code with team-growth (`src/error-tracking/`, `src/commands/error-tracking/`, `worker/`, `test/parity/`), and team-growth owns the rest. Give a new directory its own `owners.yaml` when another team owns it.
+- `.github/CODEOWNERS` makes team-growth a required reviewer of `CHANGELOG.md`, `.sampo/config.toml`, `release/` and `.github/`.
+- Comment `@posthog stamp` on a PR to ask Stamphog for a review. `.stamphog/policy.yml` lists what always needs a person (credential storage and token exchange, self-update and the install scripts, changed parity goldens and pins, workflows) and what Stamphog approves only for team-growth's own changes (the login flow, dependency bumps, the semgrep rules, owners files). `.stamphog/steering.md` holds the review norms. Both are read from main, so a PR cannot change the rules that review it.
+
+## Public repository
+
+This repository is open source. Code, tests, fixtures, commit messages, PR titles and bodies, and comments are all public.
+
+- Never commit or paste a token, an API key or a credential, even an expired one. Tests use `TEST_CREDENTIALS` and the fake runtime.
+- Don't mention internal customers, incidents, Slack threads or internal numbers. Describe a change by what it does in hog.
+- Sample data is invented, not copied from a real conversation, log or ticket with the names changed. Use reserved domains such as `example.com`.
+- Report a vulnerability as [PostHog's security policy](https://github.com/PostHog/.github/blob/main/SECURITY.md) says, never in a public issue or PR.

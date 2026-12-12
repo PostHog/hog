@@ -1,0 +1,3 @@
+# Symbol and source map uploads for error tracking. team-growth keeps hog itself and its releases.
+version: 1
+owners: [team-error-tracking, team-growth]
