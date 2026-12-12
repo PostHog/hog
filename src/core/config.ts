@@ -11,7 +11,7 @@ import type { Runtime } from './runtime'
 export const CONFIG_FILE = 'posthog.json'
 
 // Where editors fetch the schema from. The file is generated from `PostHogConfig` and checked in.
-export const SCHEMA_URL = 'https://raw.githubusercontent.com/PostHog/posthog/master/hog/posthog.schema.json'
+export const SCHEMA_URL = 'https://raw.githubusercontent.com/PostHog/hog/main/posthog.schema.json'
 
 export const ARTIFACT_KINDS = ['js', 'hermes', 'proguard', 'dsym', 'elf', 'jvm'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]

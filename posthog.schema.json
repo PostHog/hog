@@ -1,5 +1,5 @@
 {
-    "$id": "https://raw.githubusercontent.com/PostHog/posthog/master/hog/posthog.schema.json",
+    "$id": "https://raw.githubusercontent.com/PostHog/hog/main/posthog.schema.json",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
