@@ -193,7 +193,7 @@ describe('hog feedback', () => {
             ...ON,
             stdoutIsTTY: true,
             answers: ['The login page is clear'],
-            respond: () => ({ status: 200, body: {} }),
+            respond: (_url, body) => telemetryReply(body),
         })
 
         expect(result.statuses).toEqual([
