@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
-import { EXIT_NEEDS_PERSON, HogError } from '@/core/errors'
+import type { HogError } from '@/core/errors'
 
 import { contentHash } from './container'
 import type { GitInfo } from './git'
-import { ApiFailure, errorCode, failureWithStatus, type SymbolSetClient } from './upload'
+import { accessDenied, ApiFailure, errorCode, failureWithStatus, type SymbolSetClient } from './upload'
 
 const Release = z.object({ id: z.string(), hash_id: z.string(), version: z.string(), project: z.string() })
 
@@ -56,19 +56,9 @@ export async function findRelease(
     return existing && { ...existing, id: existing.id.toLowerCase() }
 }
 
-// The CLI adds the hint for a 403, because only the command knows which scopes it needs.
 function releaseFailure(code: string, context: string, cause: unknown): HogError {
     if (cause instanceof ApiFailure && (cause.status === 401 || cause.status === 403)) {
-        return new HogError(
-            'access_denied',
-            `${context}: ${cause.message}`,
-            cause.status === 401
-                ? "PostHog didn't accept the credentials. Run `hog auth status` to see which ones hog uses."
-                : undefined,
-            EXIT_NEEDS_PERSON,
-            { http_status: cause.status },
-            cause.serverDetail
-        )
+        return accessDenied(context, cause)
     }
     return failureWithStatus(code, context, cause)
 }

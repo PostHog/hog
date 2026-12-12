@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { EXIT_FAILURE, HogError, wrapFailure } from '@/core/errors'
+import { EXIT_FAILURE, EXIT_NEEDS_PERSON, HogError, wrapFailure } from '@/core/errors'
 import { parseJsonOrUndefined } from '@/core/json'
 import type { Runtime } from '@/core/runtime'
 import { failWith, parseOrThrow, type Schema } from '@/core/schema'
@@ -490,13 +490,41 @@ function storageErrorSummary(body: string): string | undefined {
     return fields.length > 0 ? fields.join(' ') : undefined
 }
 
-// Telemetry drops messages, which can hold paths and URLs, so the status in `details` tells failures apart.
+// Telemetry drops messages, which can hold paths and URLs, so the status and PostHog's error code in
+// `details` tell failures apart.
 export function failureWithStatus(code: string, context: string, cause: unknown, hint?: string): HogError {
-    const status = cause instanceof ApiFailure || cause instanceof StorageFailure ? cause.status : undefined
-    return wrapFailure(code, context, cause, hint, status === undefined ? undefined : { http_status: status })
+    return wrapFailure(code, context, cause, hint, failureDetails(cause))
+}
+
+// The CLI adds the hint for a 403, because only the command knows which scopes it needs.
+export function accessDenied(context: string, cause: ApiFailure): HogError {
+    return new HogError(
+        'access_denied',
+        `${context}: ${cause.message}`,
+        cause.status === 401
+            ? "PostHog didn't accept the credentials. Run `hog auth status` to see which ones hog uses."
+            : undefined,
+        EXIT_NEEDS_PERSON,
+        failureDetails(cause),
+        cause.serverDetail
+    )
+}
+
+function failureDetails(cause: unknown): Record<string, unknown> | undefined {
+    if (cause instanceof StorageFailure) {
+        return { http_status: cause.status }
+    }
+    if (!(cause instanceof ApiFailure)) {
+        return undefined
+    }
+    const apiErrorCode = errorCode(cause.body)
+    return { http_status: cause.status, ...(apiErrorCode === undefined ? {} : { api_error_code: apiErrorCode }) }
 }
 
 function startFailure(error: unknown): Error {
+    if (error instanceof ApiFailure && (error.status === 401 || error.status === 403)) {
+        return accessDenied("PostHog didn't start the upload", error)
+    }
     if (error instanceof ApiFailure && error.hasCode('release_id_mismatch')) {
         return new ReleaseIdMismatch()
     }
