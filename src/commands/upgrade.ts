@@ -122,7 +122,7 @@ async function replaceSelf(runtime: Runtime, method: InstallMethod, manifest: Ma
         throw new HogError(
             'no_build_for_platform',
             `hog ${manifest.version} has no build for ${runtime.platform} on ${runtime.arch}.`,
-            'See https://github.com/PostHog/posthog/tree/master/hog for the supported platforms.'
+            'See https://github.com/PostHog/hog#install for the supported platforms.'
         )
     }
 

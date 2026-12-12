@@ -397,7 +397,7 @@ Point `$schema` at the published schema to get validation in your editor:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PostHog/posthog/master/hog/posthog.schema.json",
+  "$schema": "https://raw.githubusercontent.com/PostHog/hog/main/posthog.schema.json",
   "errorTracking": {
     "release": { "name": "my-app" },
     "sources": [{ "path": "app/build/outputs/mapping/release", "mapId": "<map id>" }]
