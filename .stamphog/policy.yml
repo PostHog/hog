@@ -1,0 +1,67 @@
+# Stamphog merge-gate policy for hog. The engine merges this file onto its shipped default
+# (products/stamphog/packages/pr-approval-agent/defaults/policy.yml in PostHog/posthog), so it
+# declares only what differs: mappings merge key by key, a declared list replaces the default's
+# list, and an extend_<list> key appends to it. Keep pattern scalars single-quoted so regex
+# backslashes survive YAML parsing.
+#
+# Owner-only categories (exempt_author_teams) let stamphog approve team-growth's own changes there
+# and refuse everyone else's. Categories without an exemption always need a person, whoever wrote
+# the change. Either way a human approval still counts on GitHub.
+deny:
+    auth:
+        rationale: 'Owner-only: team-growth builds the login commands, the setup flow and their copy every week, and the shipped patterns match most of src/commands/auth/ and src/posthog/login/ on words alone. How credentials are stored and exchanged stays in credential_handling for every author.'
+        exempt_author_teams:
+            - 'team-growth'
+    deps_toolchain:
+        rationale: 'Owner-only: team-growth bumps @posthog/sdk, which brings hog its API tools and skills, in an ordinary pull request that changes package.json and bun.lock. The crates that decide an uploaded byte are pinned in worker/Cargo.toml and guarded by upload_parity.'
+        exempt_author_teams:
+            - 'team-growth'
+    credential_handling:
+        description: 'Where hog stores credentials, and how it gets and exchanges tokens.'
+        rationale: "A mistake here leaks a personal API key or a token from every machine that upgrades, so a person reviews every change, including team-growth's."
+        match:
+            paths:
+                - '^src/posthog/credential-store/'
+                - '^src/posthog/(access-key|credentials|device-auth|key-session|oauth|tokens)\.ts$'
+                - '^src/posthog/login/'
+                - '^src/ci/'
+    self_update:
+        description: 'How hog finds, downloads, checks and installs new versions of itself.'
+        rationale: "hog upgrade and the install scripts run code fetched from the network on users' machines, so a person reviews every change, including team-growth's."
+        match:
+            paths:
+                - '^src/updates/'
+                - '^release/'
+    upload_parity:
+        description: "The goldens hog's uploads are compared with, and the crate pins that decide uploaded bytes."
+        rationale: 'The goldens come from the frozen posthog-cli, and an upload that differs from it fails with content_hash_mismatch for every customer who switches CLI. Changing a golden or a pin hides exactly that regression, so a person reviews it. A change that only adds lines, such as a new scenario, passes through edit_paths and still gets an agent review.'
+        match:
+            edit_paths:
+                - '^test/parity/'
+                - '^worker/cargo\.toml$'
+    guardrails:
+        description: "The semgrep rules that keep hog's typed boundaries."
+        rationale: 'Owner-only: these files decide what CI blocks, so a small edit from another team can turn a guard off. team-growth maintains them.'
+        match:
+            paths:
+                - '^\.semgrep/'
+        exempt_author_teams:
+            - 'team-growth'
+    ownership_files:
+        description: 'The owners.yaml files that name owning teams.'
+        rationale: 'Owner-only: one line changes which team stamphog treats as owning later pull requests. The files are YAML, so without this category they ride the allow-list to an automatic approval. A change that only adds lines, such as a new rule, passes through edit_paths and still gets an agent review.'
+        match:
+            edit_paths:
+                - '(?:^|/)owners\.yaml$'
+        exempt_author_teams:
+            - 'team-growth'
+# The eval fixtures are small fake apps, with signup and billing pages for agents to instrument, and
+# a changeset's file name can say "login" without touching login code. Neither reaches a hog build.
+# An exception sends the files to an agent review instead of a hard deny.
+deny_exceptions:
+    auth:
+        - path_prefixes: [evals/fixtures/, .sampo/changesets/]
+    billing:
+        - path_prefixes: [evals/fixtures/, test/parity/native/src/]
+    crypto_secrets:
+        - path_prefixes: [evals/fixtures/]

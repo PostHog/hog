@@ -1,0 +1,11 @@
+# Who owns each path in this repository. A directory's own owners.yaml overrides this file field by
+# field, so look an owner up with the resolver instead of reading the files:
+#   uvx owners-yaml who src/error-tracking/upload.ts
+# Stamphog reads these owners to decide whether a pull request's author owns the code it changes.
+# .github/CODEOWNERS stays the source of required GitHub approvals.
+version: 1
+github_org: PostHog
+owners: [team-growth]
+rules:
+    - match: '/posthog.schema.json'
+      status: generated
