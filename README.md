@@ -617,7 +617,7 @@ How a release goes:
 
 When publishing stops:
 
-- A rejected approval or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
+- A rejected approval or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. A re-run keeps the workflow its run started with, so when a fix to `release.yml` is what the release needs, run the `Release` workflow by hand on main with the merged release commit instead. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
 - To abandon the version instead, leave the run. The version stays in `package.json` and `CHANGELOG.md` without a tag, and the next release pull request bumps past it.
 
 Other things to know:
