@@ -762,6 +762,161 @@ describe('hog error-tracking upload', () => {
         expect(readFileSync(join(folder, 'dist/index.js'), 'utf8')).toBe(BUN_CJS_BUNDLE)
     })
 
+    // PostHog's rules for symbol sets: one bound to a release never moves to another release, and a
+    // chunk ID keeps its content unless the upload forces new content.
+    function symbolSetServer(): {
+        respond: NonNullable<Parameters<typeof runHog>[1]>['respond']
+        sets: Map<string, { hash: string | null; releaseId: string | null }>
+    } {
+        const sets = new Map<string, { hash: string | null; releaseId: string | null }>()
+        const Upload = z.looseObject({
+            symbol_sets: z.array(
+                z.looseObject({ chunk_id: z.string(), release_id: z.string().nullable(), content_hash: z.string() })
+            ),
+            force: z.boolean(),
+            skip_on_conflict: z.boolean(),
+        })
+        const refusal = (code: string) => ({ status: 400, body: { type: 'validation_error', code, detail: code } })
+        const plan = (body: unknown) => {
+            const { symbol_sets, force, skip_on_conflict } = Upload.parse(body)
+            const needed: typeof symbol_sets = []
+            for (const set of symbol_sets) {
+                const existing = sets.get(set.chunk_id)
+                if (existing?.releaseId && set.release_id && existing.releaseId !== set.release_id) {
+                    return refusal('release_id_mismatch')
+                }
+                const changed = existing?.hash !== set.content_hash
+                if (existing?.hash && changed && !force && !skip_on_conflict) {
+                    return refusal('content_hash_mismatch')
+                }
+                const binds = existing !== undefined && existing.releaseId === null && set.release_id !== null
+                if (binds || (changed && (force || !existing?.hash))) {
+                    needed.push(set)
+                }
+            }
+            return needed
+        }
+
+        return {
+            sets,
+            respond: (url, body) => {
+                if (url.includes('/error_tracking/releases/hash/')) {
+                    return { status: 404, body: { detail: 'Not found.' } }
+                }
+                if (url.includes('/error_tracking/releases')) {
+                    const { version } = z.looseObject({ version: z.string() }).parse(body)
+                    return { status: 201, body: { ...CREATED_RELEASE, id: `release-${version}`, version } }
+                }
+                if (url.startsWith('https://storage.example.com/')) {
+                    return { status: 200, body: '' }
+                }
+                if (url.endsWith('/bulk_check_upload')) {
+                    const needed = plan(body)
+                    return Array.isArray(needed)
+                        ? { status: 200, body: { chunk_ids_to_upload: needed.map((set) => set.chunk_id) } }
+                        : needed
+                }
+                if (url.endsWith('/bulk_start_upload')) {
+                    const needed = plan(body)
+                    if (!Array.isArray(needed)) {
+                        return needed
+                    }
+                    const idMap: Record<string, unknown> = {}
+                    for (const set of needed) {
+                        const releaseId = set.release_id ?? sets.get(set.chunk_id)?.releaseId ?? null
+                        sets.set(set.chunk_id, { hash: null, releaseId })
+                        idMap[set.chunk_id] = {
+                            presigned_put_url: `https://storage.example.com/${set.chunk_id}`,
+                            symbol_set_id: set.chunk_id,
+                        }
+                    }
+                    return { status: 201, body: { id_map: idMap } }
+                }
+                if (url.endsWith('/bulk_finish_upload')) {
+                    const { content_hashes } = z
+                        .looseObject({ content_hashes: z.record(z.string(), z.string()) })
+                        .parse(body)
+                    for (const [chunkId, hash] of Object.entries(content_hashes)) {
+                        sets.get(chunkId)!.hash = hash
+                    }
+                    return { status: 200, body: {} }
+                }
+                return { status: 404, body: { detail: 'Not found.' } }
+            },
+        }
+    }
+
+    test('symbol-set process uploads an unchanged Bun CommonJS bundle again under a new release, and other bundles keep theirs', async () => {
+        const folder = project({
+            'dist/index.js': BUN_CJS_BUNDLE,
+            'dist/index.js.map': BUN_CJS_MAP,
+            'dist/a.js': 'a();\n//# sourceMappingURL=a.js.map\n',
+            'dist/a.js.map': MAP,
+        })
+        const server = symbolSetServer()
+        const processRelease = (version: string): Promise<HogRun> =>
+            runHog(
+                [
+                    'et',
+                    'process',
+                    'dist',
+                    '--release-mode',
+                    'symbol-set',
+                    '--release-name',
+                    'app',
+                    '--release-version',
+                    version,
+                ],
+                { env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' }, cwd: folder, useDisk: true, respond: server.respond }
+            )
+
+        const first = await processRelease('1.0')
+        const second = await processRelease('2.0')
+
+        expect(first.exitCode).toBe(EXIT_SUCCESS)
+        expect(second.exitCode).toBe(EXIT_SUCCESS)
+        expect(readFileSync(join(folder, 'dist/index.js'), 'utf8')).toBe(BUN_CJS_BUNDLE)
+        const Injected = z.looseObject({ injected: z.array(z.looseObject({ path: z.string(), chunkId: z.string() })) })
+        const chunkOf = (run: HogRun): string =>
+            Injected.parse(run.json()).injected.find(({ path }) => path === 'dist/a.js')!.chunkId
+        expect(server.sets.get('F7440A4A8409B52E64756E2164756E21')).toMatchObject({ releaseId: null })
+        expect(server.sets.get(chunkOf(first))).toMatchObject({ releaseId: 'release-1.0' })
+        expect(server.sets.get(chunkOf(second))).toMatchObject({ releaseId: 'release-2.0' })
+        expect(second.json(UploadOutput).warnings).toContainEqual(
+            expect.stringContaining('dist/index.js: hog uploads this bundle without a release.')
+        )
+    })
+
+    test('symbol-set upload binds the release it resolves to other bundles, not to a Bun CommonJS bundle', async () => {
+        const folder = project({
+            'dist/index.js': BUN_CJS_BUNDLE,
+            'dist/index.js.map': BUN_CJS_MAP,
+            'dist/a.js': `a();\n//# debugId=${DEBUG_ID}\n`,
+            'dist/a.js.map': MAP,
+        })
+        const server = symbolSetServer()
+
+        const result = await runHog(
+            [
+                'et',
+                'upload',
+                'dist',
+                '--release-mode',
+                'symbol-set',
+                '--release-name',
+                'app',
+                '--release-version',
+                '1.0',
+            ],
+            { env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' }, cwd: folder, useDisk: true, respond: server.respond }
+        )
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(server.sets.get('F7440A4A8409B52E64756E2164756E21')).toMatchObject({ releaseId: null })
+        expect(server.sets.get(DEBUG_ID)).toMatchObject({ releaseId: 'release-1.0' })
+        expect(result.json(UploadOutput).warnings).not.toContain(MISSING_RELEASE_WARNING)
+    })
+
     test('upload escapes control characters in the paths of the maps it deletes', async () => {
         const bundle = 'dist/a\u001b[2J\nb.js'
         const folder = project({ [bundle]: `a();\n//# debugId=${DEBUG_ID}\n`, [`${bundle}.map`]: MAP })

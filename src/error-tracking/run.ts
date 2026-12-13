@@ -380,10 +380,12 @@ async function uploadFrom(
                 'Bun applies a sourcemap it finds next to a `// @bun` bundle when the bundle runs, so PostHog would get frames it cannot match to this upload. Add --delete-after, or leave the maps out of what you deploy.'
             )
         }
+        // A Bun bundle that keeps its bytes uploads without a release, as inject leaves it.
+        const releasable = uploadable.filter(({ pair }) => !pair.bunKept)
         if (
             options.releaseMode === 'symbol-set' &&
             !injected?.release &&
-            (releaseRequested(fields) || uploadable.some(withoutRelease))
+            (releaseRequested(fields) || releasable.some(withoutRelease))
         ) {
             const resolved = resolveJsRelease(fields, ctx.runtime, selection.cwd, warnings)
             if (resolved) {
@@ -393,8 +395,8 @@ async function uploadFrom(
                 } else {
                     const release = await releases.get(resolved.name, resolved.version, resolved.git)
                     reported.id = release.id
-                    await worker.setRelease({ pairs: pairIds(uploadable) }, release.id)
-                    for (const { pair } of uploadable) {
+                    await worker.setRelease({ pairs: pairIds(releasable) }, release.id)
+                    for (const { pair } of releasable) {
                         pair.mapReleaseId = release.id
                     }
                 }
@@ -403,7 +405,7 @@ async function uploadFrom(
         if (
             options.releaseMode === 'symbol-set' &&
             (!options.dryRun || reported === null) &&
-            uploadable.some(withoutRelease)
+            releasable.some(withoutRelease)
         ) {
             warnings.push(MISSING_RELEASE_WARNING)
         }

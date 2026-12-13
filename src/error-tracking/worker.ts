@@ -61,6 +61,7 @@ const PairState = z.object({
     mapReleaseId: z.string().nullable(),
     mapDebugId: z.string().nullable(),
     bunPragma: z.boolean(),
+    bunKept: z.boolean(),
 })
 export type PairState = z.output<typeof PairState>
 

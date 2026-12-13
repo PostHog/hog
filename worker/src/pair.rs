@@ -548,6 +548,20 @@ impl SourcePair {
         (flags.is_empty() || flags.starts_with(' ')).then_some(first)
     }
 
+    // Only hog: Bun stops running a CommonJS or bytecode bundle with code above its first line, so
+    // such a bundle keeps its bytes and uploads under Bun's debug id, which posthog-node reads from
+    // the file.
+    pub fn kept_bun_debug_id(&self) -> Option<String> {
+        let pragma = self.bun_pragma()?;
+        if self.chunk_id().is_some()
+            || !(pragma.contains(" @bun-cjs") || pragma.contains(" @bytecode"))
+        {
+            return None;
+        }
+        self.debug_id()
+            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+    }
+
     // The chunk's own comment wins, because several chunks can share one sourcemap.
     pub fn debug_id(&self) -> Option<String> {
         self.source_debug_id().or_else(|| self.map.debug_id.clone())
@@ -649,17 +663,8 @@ fn js_string(text: &str) -> String {
     serde_json::to_string(text).expect("a string serializes")
 }
 
-// Only hog: Bun stops running a CommonJS or bytecode bundle with code above its first line. Such a
-// bundle keeps its bytes and uploads under Bun's debug id, which posthog-node reads from the file.
 fn kept_bun_bundle(pair: &SourcePair, warnings: &mut Vec<String>) -> Option<String> {
-    let pragma = pair.bun_pragma()?;
-    if pair.chunk_id().is_some() || !(pragma.contains(" @bun-cjs") || pragma.contains(" @bytecode"))
-    {
-        return None;
-    }
-    let debug_id = pair
-        .debug_id()
-        .filter(|id| uuid::Uuid::parse_str(id).is_ok())?;
+    let debug_id = pair.kept_bun_debug_id()?;
     warnings.push(format!(
         "{}: Bun stops running this bundle when code goes above its first line, so hog leaves it as it is. It uploads under its debug id {debug_id}.",
         pair.source_path.display()
@@ -694,7 +699,8 @@ pub fn inject_event_mode(
 }
 
 // A pair whose release changed gets a new chunk id, because PostHog binds a symbol set to one
-// release. A Bun bundle that must keep its bytes still takes the release in its map.
+// release. A Bun bundle that must keep its bytes can't take a new chunk id, and Bun gives the same
+// code the same debug id in every release, so its map carries no release.
 pub fn inject_symbol_set_mode(
     pair: &mut SourcePair,
     release_id: Option<&str>,
@@ -702,11 +708,18 @@ pub fn inject_symbol_set_mode(
     warnings: &mut Vec<String>,
 ) -> Result<(Action, String)> {
     if let Some(debug_id) = kept_bun_bundle(pair, warnings) {
-        if pair.map.release_id.as_deref() == release_id {
-            return Ok((Action::Unchanged, debug_id));
+        if release_id.is_some() {
+            warnings.push(format!(
+                "{}: hog uploads this bundle without a release. Its chunk ID is Bun's debug ID, which stays the same while the code does, and PostHog ties a symbol set to one release.",
+                pair.source_path.display()
+            ));
         }
-        pair.map.release_id = release_id.map(str::to_string);
-        return Ok((Action::ReleaseUpdated, debug_id));
+        let action = if pair.map.release_id.take().is_some() {
+            Action::ReleaseUpdated
+        } else {
+            Action::Unchanged
+        };
+        return Ok((action, debug_id));
     }
     let existing = pair.chunk_id();
     if let Some(existing) = &existing {

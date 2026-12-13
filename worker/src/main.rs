@@ -6,10 +6,11 @@
 //   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],
 //                      "mapOnly":[{"index","executable"}],"mapping":[],"elf":[],"macho":[]},
 //                      mapOnly for a map beside the compiled Bun program `executable` names
-//   read_pairs         {"pairs":[{"id":0,"sourcePath":"...","bunPragma":false,...}
+//   read_pairs         {"pairs":[{"id":0,"sourcePath":"...","bunPragma":false,"bunKept":false,...}
 //                      | {"skipped":"reason"} | {"outside":"map path"} | null]}, bunPragma for a
-//                      bundle whose first line is Bun's `// @bun`, outside for a map that resolves
-//                      outside the selected `roots`, which the worker never opens
+//                      bundle whose first line is Bun's `// @bun`, bunKept for a Bun bundle that
+//                      keeps its bytes and uploads under its debug id, outside for a map that
+//                      resolves outside the selected `roots`, which the worker never opens
 //   read_map_only      `read_pairs` for map-only pairs, null for a file that is no longer one
 //   inject             {"outcomes":[{"action","chunkId","warnings","pair"}]}
 //   drop, save         {}
@@ -407,6 +408,7 @@ struct PairState {
     map_release_id: Option<String>,
     map_debug_id: Option<String>,
     bun_pragma: bool,
+    bun_kept: bool,
 }
 
 #[derive(Serialize)]
@@ -473,6 +475,7 @@ fn state(id: usize, pair: &SourcePair) -> PairState {
         map_release_id: pair.map.release_id.clone(),
         map_debug_id: pair.map.debug_id.clone(),
         bun_pragma: pair.bun_pragma().is_some(),
+        bun_kept: pair.kept_bun_debug_id().is_some(),
     }
 }
 
