@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import { CODING_AGENT_EXAMPLES } from '@/core/agent'
 import type { Context } from '@/core/context'
 import { EXIT_CANCELLED, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
 import { tlsVerificationOff } from '@/core/globals'
@@ -17,7 +18,7 @@ const MIN_ROWS = 28
 // analytics, so it never names a path on this machine.
 const WIZARD_COMMAND = 'hog wizard'
 
-export const AGENT_HINT = 'Or ask your coding agent to run `hog setup`.'
+export const AGENT_HINT = `Or ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup\` in this folder.`
 
 export interface WizardSetup {
     wizardVersion: string
@@ -88,7 +89,7 @@ function checkCommand(manifest: WizardManifest, product: ProductId | undefined, 
         : new HogError(
               'wizard_has_no_product',
               `The Wizard can't set up ${productLabel(product)} yet.`,
-              `Ask your coding agent to run \`hog setup --products ${product}\`.`,
+              `Ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup --products ${product}\` in this folder.`,
               EXIT_USAGE
           )
 }

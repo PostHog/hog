@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { personAtTerminal } from '@/core/agent'
+import { CODING_AGENT_EXAMPLES, personAtTerminal } from '@/core/agent'
 import { defineCommand, longFlag, type OptionSpec, type OptionValues } from '@/core/command'
 import type { Context } from '@/core/context'
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
@@ -102,7 +102,7 @@ async function setupWithWizard(
         throw new HogError(
             'wizard_one_product',
             'The Wizard sets up one product at a time.',
-            `Run \`hog setup --products <id>\` for each one, or ask your coding agent to run \`hog setup --products ${products.join(',')}\`.`,
+            `Run \`hog setup --products <id>\` for each one, or ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup --products ${products.join(',')}\` in this folder.`,
             EXIT_USAGE
         )
     }
