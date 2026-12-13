@@ -102,10 +102,10 @@ describe('the Wizard', () => {
             false,
         ],
         [
-            'product analytics is the Wizard without a command',
-            ['setup', '--products', 'product-analytics'],
+            'product analytics is the Wizard without a command, with the options after it',
+            ['setup', 'product-analytics', '--install-dir', 'app'],
             {},
-            [],
+            ['--install-dir', 'app'],
             false,
         ],
         [
@@ -180,19 +180,19 @@ describe('the Wizard', () => {
         ['a person: --reason', ['setup', '--reason', 'Track signups'], {}, '`--reason` is for coding agents.'],
         [
             'a person: two products',
-            ['setup', '--products', 'error-tracking,logs'],
+            ['setup', 'error-tracking', 'logs'],
             {},
             'The Wizard sets up one product at a time.',
         ],
         [
             'a person: a product the Wizard has no command for',
-            ['setup', '--products', 'logs'],
+            ['wizard', 'logs'],
             {},
             "The Wizard can't set up Logs yet.",
         ],
         ['a person: a command the Wizard does not have', ['wizard', 'nope'], {}, 'The Wizard has no `nope` command.'],
         ['an agent: an unknown option', ['setup', '--install-dir', 'app'], AGENT, "Unknown option '--install-dir'"],
-        ['an agent: a Wizard command', ['wizard', 'error-tracking'], AGENT, 'There is no `hog setup error-tracking`.'],
+        ['an agent: a Wizard command', ['wizard', 'audit'], AGENT, 'There is no `hog setup audit`.'],
     ])('%s is a usage error that starts no Wizard', async (_case, argv, env, message) => {
         const result = await wizard(argv, { env })
 

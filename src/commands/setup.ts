@@ -7,7 +7,7 @@ import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/er
 import { escapeControls, type Output } from '@/core/output'
 import { parseOrThrow, type ParseFailure } from '@/core/schema'
 import { REGION_IDS } from '@/posthog/host'
-import { PRODUCT_IDS, ProductListSchema } from '@/setup/products'
+import { PRODUCT_IDS, productWords, ProductListSchema } from '@/setup/products'
 import type { SetupResult } from '@/setup/result'
 import type { WizardSetup } from '@/wizard/run'
 
@@ -73,7 +73,8 @@ const isSet = (value: unknown): boolean => value !== undefined && value !== fals
 // Options an agent passes with what it worked out from the conversation. The Wizard asks a person instead.
 const AGENT_OPTIONS = (Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]).filter((name) => name !== 'products')
 
-// `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run.
+// `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run. `words` start
+// with products or a Wizard command, then the Wizard's options, as in `hog setup error-tracking --install-dir app`.
 async function setupWithWizard(
     ctx: Context,
     next: boolean,
@@ -97,17 +98,17 @@ async function setupWithWizard(
             EXIT_USAGE
         )
     }
-    const products = options.products ?? []
+    const { products = [], rest } = productWords(words, options.products)
     if (products.length > 1) {
         throw new HogError(
             'wizard_one_product',
             'The Wizard sets up one product at a time.',
-            `Run \`hog setup --products <id>\` for each one, or ask your coding agent to run \`hog setup --products ${products.join(',')}\`.`,
+            `Run \`hog setup <id>\` for each one, or ask your coding agent to run \`hog setup ${products.join(',')}\`.`,
             EXIT_USAGE
         )
     }
     const { runWizard } = await import('@/wizard/run')
-    return runWizard(ctx, products[0], words)
+    return runWizard(ctx, products[0], rest)
 }
 
 export default defineCommand({
@@ -115,7 +116,7 @@ export default defineCommand({
     args: {
         words: {
             description:
-                '`status` shows the current step and changes nothing. A person can pass a Wizard command and its options instead, as in `error-tracking --install-dir app`',
+                'Product IDs, like `--products`, as in `error-tracking,logs`. `status` shows the current step and changes nothing. A person can pass a Wizard command and its options instead, as in `audit --install-dir app`',
             optional: true,
             variadic: true,
         },
@@ -140,7 +141,7 @@ export default defineCommand({
         'hog setup',
         'hog setup --reason "See where users drop off" --products product-analytics,session-replay',
         'hog setup --reason "Track errors in our EU app" --products error-tracking --region eu',
-        'hog setup --products error-tracking',
+        'hog setup error-tracking',
         'hog setup --reviewed',
         'hog setup status',
     ],
@@ -152,15 +153,16 @@ export default defineCommand({
             return setupWithWizard(ctx, next, words, options)
         }
 
-        if (words.length > (next ? 0 : 1)) {
+        const { products, rest } = productWords(next ? words : words.slice(1), options.products)
+        if (rest.length > 0) {
             throw new HogError(
                 'invalid_setup_command',
                 `There is no \`hog setup ${escapeControls(words.join(' '))}\`.`,
-                '`hog setup` guides you through setting up PostHog step by step, and stops whenever it needs you or your agent. Run it to go on, or run `hog setup status` to see where you are.',
+                `Pass product IDs, as in \`hog setup error-tracking,logs\`: ${PRODUCT_IDS.join(', ')}. Run \`hog setup status\` to see where setup is.`,
                 EXIT_USAGE
             )
         }
-        if (!next && Object.values(options).some(isSet)) {
+        if (!next && (products !== undefined || Object.values(options).some(isSet))) {
             throw new HogError(
                 'setup_status_takes_no_options',
                 '`hog setup status` takes no options.',
@@ -177,7 +179,7 @@ export default defineCommand({
         )
 
         const { runSetup } = await import('@/setup/run')
-        return { ...(await runSetup(ctx, { next, ...options })), hog }
+        return { ...(await runSetup(ctx, { next, ...options, products })), hog }
     },
 
     human: printSteps,

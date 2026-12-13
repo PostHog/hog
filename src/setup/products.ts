@@ -41,6 +41,26 @@ export const ProductListSchema = z.string().transform((raw, ctx) => {
     return ids.flatMap((id) => ProductIdSchema.safeParse(id).data ?? [])
 })
 
+// `hog setup error-tracking,logs` or `hog setup error-tracking logs`: the leading words that name only
+// products, joined with `--products`. `rest` starts at the first word that isn't a product list.
+export function productWords(
+    words: readonly string[],
+    flagged: readonly ProductId[] | undefined
+): { products: ProductId[] | undefined; rest: string[] } {
+    const named: ProductId[] = []
+    let count = 0
+    for (const word of words) {
+        const parsed = ProductListSchema.safeParse(word)
+        if (!parsed.success) {
+            break
+        }
+        named.push(...parsed.data)
+        count++
+    }
+    const products = flagged === undefined && count === 0 ? undefined : [...new Set([...named, ...(flagged ?? [])])]
+    return { products, rest: words.slice(count) }
+}
+
 interface ProductInfo {
     label: string
     description: string
