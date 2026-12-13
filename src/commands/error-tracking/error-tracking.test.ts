@@ -19,6 +19,7 @@ import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { contentHash, SymbolDataType } from '@/error-tracking/container'
 import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING } from '@/error-tracking/run'
+import { MISSING_RELEASE_WARNING } from '@/error-tracking/session'
 import { deriveBaseName } from '@/error-tracking/symbols'
 import { Worker } from '@/error-tracking/worker'
 import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TelemetryRequest, TEST_CREDENTIALS } from '@/testing'
@@ -474,6 +475,528 @@ describe('hog error-tracking upload', () => {
         for (const path of ['maps/outside.css.map', 'dist/settings.json', 'dist/ignored.css.map']) {
             expect(existsSync(join(folder, path))).toBe(true)
         }
+    })
+
+    // Bun 1.4.2 `--compile --minify --sourcemap=external` output. The smallest program hog-worker reads as Bun's
+    // stands in for the 60 MB executable.
+    const BUN_COMPILED_MAP =
+        '{\n  "version": 3,\n  "sources": ["src/lib/helper.ts", "src/index.ts"],\n  "sourcesContent": [\n    "export function checkout(cart: string[]): number {\\n    if (cart.length === 0) {\\n        throw new Error(\'The cart is empty\')\\n    }\\n    return cart.length\\n}\\n",\n    "import { checkout } from \'./lib/helper\'\\n\\ntry {\\n    checkout([])\\n} catch (error) {\\n    console.log((error as Error).stack)\\n}\\n"\n  ],\n  "mappings": ";AAAO,SAAS,CAAQ,CAAC,EAAwB,CAC7C,GAAI,EAAK,SAAW,EAChB,MAAU,MAAM,mBAAmB,EAEvC,OAAO,EAAK,OCFhB,GAAI,CACA,EAAS,CAAC,CAAC,EACb,MAAO,EAAO,CACZ,QAAQ,IAAK,EAAgB,KAAK",\n  "debugId": "0DEC47A8FA89B47E64756E2164756E21",\n  "names": []\n}'
+    const BUN_COMPILED_DEBUG_ID = '0DEC47A8FA89B47E64756E2164756E21'
+
+    test.each([
+        {
+            platform: 'Linux',
+            executable: 'compiled/app',
+            map: 'compiled/app.map',
+            header: compiledBunProgram(),
+            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) }],
+        },
+        {
+            platform: 'Windows (--outfile app.exe)',
+            executable: 'compiled/app.exe',
+            map: 'compiled/app.exe.map',
+            header: compiledBunWindowsProgram(),
+            skipped: [],
+        },
+        {
+            platform: 'Windows (--outfile app)',
+            executable: 'compiled/app.exe',
+            map: 'compiled/app.map',
+            header: compiledBunWindowsProgram(),
+            skipped: [],
+        },
+        {
+            platform: 'Windows (--outfile app.v1)',
+            executable: 'compiled/app.v1.exe',
+            map: 'compiled/app.v1.map',
+            header: compiledBunWindowsProgram(),
+            skipped: [],
+        },
+        {
+            platform: 'Linux, named on its own,',
+            executable: 'compiled/app',
+            map: 'compiled/app.map',
+            header: compiledBunProgram(),
+            selected: 'compiled/app',
+            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) }],
+        },
+        {
+            platform: 'Windows (--outfile app), named on its own,',
+            executable: 'compiled/app.exe',
+            map: 'compiled/app.map',
+            header: compiledBunWindowsProgram(),
+            selected: 'compiled/app.exe',
+            skipped: [
+                { path: normalize('compiled/app.exe'), reason: expect.stringContaining(normalize('compiled/app.map')) },
+            ],
+        },
+        {
+            // The map is the Windows program's, so the native `app` beside it keeps its own upload.
+            platform: 'Windows (--outfile app) next to an unrelated native app',
+            executable: 'compiled/app.exe',
+            map: 'compiled/app.map',
+            header: compiledBunWindowsProgram(),
+            others: { 'compiled/app': ordinaryElfBinary() },
+            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining('no debug info') }],
+        },
+    ])(
+        'upload sends only the map next to a $platform Bun executable, under its debug ID, and --delete-after deletes only that map',
+        async ({ executable, map, header, selected = 'compiled', others = {}, skipped }) => {
+            // No bundle `app.js` is beside this map, so it can be an old bundle's map or the map of another entry
+            // point of the program. hog can't tell which, so it doesn't upload it and says so.
+            const staleMap =
+                '{"version":3,"sources":["src/old.ts"],"sourcesContent":["export const old = 1"],"names":[],"mappings":"AAAA","debugId":"6C1D3A7F0E2B4C9864756E2164756E21"}'
+            const folder = project({ [map]: BUN_COMPILED_MAP, 'compiled/app.js.map': staleMap })
+            writeFileSync(join(folder, executable), new Uint8Array(header))
+            for (const [path, binary] of Object.entries(others)) {
+                writeFileSync(join(folder, path), new Uint8Array(binary))
+            }
+
+            const result = await runHog(['et', 'upload', selected, '--delete-after'], {
+                env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                respond: (url) =>
+                    url.endsWith('/bulk_check_upload')
+                        ? { status: 200, body: { chunk_ids_to_upload: [] } }
+                        : { status: 404, body: { detail: 'Not found.' } },
+            })
+
+            const notice = {
+                path: normalize('compiled/app.js.map'),
+                reason: expect.stringContaining(`only ${normalize(map)}`),
+                intended: true,
+            }
+            expect(result.exitCode).toBe(EXIT_SUCCESS)
+            expect(result.json()).toMatchObject({
+                symbolSets: [{ path: normalize(map), kind: 'js', chunkId: BUN_COMPILED_DEBUG_ID }],
+                // Only a folder lists the other map.
+                skipped: selected === 'compiled' ? [notice, ...skipped] : skipped,
+                deletedMaps: [normalize(map)],
+            })
+            expect(readFileSync(join(folder, executable))).toEqual(Buffer.from(header))
+        }
+    )
+
+    test('process binds the release it resolves to the map of a compiled Bun program, as to the bundles it injects', async () => {
+        const folder = project({ 'compiled/app.map': BUN_COMPILED_MAP, 'dist/a.js.map': MAP })
+        writeFileSync(join(folder, 'compiled/app'), compiledBunProgram())
+        writeFileSync(join(folder, 'dist/a.js'), 'a();\n//# sourceMappingURL=a.js.map\n')
+
+        const result = await runHog(
+            [
+                'et',
+                'process',
+                'compiled',
+                'dist',
+                '--release-mode',
+                'symbol-set',
+                '--release-name',
+                'app',
+                '--release-version',
+                '1.0',
+            ],
+            {
+                env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                respond: (url) => {
+                    if (url.includes('/error_tracking/releases/hash/')) {
+                        return { status: 404, body: { detail: 'Not found.' } }
+                    }
+                    if (url.includes('/error_tracking/releases')) {
+                        return { status: 201, body: CREATED_RELEASE }
+                    }
+                    if (url.endsWith('/bulk_check_upload')) {
+                        return { status: 200, body: { chunk_ids_to_upload: [] } }
+                    }
+                    return { status: 404, body: { detail: 'Not found.' } }
+                },
+            }
+        )
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        const check = result.requests.find((request) => request.url.endsWith('/bulk_check_upload'))
+        const { symbol_sets } = z
+            .object({
+                symbol_sets: z.array(z.looseObject({ chunk_id: z.string(), release_id: z.string().nullable() })),
+            })
+            .parse(check?.body)
+        expect(symbol_sets.map(({ chunk_id }) => chunk_id)).toContain(BUN_COMPILED_DEBUG_ID)
+        expect(symbol_sets.map(({ release_id }) => release_id)).toEqual([CREATED_RELEASE.id, CREATED_RELEASE.id])
+        expect(result.json(UploadOutput).warnings).not.toContain(MISSING_RELEASE_WARNING)
+    })
+
+    test('upload --delete-after keeps the map of a compiled Bun program that a bundle with the same debug ID uploaded in its place', async () => {
+        const folder = project({
+            'compiled/app.map': BUN_COMPILED_MAP,
+            'dist/a.js': `a();\n//# debugId=${BUN_COMPILED_DEBUG_ID}\n`,
+            'dist/a.js.map': MAP,
+        })
+        writeFileSync(join(folder, 'compiled/app'), compiledBunProgram())
+
+        const result = await runHog(['et', 'upload', 'compiled', 'dist', '--delete-after'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+            respond: (url) =>
+                url.endsWith('/bulk_check_upload')
+                    ? { status: 200, body: { chunk_ids_to_upload: [] } }
+                    : { status: 404, body: { detail: 'Not found.' } },
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.json()).toMatchObject({
+            symbolSets: [{ path: normalize('dist/a.js'), chunkId: BUN_COMPILED_DEBUG_ID }],
+            deletedMaps: [normalize('dist/a.js.map')],
+        })
+        expect(readFileSync(join(folder, 'compiled/app.map'), 'utf8')).toBe(BUN_COMPILED_MAP)
+    })
+
+    // The smallest 64-bit ELF executable that hog-worker reads as a program `bun build --compile` wrote.
+    function compiledBunProgram(): Buffer {
+        return elfWithBunSection(Buffer.from('module graph\n---- Bun! ----\n'))
+    }
+
+    // The smallest PE file hog-worker reads as a program `bun build --compile` wrote for Windows.
+    function compiledBunWindowsProgram(): Buffer {
+        const SIGNATURE_AT = 0x40
+        const COFF_HEADER_SIZE = 20
+        const SECTION_HEADER_SIZE = 40
+        const bun = Buffer.from('module graph\n---- Bun! ----\n')
+        const dosHeader = Buffer.alloc(SIGNATURE_AT)
+        dosHeader.write('MZ')
+        dosHeader.writeUInt32LE(SIGNATURE_AT, 0x3c) // e_lfanew
+        const coffHeader = Buffer.alloc(COFF_HEADER_SIZE)
+        coffHeader.writeUInt16LE(0x8664, 0) // Machine: x86-64
+        coffHeader.writeUInt16LE(1, 2) // NumberOfSections
+        const section = Buffer.alloc(SECTION_HEADER_SIZE)
+        section.write('.bun')
+        section.writeUInt32LE(bun.length, 8) // VirtualSize
+        section.writeUInt32LE(bun.length, 16) // SizeOfRawData
+        section.writeUInt32LE(SIGNATURE_AT + 4 + COFF_HEADER_SIZE + SECTION_HEADER_SIZE, 20) // PointerToRawData
+        return Buffer.concat([dosHeader, Buffer.from('PE\0\0'), coffHeader, section, bun])
+    }
+
+    // The plain Bun runtime has the section too, but empty.
+    function ordinaryElfBinary(): Buffer {
+        return elfWithBunSection(Buffer.alloc(64))
+    }
+
+    function elfWithBunSection(bun: Buffer): Buffer {
+        const HEADER_SIZE = 64
+        const SHT_PROGBITS = 1
+        const SHT_STRTAB = 3
+        const names = Buffer.from('\0.bun\0.shstrtab\0')
+        const header = Buffer.alloc(HEADER_SIZE)
+        header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]) // ELF magic, 64-bit, little-endian, version 1
+        header.writeUInt16LE(2, 16) // e_type: ET_EXEC
+        header.writeUInt16LE(0x3e, 18) // e_machine: x86-64
+        header.writeUInt32LE(1, 20) // e_version
+        header.writeBigUInt64LE(BigInt(HEADER_SIZE + bun.length + names.length), 40) // e_shoff
+        header.writeUInt16LE(HEADER_SIZE, 52) // e_ehsize
+        header.writeUInt16LE(HEADER_SIZE, 58) // e_shentsize
+        header.writeUInt16LE(3, 60) // e_shnum
+        header.writeUInt16LE(2, 62) // e_shstrndx
+        const section = (name: string, type: number, offset: number, size: number): Buffer => {
+            const entry = Buffer.alloc(HEADER_SIZE)
+            entry.writeUInt32LE(names.indexOf(name), 0)
+            entry.writeUInt32LE(type, 4)
+            entry.writeBigUInt64LE(BigInt(offset), 24)
+            entry.writeBigUInt64LE(BigInt(size), 32)
+            return entry
+        }
+        return Buffer.concat([
+            header,
+            bun,
+            names,
+            section('', 0, 0, 0),
+            section('.bun', SHT_PROGBITS, HEADER_SIZE, bun.length),
+            section('.shstrtab', SHT_STRTAB, HEADER_SIZE + bun.length, names.length),
+        ])
+    }
+
+    test.each([
+        {
+            program: 'a compiled Bun program with no sourcemap beside it',
+            binary: compiledBunProgram,
+            map: undefined,
+            message: `${normalize('compiled/app')}: it is a compiled Bun program with no sourcemap next to it.`,
+            hint: 'Build with `bun build --compile --sourcemap`, then upload again.',
+        },
+        {
+            // The map beside it does not take the place of its native upload.
+            program: 'an ordinary binary with a sourcemap beside it',
+            binary: ordinaryElfBinary,
+            map: BUN_COMPILED_MAP,
+            message: `${normalize('compiled/app')}: it has no debug info.`,
+            hint: 'Build with debug info and a build ID, and upload before stripping.',
+        },
+        {
+            program: 'a compiled Bun program whose sourcemap --kind elf leaves out',
+            binary: compiledBunProgram,
+            map: BUN_COMPILED_MAP,
+            kind: 'elf',
+            message: `${normalize('compiled/app')}: it is a compiled Bun program, and \`--kind\` left out its sourcemap ${normalize('compiled/app.map')}`,
+            hint: 'Run the upload without `--kind`, or with `--kind js`.',
+        },
+    ])('upload says what $program needs', async ({ binary, map, kind, message, hint }) => {
+        const folder = project(map ? { 'compiled/app.map': map } : {})
+        mkdirSync(join(folder, 'compiled'), { recursive: true })
+        writeFileSync(join(folder, 'compiled/app'), binary())
+
+        const result = await runHog(['et', 'upload', 'compiled', '--dry-run', ...(kind ? ['--kind', kind] : [])], {
+            env: { CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error()).toMatchObject({
+            code: 'no_debug_symbols',
+            message: expect.stringContaining(message),
+            hint,
+        })
+    })
+
+    // `bun build --target=bun --format=cjs --minify --sourcemap=external` output from Bun 1.4.2.
+    const BUN_CJS_BUNDLE =
+        '// @bun @bun-cjs\n(function(exports, require, module, __filename, __dirname) {function o(r){if(r<=0)throw Error("Quantity must be positive");return r*2}try{o(0)}catch(r){console.log(r.stack?.split(`\n`)[1])}})\n\n//# debugId=F7440A4A8409B52E64756E2164756E21\n'
+    const BUN_CJS_MAP =
+        '{\n  "version": 3,\n  "sources": ["../src/checkout.ts", "../src/index.ts"],\n  "sourcesContent": [\n    "export function lineTotal(quantity: number): number {\\n    if (quantity <= 0) throw new Error(\'Quantity must be positive\')\\n    return quantity * 2\\n}\\n",\n    "import { lineTotal } from \'./checkout\'\\ntry { lineTotal(0) } catch (e) { console.log((e as Error).stack?.split(\'\\\\n\')[1]) }\\n"\n  ],\n  "mappings": ";4DAAO,SAAS,CAAS,CAAC,EAA0B,CAChD,GAAI,GAAY,EAAG,MAAU,MAAM,2BAA2B,EAC9D,OAAO,EAAW,ECDtB,GAAI,CAAE,EAAU,CAAC,EAAI,MAAO,EAAG,CAAE,QAAQ,IAAK,EAAY,OAAO,MAAM;AAAA,CAAI,EAAE,EAAE",\n  "debugId": "F7440A4A8409B52E64756E2164756E21",\n  "names": []\n}'
+
+    test('process leaves a Bun CommonJS bundle as Bun wrote it, uploads it under its debug ID, and warns about the map left beside it', async () => {
+        const folder = project({ 'dist/index.js': BUN_CJS_BUNDLE, 'dist/index.js.map': BUN_CJS_MAP })
+
+        const result = await runHog(['et', 'process', 'dist'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+            respond: (url) =>
+                url.endsWith('/bulk_check_upload')
+                    ? { status: 200, body: { chunk_ids_to_upload: [] } }
+                    : { status: 404, body: { detail: 'Not found.' } },
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.json()).toMatchObject({
+            injected: [
+                { path: normalize('dist/index.js'), chunkId: 'F7440A4A8409B52E64756E2164756E21', action: 'unchanged' },
+            ],
+            symbolSets: [{ path: normalize('dist/index.js'), kind: 'js', chunkId: 'F7440A4A8409B52E64756E2164756E21' }],
+            warnings: expect.arrayContaining([
+                expect.stringContaining('Bun stops running this bundle'),
+                expect.stringContaining('Add --delete-after'),
+            ]),
+        })
+        expect(readFileSync(join(folder, 'dist/index.js'), 'utf8')).toBe(BUN_CJS_BUNDLE)
+    })
+
+    // PostHog's rules for symbol sets: one bound to a release never moves to another release, and a
+    // chunk ID keeps its content unless the upload forces new content.
+    function symbolSetServer(): {
+        respond: NonNullable<Parameters<typeof runHog>[1]>['respond']
+        sets: Map<string, { hash: string | null; releaseId: string | null }>
+    } {
+        const sets = new Map<string, { hash: string | null; releaseId: string | null }>()
+        const Upload = z.looseObject({
+            symbol_sets: z.array(
+                z.looseObject({ chunk_id: z.string(), release_id: z.string().nullable(), content_hash: z.string() })
+            ),
+            force: z.boolean(),
+            skip_on_conflict: z.boolean(),
+        })
+        const refusal = (code: string) => ({ status: 400, body: { type: 'validation_error', code, detail: code } })
+        const plan = (body: unknown) => {
+            const { symbol_sets, force, skip_on_conflict } = Upload.parse(body)
+            const needed: typeof symbol_sets = []
+            for (const set of symbol_sets) {
+                const existing = sets.get(set.chunk_id)
+                if (existing?.releaseId && set.release_id && existing.releaseId !== set.release_id) {
+                    return refusal('release_id_mismatch')
+                }
+                const changed = existing?.hash !== set.content_hash
+                if (existing?.hash && changed && !force && !skip_on_conflict) {
+                    return refusal('content_hash_mismatch')
+                }
+                const binds = existing !== undefined && existing.releaseId === null && set.release_id !== null
+                if (binds || (changed && (force || !existing?.hash))) {
+                    needed.push(set)
+                }
+            }
+            return needed
+        }
+
+        return {
+            sets,
+            respond: (url, body) => {
+                if (url.includes('/error_tracking/releases/hash/')) {
+                    return { status: 404, body: { detail: 'Not found.' } }
+                }
+                if (url.includes('/error_tracking/releases')) {
+                    const { version } = z.looseObject({ version: z.string() }).parse(body)
+                    return { status: 201, body: { ...CREATED_RELEASE, id: `release-${version}`, version } }
+                }
+                if (url.startsWith('https://storage.example.com/')) {
+                    return { status: 200, body: '' }
+                }
+                if (url.endsWith('/bulk_check_upload')) {
+                    const needed = plan(body)
+                    return Array.isArray(needed)
+                        ? { status: 200, body: { chunk_ids_to_upload: needed.map((set) => set.chunk_id) } }
+                        : needed
+                }
+                if (url.endsWith('/bulk_start_upload')) {
+                    const needed = plan(body)
+                    if (!Array.isArray(needed)) {
+                        return needed
+                    }
+                    const idMap: Record<string, unknown> = {}
+                    for (const set of needed) {
+                        const releaseId = set.release_id ?? sets.get(set.chunk_id)?.releaseId ?? null
+                        sets.set(set.chunk_id, { hash: null, releaseId })
+                        idMap[set.chunk_id] = {
+                            presigned_put_url: `https://storage.example.com/${set.chunk_id}`,
+                            symbol_set_id: set.chunk_id,
+                        }
+                    }
+                    return { status: 201, body: { id_map: idMap } }
+                }
+                if (url.endsWith('/bulk_finish_upload')) {
+                    const { content_hashes } = z
+                        .looseObject({ content_hashes: z.record(z.string(), z.string()) })
+                        .parse(body)
+                    for (const [chunkId, hash] of Object.entries(content_hashes)) {
+                        sets.get(chunkId)!.hash = hash
+                    }
+                    return { status: 200, body: {} }
+                }
+                return { status: 404, body: { detail: 'Not found.' } }
+            },
+        }
+    }
+
+    test('symbol-set process uploads an unchanged Bun CommonJS bundle again under a new release, and other bundles keep theirs', async () => {
+        const folder = project({
+            'dist/index.js': BUN_CJS_BUNDLE,
+            'dist/index.js.map': BUN_CJS_MAP,
+            'dist/a.js': 'a();\n//# sourceMappingURL=a.js.map\n',
+            'dist/a.js.map': MAP,
+        })
+        const server = symbolSetServer()
+        const processRelease = (version: string): Promise<HogRun> =>
+            runHog(
+                [
+                    'et',
+                    'process',
+                    'dist',
+                    '--release-mode',
+                    'symbol-set',
+                    '--release-name',
+                    'app',
+                    '--release-version',
+                    version,
+                ],
+                { env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' }, cwd: folder, useDisk: true, respond: server.respond }
+            )
+
+        const first = await processRelease('1.0')
+        const second = await processRelease('2.0')
+
+        expect(first.exitCode).toBe(EXIT_SUCCESS)
+        expect(second.exitCode).toBe(EXIT_SUCCESS)
+        expect(readFileSync(join(folder, 'dist/index.js'), 'utf8')).toBe(BUN_CJS_BUNDLE)
+        const Injected = z.looseObject({ injected: z.array(z.looseObject({ path: z.string(), chunkId: z.string() })) })
+        const chunkOf = (run: HogRun): string =>
+            Injected.parse(run.json()).injected.find(({ path }) => path === normalize('dist/a.js'))!.chunkId
+        expect(server.sets.get('F7440A4A8409B52E64756E2164756E21')).toMatchObject({ releaseId: null })
+        expect(server.sets.get(chunkOf(first))).toMatchObject({ releaseId: 'release-1.0' })
+        expect(server.sets.get(chunkOf(second))).toMatchObject({ releaseId: 'release-2.0' })
+        expect(second.json(UploadOutput).warnings).toContainEqual(
+            expect.stringContaining(`${normalize('dist/index.js')}: hog uploads this bundle without a release.`)
+        )
+    })
+
+    test('symbol-set upload binds the release it resolves to other bundles, not to a Bun CommonJS bundle', async () => {
+        const folder = project({
+            'dist/index.js': BUN_CJS_BUNDLE,
+            'dist/index.js.map': BUN_CJS_MAP,
+            'dist/a.js': `a();\n//# debugId=${DEBUG_ID}\n`,
+            'dist/a.js.map': MAP,
+        })
+        const server = symbolSetServer()
+
+        const result = await runHog(
+            [
+                'et',
+                'upload',
+                'dist',
+                '--release-mode',
+                'symbol-set',
+                '--release-name',
+                'app',
+                '--release-version',
+                '1.0',
+            ],
+            { env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' }, cwd: folder, useDisk: true, respond: server.respond }
+        )
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(server.sets.get('F7440A4A8409B52E64756E2164756E21')).toMatchObject({ releaseId: null })
+        expect(server.sets.get(DEBUG_ID)).toMatchObject({ releaseId: 'release-1.0' })
+        expect(result.json(UploadOutput).warnings).not.toContain(MISSING_RELEASE_WARNING)
+    })
+
+    const ESCAPED_BUNDLE = 'dist/a\u001b[2J\nb.js'
+
+    // Windows file names can't hold control characters, so the bundle can't be written there.
+    test.skipIf(process.platform === 'win32').each<{
+        lines: string
+        argv: string[]
+        files: Record<string, string>
+        line: string
+    }>([
+        {
+            lines: 'the maps it deletes',
+            argv: ['upload', 'dist', '--delete-after'],
+            files: { [ESCAPED_BUNDLE]: `a();\n//# debugId=${DEBUG_ID}\n`, [`${ESCAPED_BUNDLE}.map`]: MAP },
+            line: 'Deleted dist/a\\x1b[2J\\nb.js.map',
+        },
+        {
+            lines: 'the bundles it skips',
+            argv: ['upload', 'dist'],
+            files: {
+                [ESCAPED_BUNDLE]: 'a();\n//# sourceMappingURL=../maps/a.js.map\n',
+                'maps/a.js.map': MAP,
+                'dist/other.js': `other();\n//# debugId=${DEBUG_ID}\n`,
+                'dist/other.js.map': MAP,
+            },
+            line: 'Skipped dist/a\\x1b[2J\\nb.js: its sourcemap is outside the selected paths',
+        },
+        {
+            lines: 'its warnings',
+            argv: ['process', 'dist'],
+            files: { [ESCAPED_BUNDLE]: BUN_CJS_BUNDLE, [`${ESCAPED_BUNDLE}.map`]: BUN_CJS_MAP },
+            line: 'dist/a\\x1b[2J\\nb.js: Bun stops running this bundle',
+        },
+    ])('$argv.0 escapes control characters in the file names of $lines', async ({ argv, files, line }) => {
+        const folder = project(files)
+
+        const result = await runHog(['et', ...argv], {
+            env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
+            stdoutIsTTY: true,
+            cwd: folder,
+            useDisk: true,
+            respond: (url) =>
+                url.endsWith('/bulk_check_upload')
+                    ? { status: 200, body: { chunk_ids_to_upload: [] } }
+                    : { status: 404, body: { detail: 'Not found.' } },
+        })
+
+        const printed = result.stdout + result.stderr
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(printed).toContain(line)
+        expect(printed).not.toContain('\u001b')
     })
 
     test.skipIf(process.getuid?.() === 0)('inject changes no bundle when a map cannot be written', async () => {

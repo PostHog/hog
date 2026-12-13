@@ -7,11 +7,27 @@ import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
 import { absolutePath, canonical, isInside, realPath } from '@/core/paths'
 
-import { discover, isHermesBundlePath, isIgnored, listFiles, type Artifact, type Root } from './discover'
+import {
+    compiledBunSkip,
+    discover,
+    isHermesBundlePath,
+    isIgnored,
+    listFiles,
+    type Artifact,
+    type Root,
+} from './discover'
 import { GitError, gitInfo, type GitInfo } from './git'
 import { bundleSources, readBundle, writeMeta } from './jvm'
-import { packageNative } from './native'
-import { injectPairs, isBundle, preparePairs, readPairs, type InjectedPairs, type OwnedPair } from './pairs'
+import { noDebugSymbolsHint, packageNative } from './native'
+import {
+    injectPairs,
+    isBundle,
+    preparePairs,
+    readMapOnly,
+    readPairs,
+    type InjectedPairs,
+    type OwnedPair,
+} from './pairs'
 import { resolveRelease, type Release } from './release'
 import {
     DRY_RUN_RELEASE_WARNING,
@@ -322,9 +338,22 @@ async function uploadFrom(
     // Metro bundles upload through their composed maps, so upload never reads their own pairs.
     const jsOnly = { ...selection, artifacts: selection.artifacts.filter((artifact) => artifact.kind === 'js') }
     const held = injected ? injected.pairs : await readPairs(ctx, jsOnly, options, skipped)
-    const pairs = held.filter(({ artifact }) => artifact.kind === 'js')
+    const mapOnlyPairs = await readMapOnly(ctx, selection, held, skipped)
+    const pairs = [...held.filter(({ artifact }) => artifact.kind === 'js'), ...mapOnlyPairs]
+    // Inject bound the release only to the bundles it read, and the step below skips a release inject resolved.
+    const injectedReleaseId = injected?.release?.id ?? null
+    const unboundMaps = mapOnlyPairs.filter(withoutRelease)
+    if (options.releaseMode === 'symbol-set' && injectedReleaseId !== null && unboundMaps.length > 0) {
+        await worker.setRelease({ pairs: pairIds(unboundMaps) }, injectedReleaseId)
+        for (const { pair } of unboundMaps) {
+            pair.mapReleaseId = injectedReleaseId
+        }
+    }
     await worker.drop(pairIds(held.filter(({ artifact }) => artifact.kind !== 'js')))
     let targets: number[] = []
+    // The pair each of `targets` fingerprints, and the chunk each pair uploads as.
+    let targetPairs: number[] = []
+    const pairChunks = new Map<number, string>()
     // posthog-cli stops before any cleanup when no bundle has an id to upload under.
     let jsUploadable = false
     const composed = selection.artifacts.filter(
@@ -344,12 +373,19 @@ async function uploadFrom(
             )
         }
         if (options.deleteAfter) {
-            targets = await worker.fingerprint(pairIds(uploadable))
+            targetPairs = pairIds(uploadable)
+            targets = await worker.fingerprint(targetPairs)
+        } else if (uploadable.some(({ pair }) => pair.bunPragma)) {
+            warnings.push(
+                'Bun applies a sourcemap it finds next to a `// @bun` bundle when the bundle runs, so PostHog would get frames it cannot match to this upload. Add --delete-after, or leave the maps out of what you deploy.'
+            )
         }
+        // A Bun bundle that keeps its bytes uploads without a release, as inject leaves it.
+        const releasable = uploadable.filter(({ pair }) => !pair.bunKept)
         if (
             options.releaseMode === 'symbol-set' &&
             !injected?.release &&
-            (releaseRequested(fields) || uploadable.some(withoutRelease))
+            (releaseRequested(fields) || releasable.some(withoutRelease))
         ) {
             const resolved = resolveJsRelease(fields, ctx.runtime, selection.cwd, warnings)
             if (resolved) {
@@ -359,8 +395,8 @@ async function uploadFrom(
                 } else {
                     const release = await releases.get(resolved.name, resolved.version, resolved.git)
                     reported.id = release.id
-                    await worker.setRelease({ pairs: pairIds(uploadable) }, release.id)
-                    for (const { pair } of uploadable) {
+                    await worker.setRelease({ pairs: pairIds(releasable) }, release.id)
+                    for (const { pair } of releasable) {
                         pair.mapReleaseId = release.id
                     }
                 }
@@ -369,7 +405,7 @@ async function uploadFrom(
         if (
             options.releaseMode === 'symbol-set' &&
             (!options.dryRun || reported === null) &&
-            uploadable.some(withoutRelease)
+            releasable.some(withoutRelease)
         ) {
             warnings.push(MISSING_RELEASE_WARNING)
         }
@@ -387,6 +423,7 @@ async function uploadFrom(
         }
         for (const { owned, upload: item } of prepared.uploads) {
             planned.push({ artifact: owned.artifact, upload: item, policy })
+            pairChunks.set(owned.pair.id, item.chunkId)
         }
     }
 
@@ -453,9 +490,21 @@ async function uploadFrom(
         }
     }
 
-    const nativeArtifacts = selection.artifacts.filter(
-        (artifact) => artifact.kind === 'elf' || artifact.kind === 'dsym'
+    // Keyed by the program each map names, because a native `app` can share `app.map` with a Bun `app.exe`.
+    const bunMaps = new Map(
+        selection.artifacts.flatMap((artifact) =>
+            artifact.executable === undefined ? [] : [[join(dirname(artifact.path), artifact.executable), artifact]]
+        )
     )
+    const nativeArtifacts: Artifact[] = []
+    for (const artifact of selection.artifacts.filter(({ kind }) => kind === 'elf' || kind === 'dsym')) {
+        const map = bunMaps.get(artifact.path)
+        if (map) {
+            skipped.push(compiledBunSkip(artifact.display, map.display))
+        } else {
+            nativeArtifacts.push(artifact)
+        }
+    }
     if (nativeArtifacts.length > 0) {
         const before = skipped.length
         const native = await packageNative(
@@ -469,14 +518,12 @@ async function uploadFrom(
             warnings
         )
         if (native.length === 0 && planned.length === 0) {
-            const details = skipped
-                .slice(before)
-                .map((skip) => `\n  ${skip.path}: ${skip.reason}`)
-                .join('')
+            const nativeSkips = skipped.slice(before)
+            const details = nativeSkips.map((skip) => `\n  ${skip.path}: ${skip.reason}`).join('')
             throw new HogError(
                 'no_debug_symbols',
                 `None of the native files or dSYM bundles could be uploaded:${details}`,
-                'Build with debug info and a build ID, and upload before stripping.'
+                noDebugSymbolsHint(nativeSkips)
             )
         }
         // Like `symbol-sets upload`, the release comes from the flags, then git around the first
@@ -618,9 +665,18 @@ async function uploadFrom(
         // A stylesheet whose reference can't be read has no map path, and the worker warns about it.
         const kept = stylesheets.filter(({ mapRealPath }) => mapRealPath === null || !ignored(mapRealPath))
 
-        // Maps skipped as too large go too, as in posthog-cli, so they never ship with the build.
+        // Maps skipped as too large go too, as in posthog-cli, so they never ship with the build. A
+        // compiled Bun program carries its own map, so the map beside it ships with nothing, and when
+        // it did not upload, as when it was too large or another bundle took its chunk ID, it is the
+        // only copy, so it stays.
+        const mapOnlyIds = new Set(pairIds(mapOnlyPairs))
+        const uploaded = (pairId: number): boolean => {
+            const chunkId = pairChunks.get(pairId)
+            const status = chunkId === undefined ? undefined : statuses.get(chunkId)
+            return status === 'uploaded' || status === 'already_present'
+        }
         const cleanup = await worker.cleanUp(
-            targets,
+            targets.filter((_, index) => !mapOnlyIds.has(targetPairs[index]!) || uploaded(targetPairs[index]!)),
             kept.map(({ id }) => id),
             rootPaths
         )
