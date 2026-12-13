@@ -227,7 +227,9 @@ fn segment_section(segment: &[u8]) -> Option<(u64, u64)> {
     let count = usize::try_from(u32_at(segment, 64)?).ok()?;
     segment
         .get(SEGMENT_LEN..)?
-        .chunks_exact(SECTION_LEN)
+        .as_chunks::<SECTION_LEN>()
+        .0
+        .iter()
         .take(count)
         .find_map(|section| {
             if section.get(..16)? != BUN_SECTION || section.get(16..32)? != BUN_SEGMENT {
@@ -252,7 +254,9 @@ fn fat_slices(file: &mut impl ReadAt) -> Option<Vec<(u64, u64)>> {
         )))
     };
     archs
-        .chunks_exact(FAT_ARCH_LEN)
+        .as_chunks::<FAT_ARCH_LEN>()
+        .0
+        .iter()
         .map(|arch| Some((be_u32(arch, 8)?, be_u32(arch, 12)?)))
         .collect()
 }
@@ -270,15 +274,19 @@ fn pe_section(file: &mut impl ReadAt) -> Option<(u64, u64)> {
         .checked_add(headers.len() as u64)?
         .checked_add(optional_len)?;
     let table = file.read_at(table_at, count * PE_SECTION_LEN)?;
-    table.chunks_exact(PE_SECTION_LEN).find_map(|section| {
-        if section.get(..8)? != PE_BUN_SECTION {
-            return None;
-        }
-        Some((
-            u64::from(u32_at(section, 20)?),
-            u64::from(u32_at(section, 16)?),
-        ))
-    })
+    table
+        .as_chunks::<PE_SECTION_LEN>()
+        .0
+        .iter()
+        .find_map(|section| {
+            if section.get(..8)? != PE_BUN_SECTION {
+                return None;
+            }
+            Some((
+                u64::from(u32_at(section, 20)?),
+                u64::from(u32_at(section, 16)?),
+            ))
+        })
 }
 
 const fn padded(name: &[u8]) -> [u8; 16] {
