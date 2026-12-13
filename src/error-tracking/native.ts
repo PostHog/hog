@@ -5,6 +5,7 @@ import type { Context } from '@/core/context'
 import { canonical, isInside } from '@/core/paths'
 
 import { isDsymBundle, isIgnored, type Artifact, type Root } from './discover'
+import { sameWindowsLocation } from './location'
 import type { Skip } from './session'
 import { MAX_FILE_SIZE, type SymbolSetFile } from './upload'
 import { commandWorker, type NativeBinary, type NativeProblem, type PackItem, type Worker } from './worker'
@@ -35,6 +36,17 @@ const isVirtual = (path: string): boolean => {
 function sourceIgnored(root: Root, folder: string): (path: string) => boolean {
     const realFolder = canonical(folder)
     return (path) => isIgnored(root, folder, path) || isIgnored(root, realFolder, canonical(path))
+}
+
+// A DWARF path can name a network share or a device on Windows, and every check below opens the
+// path. So a path counts only on a drive or on the folder's own share, as written or resolved, and
+// is skipped before any check runs on it.
+function elsewhere(ctx: Context, folder: string): (path: string) => boolean {
+    if (ctx.runtime.platform !== 'win32') {
+        return () => false
+    }
+    const homes = [folder, canonical(folder)]
+    return (path) => !homes.some((home) => sameWindowsLocation(path, home))
 }
 
 function insideSourceRoot(root: string): (path: string) => boolean {
@@ -287,7 +299,17 @@ export async function packageNative(
         }
 
         const ignored = sourceIgnored(plan.root, plan.folder)
-        const paths = answer.paths.filter((path) => !ignored(path) && !isVirtual(path) && inRoot(path))
+        const isElsewhere = elsewhere(ctx, plan.folder)
+        const paths = answer.paths.filter((path) => {
+            if (isElsewhere(path)) {
+                const warning = `hog skipped the source file ${path}, so it isn't bundled: it is on a network share or device other than the one ${plan.display} is on.`
+                if (!warnings.includes(warning)) {
+                    warnings.push(warning)
+                }
+                return false
+            }
+            return !ignored(path) && !isVirtual(path) && inRoot(path)
+        })
         if (paths.length > 0) {
             listOf.set(sourceKey, sourceLists.length)
             sourceLists.push(paths)
