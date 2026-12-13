@@ -47,6 +47,14 @@ function answer<Value>(value: Value): Exclude<Value, symbol> {
     return value as Exclude<Value, symbol>
 }
 
+// clack types an option by whether its value is a primitive, which TypeScript can't decide for a generic
+// Value, so the cast goes to the mutable array select takes, which multiselect's readonly array accepts too.
+function clackOptions<Value extends string>(
+    choices: readonly Choice<Value>[]
+): Parameters<typeof clack.select<Value>>[0]['options'] {
+    return choices.map((choice) => ({ ...choice })) as Parameters<typeof clack.select<Value>>[0]['options']
+}
+
 const SPINNER_DELAY_MS: Record<SpinnerStyle, number> = { strip: 160, chart: 90 }
 
 export function clackPrompts(colorDepth: number, terminalBackground: () => Promise<Background | undefined>): Prompts {
@@ -56,9 +64,7 @@ export function clackPrompts(colorDepth: number, terminalBackground: () => Promi
             choices: readonly Choice<Value>[],
             { help }: { help?: string } = {}
         ): Promise<Value> {
-            const options = choices.map((choice) => ({ ...choice })) as Parameters<
-                typeof clack.select<Value>
-            >[0]['options']
+            const options = clackOptions(choices)
             const question = help ? `${message}\n${styleText('dim', help)}` : message
             return answer(await clack.select<Value>({ message: question, options }))
         },
@@ -67,9 +73,7 @@ export function clackPrompts(colorDepth: number, terminalBackground: () => Promi
             choices: readonly Choice<Value>[],
             { help }: { help?: string } = {}
         ): Promise<Value[]> {
-            const options = choices.map((choice) => ({ ...choice })) as Parameters<
-                typeof clack.multiselect<Value>
-            >[0]['options']
+            const options = clackOptions(choices)
             const question = help ? `${message}\n${styleText('dim', help)}` : message
             const picked = answer(
                 await clack.multiselect<Value>({
