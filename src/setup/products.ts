@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import type { Context } from '@/core/context'
+import { EXIT_USAGE, HogError } from '@/core/errors'
 import { SKILL_COMMANDS } from '@/core/skill-commands'
 
 export const PRODUCT_IDS = [
@@ -42,7 +43,7 @@ export const ProductListSchema = z.string().transform((raw, ctx) => {
 })
 
 // `hog setup error-tracking,logs` or `hog setup error-tracking logs`: the leading words that name only
-// products, joined with `--products`. `rest` starts at the first word that isn't a product list.
+// products, or else `--products`. `rest` starts at the first word that isn't a product list.
 export function productWords(
     words: readonly string[],
     flagged: readonly ProductId[] | undefined
@@ -57,8 +58,18 @@ export function productWords(
         named.push(...parsed.data)
         count++
     }
-    const products = flagged === undefined && count === 0 ? undefined : [...new Set([...named, ...(flagged ?? [])])]
-    return { products, rest: words.slice(count) }
+    if (count === 0) {
+        return { products: flagged && [...flagged], rest: [...words] }
+    }
+    if (flagged !== undefined) {
+        throw new HogError(
+            'products_given_twice',
+            'Pass products as words or with `--products`, not both.',
+            'Run it again with the products in one place, as in `hog setup error-tracking,logs`.',
+            EXIT_USAGE
+        )
+    }
+    return { products: [...new Set(named)], rest: words.slice(count) }
 }
 
 interface ProductInfo {

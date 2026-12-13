@@ -1172,10 +1172,6 @@ describe('hog setup', () => {
     test.each([
         ['after a comma', ['setup', 'session-replay,feature-flags', '--reason', 'x']],
         ['after a space', ['setup', 'session-replay', 'feature-flags', '--reason', 'x']],
-        [
-            'joined with --products',
-            ['setup', 'session-replay', '--reason', 'x', '--products', 'feature-flags,session-replay'],
-        ],
     ])('products passed as words %s are the same as --products', async (_case, argv) => {
         const flagged = await world().run(['setup', '--reason', 'x', '--products', 'session-replay,feature-flags'])
 
@@ -1195,6 +1191,12 @@ describe('hog setup', () => {
         ['answers with status', ['setup', 'status', '--reason', 'x'], 'setup_status_takes_no_options', 'hog setup'],
         ['products with status', ['setup', 'status', 'logs'], 'setup_status_takes_no_options', 'hog setup'],
         ['a word that is not a product', ['setup', 'logs', 'next'], 'invalid_setup_command', 'error-tracking,logs'],
+        [
+            'products as words and with --products',
+            ['setup', 'session-replay', '--reason', 'x', '--products', 'feature-flags'],
+            'products_given_twice',
+            'hog setup error-tracking,logs',
+        ],
     ])('%s fails with a hint', async (_name, argv, code, hint) => {
         const result = await world().run(argv)
 
