@@ -174,7 +174,7 @@ Every global option has a variable. [CONTRIBUTING.md](CONTRIBUTING.md#global-opt
 
 ## TELEMETRY
 
-hog sends usage events to PostHog: the command, its exit code and duration, and the names of the options passed. They never carry argument values or keys.
+hog sends usage events to PostHog: the command, its exit code and duration, and the names of the options passed.
 Turn it off with `--no-telemetry`, `HOG_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, or `"cli": { "telemetry": false }` in `posthog.json`. [CONTRIBUTING.md](CONTRIBUTING.md#telemetry) lists every event and what it carries.
 
 ## SEE ALSO
