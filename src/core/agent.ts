@@ -16,8 +16,7 @@ export const KNOWN_AGENTS = [
 export type KnownAgent = (typeof KNOWN_AGENTS)[number]
 
 // The coding agents a hint names when it sends a person to run hog from one.
-export const CODING_AGENT_EXAMPLES =
-    'Claude Code (in the terminal, the desktop app or on the web), Codex, Cursor or Grok Build'
+export const CODING_AGENT_EXAMPLES = 'Claude Code (in the terminal, the desktop app or on the web), Codex or Grok Build'
 
 // Env vars that coding agents set for the commands they run, checked in order.
 // Sources: the env vars @vercel/detect-agent and the Gauge CLI check. CURSOR_TRACE_ID and

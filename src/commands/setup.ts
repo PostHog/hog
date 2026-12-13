@@ -4,6 +4,7 @@ import { CODING_AGENT_EXAMPLES, personAtTerminal } from '@/core/agent'
 import { defineCommand, longFlag, type OptionSpec, type OptionValues } from '@/core/command'
 import type { Context } from '@/core/context'
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
+import { tlsVerificationOff } from '@/core/globals'
 import { escapeControls, type Output } from '@/core/output'
 import { parseOrThrow, type ParseFailure } from '@/core/schema'
 import { REGION_IDS } from '@/posthog/host'
@@ -107,7 +108,7 @@ async function setupWithWizard(
         )
     }
     const { requireLatestForSetup } = await import('@/updates/check')
-    await requireLatestForSetup(ctx.runtime, 'setup', ctx.globals.skipSslVerification === true)
+    await requireLatestForSetup(ctx.runtime, 'setup', tlsVerificationOff(ctx.runtime.env, ctx.globals) !== undefined)
     const { runWizard } = await import('@/wizard/run')
     return runWizard(ctx, products[0], words)
 }

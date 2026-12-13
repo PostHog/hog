@@ -57,8 +57,8 @@ function checkTerminalSize(ctx: Context): void {
     if ((columns !== undefined && columns < MIN_COLUMNS) || (rows !== undefined && rows < MIN_ROWS)) {
         throw new HogError(
             'terminal_too_small',
-            `The Wizard needs a terminal at least ${MIN_COLUMNS} columns wide and ${MIN_ROWS} rows tall.`,
-            `Make the window bigger and run the command again. ${AGENT_HINT}`
+            'The Wizard needs a bigger terminal.',
+            `Make the window bigger, at least ${MIN_COLUMNS}×${MIN_ROWS} for the best experience, and run the command again.`
         )
     }
 }
