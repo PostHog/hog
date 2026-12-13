@@ -252,6 +252,9 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
         if (help) {
             command.addHelpText('after', help)
         }
+        if (node.passesUnknownOptions) {
+            command.allowUnknownOption()
+        }
 
         command.action(async (...params: unknown[]) => {
             const self = params.at(-1) as Commander
@@ -431,6 +434,22 @@ function expandShortcut(argv: readonly string[]): string[] {
         return [...argv]
     }
     return [...argv.slice(0, index), ...shortcut.use.split(' '), ...argv.slice(index + 1)]
+}
+
+// A command that passes unknown options hands its operands to another program, such as the Wizard.
+// `--` before the first operand stops hog from reading the program's options as its own, such as
+// `--help` or `--debug`. Options before that operand are still hog's.
+function endOptionsAtOperands(argv: readonly string[]): string[] {
+    const { tokens } = preParse(argv)
+    const route = resolveRoute(tokens)
+    if (route.node?.kind !== 'command' || !route.node.passesUnknownOptions) {
+        return [...argv]
+    }
+    const operand = tokens.filter((token) => token.kind !== 'option')[route.names.length]
+    if (operand?.kind !== 'positional') {
+        return [...argv]
+    }
+    return [...argv.slice(0, operand.index), '--', ...argv.slice(operand.index)]
 }
 
 function resolveRoute(tokens: Token[]): ResolvedRoute {
@@ -666,13 +685,14 @@ function captureFailure(telemetry: Telemetry, command: string | undefined, error
     })
 }
 
-export async function run(argv: readonly string[], baseRuntime: Runtime): Promise<number> {
-    if (argv[0] === COMPLETE_ARG) {
+export async function run(given: readonly string[], baseRuntime: Runtime): Promise<number> {
+    if (given[0] === COMPLETE_ARG) {
         // The word under the cursor stays as typed, so `whoami<Tab>` isn't expanded to `auth status`.
-        const words = [...expandShortcut(argv.slice(1, -1)), ...argv.slice(-1)]
+        const words = [...expandShortcut(given.slice(1, -1)), ...given.slice(-1)]
         baseRuntime.writeStdout(formatCompletions(complete(COMMANDS, SHORTCUTS, words)))
         return EXIT_SUCCESS
     }
+    const argv = endOptionsAtOperands(given)
     const notices = new Notices(baseRuntime)
     const runtime: Runtime = { ...baseRuntime, fetch: notices.watch(baseRuntime.fetch) }
     const { format, debug, noFail, noTelemetry, tokens } = preParse(argv)

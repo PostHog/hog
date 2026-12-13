@@ -17,6 +17,7 @@ import {
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, win32 } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type {
     ApiToolLibrary,
@@ -84,6 +85,7 @@ export interface Runtime {
     // 24 for millions of colors, 8 for 256, 4 for 16, 1 for none. The PostHog logo needs 24.
     stdoutColorDepth: number
     stdoutColumns: number | undefined
+    stdoutRows: number | undefined
     // Undefined when the terminal doesn't say whether its background is dark or light.
     terminalBackground: () => Promise<Background | undefined>
     writeStdout: (text: string) => void
@@ -120,6 +122,16 @@ export interface Runtime {
     // Creates a private file unless the path exists, and resolves to false if it does, so it works as a lock.
     createFile: (path: string, contents: string) => Promise<boolean>
     removeFile: (path: string) => Promise<void>
+    // Deletes a folder and everything in it. A missing folder is not an error.
+    removeFolder: (folder: string) => Promise<void>
+    // Replaces the folder with the files in a zip archive. An entry whose path leaves the folder fails
+    // the whole unpack, before anything is written.
+    unpackZip: (archive: Uint8Array, folder: string) => Promise<void>
+    // Loads a JavaScript module from a file, such as the Wizard's bundle, in this process.
+    importModule: (path: string) => Promise<unknown>
+    // Ends the process when the command finishes, even with timers or sockets still open. A program that
+    // hog ran in its own process, such as the Wizard, can leave them behind.
+    endProcessWhenDone: () => void
     readStdin: () => Promise<string>
     // Resolves to false when no browser could be started, for example on a server without one.
     openUrl: (url: string) => Promise<boolean>
@@ -164,6 +176,20 @@ function browserCommand(url: string): string[] {
     }
 }
 
+// Where a zip entry lands in `folder`. A name that is absolute or climbs out with `..` is refused, so an
+// archive can't write outside the folder it unpacks into.
+export function zipEntryPath(folder: string, name: string): string {
+    const parts = name.split(/[\\/]/)
+    if (name.startsWith('/') || /^[a-z]:/i.test(name) || parts.some((part) => part === '..')) {
+        throw new HogError(
+            'invalid_archive',
+            `The archive has a file outside its folder: ${name}.`,
+            'Run the command again in a few minutes.'
+        )
+    }
+    return join(folder, ...parts.filter((part) => part !== '' && part !== '.'))
+}
+
 // `bun src/index.ts` runs as the bun executable, a compiled hog as itself.
 export const FROM_SOURCE = basename(process.execPath).replace(/\.exe$/i, '') === 'bun'
 
@@ -171,8 +197,12 @@ export const FROM_SOURCE = basename(process.execPath).replace(/\.exe$/i, '') ===
 // nobody answers, keeps the process alive, so the entry point ends the process when this is not zero.
 let pendingSecretCalls = 0
 
-export function hasPendingSecretCalls(): boolean {
-    return pendingSecretCalls > 0
+let endProcess = false
+
+// Whether the entry point must end the process itself: a keychain call is still waiting, or a command
+// ran a program that can leave timers and sockets open.
+export function mustEndProcess(): boolean {
+    return endProcess || pendingSecretCalls > 0
 }
 
 async function tracked<T>(call: () => Promise<T>): Promise<T> {
@@ -370,6 +400,7 @@ export function processRuntime(): Runtime {
         stdoutHasColors: process.stdout.isTTY === true && process.stdout.hasColors(),
         stdoutColorDepth: colorDepth,
         stdoutColumns: process.stdout.columns || undefined,
+        stdoutRows: process.stdout.rows || undefined,
         terminalBackground,
         writeStdout: (text) => {
             process.stdout.write(text)
@@ -455,6 +486,22 @@ export function processRuntime(): Runtime {
             }
         },
         removeFile: (path) => rm(path, { force: true }),
+        removeFolder: (folder) => rm(folder, { recursive: true, force: true }),
+        unpackZip: async (archive, folder) => {
+            const { unzipSync } = await import('fflate')
+            const entries = Object.entries(unzipSync(archive))
+                .filter(([name]) => !name.endsWith('/'))
+                .map(([name, bytes]) => ({ path: zipEntryPath(folder, name), bytes }))
+            await rm(folder, { recursive: true, force: true })
+            for (const { path, bytes } of entries) {
+                await mkdir(dirname(path), { recursive: true })
+                await writeFile(path, bytes)
+            }
+        },
+        importModule: (path) => import(pathToFileURL(path).href),
+        endProcessWhenDone: () => {
+            endProcess = true
+        },
         readStdin: () => new Response(Bun.stdin.stream()).text(),
         openUrl: async (url) => {
             if (!URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol)) {

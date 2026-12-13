@@ -182,9 +182,9 @@ function eventsMessage(events: EventsContext | undefined): string {
     }
 }
 
-// Only the call that finishes setup has the lists, and a person at a terminal sees them printed.
+// Only the call that finishes setup has the lists.
 function finishedForAgent(run: SetupRun): boolean {
-    return run.ctx.prompts === undefined && run.done.some(({ step }) => step === 'connected')
+    return run.done.some(({ step }) => step === 'connected')
 }
 
 function doneInstructions(events: EventsContext | undefined): string {

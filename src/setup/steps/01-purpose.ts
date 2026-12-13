@@ -1,17 +1,12 @@
 import { EXIT_USAGE, HogError } from '@/core/errors'
-import { REGION_CHOICES, REGIONS, regionOf, type Host, type RegionId } from '@/posthog/host'
+import { REGIONS, regionOf, type Host } from '@/posthog/host'
 import { fallbackHost, readSettings } from '@/posthog/settings'
 
-import { PRODUCT_IDS, productLabel, type ProductId } from '../products'
-import type { SetupInput } from '../result'
-import type { SetupRun, Step } from '../setup-run'
+import { PRODUCT_IDS, productLabel } from '../products'
+import type { Step } from '../setup-run'
 import { SETUP_COMMAND } from '../state'
 
-const QUESTION = 'What do you want to use PostHog for?'
 const COMMAND = `${SETUP_COMMAND} --reason "<what the project uses PostHog for>" --products <id,id>`
-
-const SENT_NOTICE = 'hog sends your answer to PostHog to improve setup.'
-const KEPT_NOTICE = 'Your answer stays on this machine.'
 
 function instructions(region: string): string {
     return [
@@ -33,44 +28,6 @@ function regionInstructions(named: Host | undefined, lastLogin: Host | undefined
         : `hog logs in to ${lastLogin}, where the user last logged in with hog, unless you add \`--region us\` or \`--region eu\`. Add it only if the user already asked for the other region.`
 }
 
-type Answers = Pick<SetupInput, 'reason' | 'products' | 'region'>
-
-// A person at the terminal answers what the options left out. The region is asked only when nothing
-// names a host.
-async function askAtTerminal(run: SetupRun, given: Answers, needsRegion: boolean): Promise<Answers> {
-    const prompts = run.input.next ? run.ctx.prompts : undefined
-    if (!prompts) {
-        return given
-    }
-
-    const help = run.ctx.telemetry.isEnabled ? SENT_NOTICE : KEPT_NOTICE
-    const reason =
-        given.reason ??
-        (await prompts.text(QUESTION, {
-            help,
-            validate: (value) => (value.trim() ? undefined : 'Write a few words about it.'),
-        }))
-
-    const products = await run.products()
-    const picked =
-        given.products ??
-        (await prompts.multiselect<ProductId>(
-            'Which PostHog products do you want to start with?',
-            products.map(({ id, label, description }) => ({ value: id, label, hint: description })),
-            { help: 'Press Space to select a product and Enter to continue.' }
-        ))
-
-    const region =
-        given.region ??
-        (needsRegion
-            ? await prompts.select<RegionId>('Where should your PostHog data be hosted?', REGION_CHOICES, {
-                  help: "If you already have an account, pick where it's hosted. EU Cloud keeps your data in the EU.",
-              })
-            : undefined)
-
-    return { reason, products: picked, region }
-}
-
 export const purpose: Step = {
     isDone: async (run) => run.state !== undefined,
 
@@ -84,11 +41,7 @@ export const purpose: Step = {
         const named = await run.namedHost()
         const lastLogin = named === undefined ? fallbackHost(await readSettings(ctx.runtime)) : undefined
         const given = { reason: input.reason, products: input.products, region: input.region }
-        const { reason, products, region } = await askAtTerminal(
-            run,
-            given,
-            named === undefined && lastLogin === undefined
-        )
+        const { reason, products, region } = given
 
         if (reason === undefined || products === undefined) {
             if (Object.values(given).some((answer) => answer !== undefined)) {
@@ -129,8 +82,7 @@ export const purpose: Step = {
             completed: [],
         }
 
-        // The reason is the one free text telemetry carries. The question at a terminal and the `--reason`
-        // help both say so.
+        // The reason is the one free text telemetry carries. The `--reason` help says so.
         ctx.telemetry.capture('hog setup started', { reason, products, region: regionOf(host) ?? null })
         await run.complete('purpose')
 

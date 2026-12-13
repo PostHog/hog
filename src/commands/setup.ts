@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { personAtTerminal } from '@/core/agent'
 import { SIGN_UP_NOTE } from '@/core/approval'
 import { defineCommand, type OptionSpec } from '@/core/command'
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
@@ -9,6 +10,7 @@ import { plural } from '@/core/text'
 import { REGION_IDS } from '@/posthog/host'
 import { PRODUCT_IDS, ProductListSchema } from '@/setup/products'
 import type { NextAction, SetupResult } from '@/setup/result'
+import type { WizardSetup } from '@/wizard/setup'
 
 const Reason = z
     .string()
@@ -48,6 +50,10 @@ const OPTIONS = {
 } as const satisfies Record<string, OptionSpec>
 
 const AGENT_LEADING_KEYS = ['step', 'status', 'code', 'next', 'done'] as const
+
+function ranWizard(result: SetupResult | WizardSetup): result is WizardSetup {
+    return 'wizardVersion' in result
+}
 
 function agentResult(result: SetupResult): unknown {
     const { skills } = result.context
@@ -176,7 +182,7 @@ function printSetup(out: Output, result: SetupResult, ranSteps: boolean): void {
 }
 
 export default defineCommand({
-    description: 'Set up PostHog in this folder, one step at a time',
+    description: 'Set up PostHog in this folder: the Wizard for a person, one step at a time for a coding agent',
     args: {
         action: {
             description: '`status` shows the current step and changes nothing',
@@ -191,6 +197,7 @@ export default defineCommand({
     },
     scopes: ['project:read', 'query:read'],
     notes: [
+        'A person at a terminal gets the Wizard, the setup agent, which hog downloads and runs. `--products` with one product starts the Wizard for that product. The rest of this help is for coding agents, scripts and `-o json`.',
         '`hog setup` guides you through setting up PostHog step by step. It does the current step and keeps going until a step needs you or your agent. Its output names that step and what to do before you run it again.',
         '`hog setup status` shows the current step and changes nothing.',
         "In a folder that is already set up, `--products` adds those products: hog logs in to the project in posthog.json if it needs to, turns them on, and gives their skills. It doesn't install PostHog again.",
@@ -206,7 +213,7 @@ export default defineCommand({
         'hog setup status',
     ],
 
-    async run({ args, options, ctx }): Promise<SetupResult> {
+    async run({ args, options, ctx }): Promise<SetupResult | WizardSetup> {
         if (args.action !== undefined && args.action !== 'status') {
             throw new HogError(
                 'invalid_setup_command',
@@ -214,6 +221,11 @@ export default defineCommand({
                 '`hog setup` guides you through setting up PostHog step by step, and stops whenever it needs you or your agent. Run it to go on, or run `hog setup status` to see where you are.',
                 EXIT_USAGE
             )
+        }
+
+        if (personAtTerminal(ctx.mode, ctx.runtime)) {
+            const { setupWithWizard } = await import('@/wizard/setup')
+            return setupWithWizard(ctx, args.action, options)
         }
 
         const next = args.action !== 'status'
@@ -238,23 +250,39 @@ export default defineCommand({
         return { ...(await runSetup(ctx, { next, ...options })), hog }
     },
 
+    // After the Wizard, hog adds nothing to its screens.
     human({ args, result, out }) {
-        printSetup(out, result, args.action !== 'status')
+        if (!ranWizard(result)) {
+            printSetup(out, result, args.action !== 'status')
+        }
     },
 
     agent({ result, out }) {
-        out.json(agentResult(result), { first: AGENT_LEADING_KEYS })
+        out.json(ranWizard(result) ? result : agentResult(result), { first: AGENT_LEADING_KEYS })
     },
 
-    logo: (result) => result.status === 'connected' && result.context.loggedIn,
+    logo: (result) => !ranWizard(result) && result.status === 'connected' && result.context.loggedIn,
 
     // The agent does `run` and `read` itself, so only an approval waits on the person.
-    exitCode: (result) => (result.next.kind === 'wait' ? EXIT_NEEDS_PERSON : EXIT_SUCCESS),
+    exitCode: (result) => {
+        if (ranWizard(result)) {
+            return result.exitCode
+        }
+        return result.next.kind === 'wait' ? EXIT_NEEDS_PERSON : EXIT_SUCCESS
+    },
 
-    telemetry: ({ args, result }) => ({
-        setup_action: args.action ?? 'run',
-        setup_step: result.step,
-        setup_status: result.status,
-        setup_code: result.code,
-    }),
+    telemetry: ({ args, result }) =>
+        ranWizard(result)
+            ? {
+                  setup_action: 'wizard',
+                  wizard_version: result.wizardVersion,
+                  wizard_command: result.wizardCommand ?? 'default',
+                  wizard_exit_code: result.exitCode,
+              }
+            : {
+                  setup_action: args.action ?? 'run',
+                  setup_step: result.step,
+                  setup_status: result.status,
+                  setup_code: result.code,
+              },
 })

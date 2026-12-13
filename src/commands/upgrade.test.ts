@@ -291,8 +291,13 @@ describe('setup on an outdated hog', () => {
         expect(result.exitCode).toBe(exitCode)
     })
 
+    // A person at the terminal gets the Wizard, so the steps print as text only when stdin is not a terminal.
     test('says to update once, without the notice after the error', async () => {
-        const result = await runHog(['setup'], { ...PERSON, respond: release(manifest('1.2.0', BUILT)) })
+        const result = await runHog(['setup'], {
+            ...PERSON,
+            stdinIsTTY: false,
+            respond: release(manifest('1.2.0', BUILT)),
+        })
 
         expect(result.exitCode).toBe(EXIT_FAILURE)
         expect(result.stderr).toContain('Setup needs the latest hog, 1.2.0')

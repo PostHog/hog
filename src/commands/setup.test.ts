@@ -552,39 +552,32 @@ describe('hog setup', () => {
         expect(waited.elapsedMs).toBeLessThanOrEqual((waited.json() as any).next.waitSeconds * 1000)
     })
 
-    test('a person sees how to answer at the terminal, not the instructions for an agent', async () => {
-        const result = await world().run(['setup', 'status'], { person: [] })
-
-        expect(result.stdout).toContain('Next: Run hog setup to say what you want to use PostHog for.')
-        expect(result.stdout).not.toContain("Don't ask the user")
-    })
-
-    test('a person answers at the terminal, and options they pass are not asked again', async () => {
+    test('an agent that asks for text sees each step and the finished lists, with control characters escaped', async () => {
         const machine = world({ '/work/package.json': JSON.stringify({ dependencies: { stripe: '1' } }) })
         machine.token = 'phc_custom\u001b]52;c;aGk=\u0007'
 
-        const result = await machine.run(['setup', '--products', 'product-analytics'], {
-            person: ['Track signups', 'us'],
-        })
+        const picked = await machine.run(['setup', ...ONE_PRODUCT, '-o', 'text'])
+        const loggedIn = await machine.run(['setup', '-o', 'text'])
 
-        expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.stdout).toContain('Done  Picked Product analytics')
-        expect(result.stdout).toContain('Done  Logged in to https://us.posthog.com, project 42')
-        expect(result.stdout).toContain(`Project token: ${escapeControls(machine.token)}`)
-        expect(result.stdout).not.toContain('\u001b')
-        expect(result.stdout).toContain('Next: Run both commands')
+        expect(picked.stdout).toContain('Done  Picked Product analytics')
+        expect(loggedIn.stdout).toContain('Done  Logged in to https://us.posthog.com, project 42')
+        expect(loggedIn.stdout).toContain(`Project token: ${escapeControls(machine.token)}`)
+        expect(loggedIn.stdout).not.toContain('\u001b')
+        expect(loggedIn.stdout).toContain('Next: Run both commands')
 
         await machine.run(['skills', 'read', 'instrument-integration'])
         await machine.run(['skills', 'read', 'instrument-integration', '--file', 'references/COMMANDMENTS.md'])
-        const notReviewed = await machine.run(['setup'], { person: ['no'] })
+        const notReviewed = await machine.run(['setup', '-o', 'text'])
         expect(notReviewed.stdout).toContain('Next: Read the rules again')
 
         machine.events.push(START + 60_000)
-        const finished = await machine.run(['setup', '--reviewed'], { person: [] })
+        const finished = await machine.run(['setup', '--reviewed', '-o', 'text'])
 
         expect(finished.exitCode).toBe(EXIT_SUCCESS)
         expect(finished.stdout).toContain('PostHog is set up')
-        expect(finished.stdout).toContain("Connect PostHog's MCP server to your agent with hog mcp add --agent <name>")
+        expect(finished.stdout).toContain(
+            "Connect PostHog's MCP server to your agent with hog mcp add --agent claude-code"
+        )
         // Telemetry is off here, so PostHog gets neither the scan nor the kinds setup found, and the
         // links go to the new-source page.
         expect(finished.stdout).toContain(

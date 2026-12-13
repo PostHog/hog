@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { unzipSync } from 'fflate'
 import { z } from 'zod'
 
 import type {
@@ -13,7 +14,7 @@ import type { Background } from '@/brand/draw'
 import type { WorkloadProvider } from '@/ci/providers/registry'
 import { parseJson, parseJsonOrUndefined } from '@/core/json'
 import type { Prompts } from '@/core/prompts'
-import type { Env, Runtime, Secrets } from '@/core/runtime'
+import { zipEntryPath, type Env, type Runtime, type Secrets } from '@/core/runtime'
 import type { StatusReport } from '@/core/status'
 
 import { run } from './cli'
@@ -39,6 +40,7 @@ export interface FakeRuntimeOptions {
     // What the terminal says its background is. Defaults to not saying.
     background?: Background
     columns?: number
+    rows?: number
     cwd?: string
     files?: Record<string, string>
     stdin?: string
@@ -66,6 +68,9 @@ export interface FakeRuntimeOptions {
     apiTools?: ApiToolLibrary | ((options: ApiToolLibraryOptions) => ApiToolLibrary | Promise<ApiToolLibrary>)
     // Builds the skills library `hog skills read` loads. Without it, loading the skills fails the test.
     skills?: (options: SkillsLibraryOptions) => SkillsLibrary
+    // Answers `importModule`, such as a fake Wizard bundle for the path hog unpacked it to. Without it,
+    // importing a module fails the test.
+    modules?: (path: string) => unknown
     // Items already in the keychain, by name.
     keychain?: Record<string, string>
     // Replaces the keychain, to fake one that is slow, unavailable or denied.
@@ -83,6 +88,7 @@ export interface FakeRuntime extends Runtime {
     statuses: StatusReport[]
     tls: { verify: boolean }
     keychain: Record<string, string>
+    endProcess: { requested: boolean }
 }
 
 function fakePrompts(answers: string[]): Prompts {
@@ -182,6 +188,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     const files = { ...options.files }
     const opened: string[] = []
     const statuses: StatusReport[] = []
+    const endProcess = { requested: false }
     const tls = { verify: true }
     const keychain = { ...options.keychain }
     const commands: string[][] = []
@@ -209,6 +216,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         stdoutHasColors: options.stdoutIsTTY ?? false,
         stdoutColorDepth: options.colorDepth ?? (options.stdoutIsTTY ? 24 : 1),
         stdoutColumns: options.columns,
+        stdoutRows: options.rows,
         terminalBackground: async () => options.background,
         writeStdout: (text) => {
             stdout += text
@@ -326,6 +334,31 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         removeFile: async (path) => {
             delete files[path]
         },
+        removeFolder: async (folder) => {
+            for (const path of Object.keys(files).filter((file) => file.startsWith(`${folder}/`))) {
+                delete files[path]
+            }
+        },
+        unpackZip: async (archive, folder) => {
+            const unpacked = Object.entries(unzipSync(archive))
+                .filter(([name]) => !name.endsWith('/'))
+                .map(([name, bytes]) => [zipEntryPath(folder, name), new TextDecoder().decode(bytes)] as const)
+            for (const path of Object.keys(files).filter((file) => file.startsWith(`${folder}/`))) {
+                delete files[path]
+            }
+            for (const [path, contents] of unpacked) {
+                files[path] = contents
+            }
+        },
+        importModule: async (path) => {
+            if (!options.modules) {
+                throw new Error(`This test imports ${path} without passing modules`)
+            }
+            return options.modules(path)
+        },
+        endProcessWhenDone: () => {
+            endProcess.requested = true
+        },
         readStdin: async () => options.stdin ?? '',
         openUrl: async (url) => {
             opened.push(url)
@@ -360,6 +393,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         statuses,
         tls,
         keychain,
+        endProcess,
     }
     if (options.secrets) {
         runtime.secrets = options.secrets(runtime)
@@ -388,6 +422,7 @@ export interface HogRun {
     elapsedMs: number
     tls: { verify: boolean }
     keychain: Record<string, string>
+    endProcess: { requested: boolean }
     json(): unknown
     json<S extends z.ZodType>(schema: S): z.output<S>
     error(): ErrorOutput
@@ -433,6 +468,7 @@ export async function runHog(argv: string[], options: FakeRuntimeOptions = {}): 
         elapsedMs: runtime.now() - start,
         tls: runtime.tls,
         keychain: runtime.keychain,
+        endProcess: runtime.endProcess,
         json: jsonReader(() => runtime.stdout()),
         error: () => readJson(runtime.stderr(), ErrorOutputSchema).error,
     }
