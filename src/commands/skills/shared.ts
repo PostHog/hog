@@ -16,6 +16,7 @@ export const SKILL_FOLDERS: Readonly<Record<KnownAgent, string>> = {
     augment: '.augment/skills',
     antigravity: '.agents/skills',
     'github-copilot': '.agents/skills',
+    grok: '.grok/skills',
 }
 
 export const SHARED_SKILL_FOLDER = '.agents/skills'
