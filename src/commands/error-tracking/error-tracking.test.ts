@@ -12,7 +12,7 @@ import {
     writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, normalize, resolve } from 'node:path'
 import { z } from 'zod'
 
 import * as providers from '@/ci/providers/registry'
@@ -192,7 +192,7 @@ describe('hog error-tracking upload', () => {
             meta: null,
             symbolSets: [
                 {
-                    path: 'build/mapping.txt',
+                    path: normalize('build/mapping.txt'),
                     kind: 'proguard',
                     chunkId,
                     contentHash: contentHash(
@@ -231,8 +231,10 @@ describe('hog error-tracking upload', () => {
 
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             const output = result.json(UploadOutput)
-            expect(output.symbolSets.map((set) => set.path)).toEqual(['dist/a.js', 'dist/b.js'])
-            expect(output.skipped).toEqual([{ path: 'dist/no-map.js', reason: 'hog found no sourcemap for it' }])
+            expect(output.symbolSets.map((set) => set.path)).toEqual([normalize('dist/a.js'), normalize('dist/b.js')])
+            expect(output.skipped).toEqual([
+                { path: normalize('dist/no-map.js'), reason: 'hog found no sourcemap for it' },
+            ])
         }
     )
 
@@ -270,8 +272,8 @@ describe('hog error-tracking upload', () => {
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json()).toMatchObject({
             dryRun: true,
-            injected: [{ path: 'dist/a.js', action: 'injected' }],
-            symbolSets: [{ path: 'dist/a.js', kind: 'js', status: 'planned' }],
+            injected: [{ path: normalize('dist/a.js'), action: 'injected' }],
+            symbolSets: [{ path: normalize('dist/a.js'), kind: 'js', status: 'planned' }],
         })
         expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(bundle)
         expect(readFileSync(join(folder, 'dist/a.js.map'), 'utf8')).toBe(map)
@@ -356,7 +358,7 @@ describe('hog error-tracking upload', () => {
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json(UploadOutput).skipped).toEqual([
-            { path: expect.stringMatching(/dist\/a\.js$/), reason: expect.stringContaining(reason) },
+            { path: expect.stringMatching(/dist[/\\]a\.js$/), reason: expect.stringContaining(reason) },
         ])
         expect(readFileSync(join(folder, untouched), 'utf8')).toBe(before)
     })
@@ -426,7 +428,7 @@ describe('hog error-tracking upload', () => {
             })
 
             expect(result.json(UploadOutput).skipped).toEqual([
-                { path: 'dist/a.js', reason: 'its sourcemap is outside the selected paths' },
+                { path: normalize('dist/a.js'), reason: 'its sourcemap is outside the selected paths' },
             ])
             expect(readFileSync(join(folder, 'maps/a.js.map'), 'utf8')).toBe(MAP)
             expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(bundle)
@@ -463,7 +465,7 @@ describe('hog error-tracking upload', () => {
         })
 
         expect(result.json()).toMatchObject({
-            deletedMaps: ['dist/app.js.map', 'dist/kept.css.map'],
+            deletedMaps: [normalize('dist/app.js.map'), normalize('dist/kept.css.map')],
             warnings: [
                 expect.stringContaining("broken.css: its sourcemap reference can't be read"),
                 expect.stringContaining('resolves outside the selected paths'),
@@ -530,7 +532,7 @@ describe('hog error-tracking upload', () => {
         })
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json(UploadOutput).symbolSets).toEqual([
-            expect.objectContaining({ path: composed, kind: 'hermes' }),
+            expect.objectContaining({ path: normalize(composed), kind: 'hermes' }),
         ])
     })
 
@@ -563,7 +565,7 @@ describe('hog error-tracking upload', () => {
         expect(dryRun.exitCode).toBe(EXIT_SUCCESS)
         expect(dryRun.json(UploadOutput)).toMatchObject({
             symbolSets: [],
-            skipped: [{ path: composed, reason: expect.stringContaining('no chunk ID') }],
+            skipped: [{ path: normalize(composed), reason: expect.stringContaining('no chunk ID') }],
             warnings: expect.arrayContaining([NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING]),
         })
         expect([...cloned.requests, ...dryRun.requests]).toEqual([])
@@ -591,14 +593,14 @@ describe('hog error-tracking upload', () => {
             readFileSync(join(NATIVE, 'linux/checkout-no-debug')),
             [],
             EXIT_FAILURE,
-            'bin/native: ',
+            `${normalize('bin/native')}: `,
         ],
         [
             'a file that does not parse is skipped',
             TRUNCATED_ELF,
             [],
             EXIT_FAILURE,
-            "bin/native: hog couldn't parse it: ",
+            `${normalize('bin/native')}: hog couldn't parse it: `,
         ],
     ])('upload: %s', async (_name, binary, paths, exitCode, expected) => {
         const folder = project({ 'mapping.txt': SMALL_MAPPING })
@@ -663,13 +665,13 @@ describe('hog error-tracking upload', () => {
         if (linkOutside) {
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             expect(result.json(UploadOutput).symbolSets).toEqual([
-                expect.objectContaining({ path: 'apple/Shop.app.dSYM', status: 'planned' }),
+                expect.objectContaining({ path: normalize('apple/Shop.app.dSYM'), status: 'planned' }),
             ])
         } else {
             expect(result.exitCode).toBe(EXIT_FAILURE)
             expect(result.error()).toMatchObject({
                 code: 'no_debug_symbols',
-                message: expect.stringContaining('apple/Shop.app.dSYM: '),
+                message: expect.stringContaining(`${normalize('apple/Shop.app.dSYM')}: `),
             })
         }
     })
@@ -679,10 +681,11 @@ describe('hog error-tracking upload', () => {
         const sources = '/tmp/hog-parity-native'
         rmSync(sources, { recursive: true, force: true })
         cpSync(join(NATIVE, '../src'), sources, { recursive: true })
+        mkdirSync(join(sources, 'bin'))
         cpSync(join(NATIVE, 'linux/checkout'), join(sources, 'bin/checkout'))
         // posthog.json sources must stay inside the project, so the project is the source folder and
         // the link points back at it. Discovery doesn't follow linked folders, so the link is no loop.
-        symlinkSync(sources, join(sources, 'linked'))
+        symlinkSync(sources, join(sources, 'linked'), 'dir')
         const plan = async (ignore: string[], linked = false): Promise<string> => {
             writeFileSync(
                 join(sources, 'posthog.json'),
@@ -737,9 +740,10 @@ describe('hog error-tracking upload', () => {
     })
 
     test('--source-root without a readable source inside it warns and uploads the binary without sources', async () => {
-        const sources = '/tmp/hog-parity-native'
+        // On Windows, hog-worker reads the DWARF's drive-less source paths on the drive the tests run from.
+        const sources = resolve('/tmp/hog-parity-native')
         // A string comparison would count the sources as inside this sibling, whose name is a prefix of theirs.
-        const sourceRoot = '/tmp/hog-parity-nat'
+        const sourceRoot = resolve('/tmp/hog-parity-nat')
         rmSync(sources, { recursive: true, force: true })
         cpSync(join(NATIVE, '../src'), sources, { recursive: true })
         mkdirSync(sourceRoot, { recursive: true })
@@ -1098,22 +1102,26 @@ describe('hog error-tracking upload', () => {
         expect(result.error()).toMatchObject({ code: 'invalid_symbol_set', message: expect.stringContaining(message) })
     })
 
-    test('extract escapes control characters in the file names it prints', async () => {
-        const archive = writeZip({ 'evil\u001b]52;c;cGF5\u0007': 'dwarf' })
-        const folder = project({})
-        writeFileSync(join(folder, 'Shop.dSYM'), writeSymbolData(SymbolDataType.AppleDsym, archive))
+    // Windows file names can't hold control characters, so extract can't write this one there.
+    test.skipIf(process.platform === 'win32')(
+        'extract escapes control characters in the file names it prints',
+        async () => {
+            const archive = writeZip({ 'evil\u001b]52;c;cGF5\u0007': 'dwarf' })
+            const folder = project({})
+            writeFileSync(join(folder, 'Shop.dSYM'), writeSymbolData(SymbolDataType.AppleDsym, archive))
 
-        const result = await runHog(['et', 'extract', 'Shop.dSYM'], {
-            env: { NO_COLOR: '1' },
-            stdoutIsTTY: true,
-            cwd: folder,
-            useDisk: true,
-        })
+            const result = await runHog(['et', 'extract', 'Shop.dSYM'], {
+                env: { NO_COLOR: '1' },
+                stdoutIsTTY: true,
+                cwd: folder,
+                useDisk: true,
+            })
 
-        expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.stdout).not.toContain('\u001b')
-        expect(result.stdout).toContain('evil\\x1b]52;c;cGF5\\x07')
-    })
+            expect(result.exitCode).toBe(EXIT_SUCCESS)
+            expect(result.stdout).not.toContain('\u001b')
+            expect(result.stdout).toContain('evil\\x1b]52;c;cGF5\\x07')
+        }
+    )
 
     test.each([
         ['unterminated markup', '<!DOCTYPE plist'],

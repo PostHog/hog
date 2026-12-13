@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { HogError } from '@/core/errors'
-import { fakeRuntime } from '@/testing'
+import { fakeRuntime, HOG_FOLDER } from '@/testing'
 
 import { withFileLock } from './file-lock'
 
@@ -39,7 +39,7 @@ describe('withFileLock', () => {
         expect(error).toMatchObject({
             code: 'lock_unwritable',
             message: expect.stringContaining('EROFS: read-only file system'),
-            hint: expect.stringContaining('/home/test/.config/hog'),
+            hint: expect.stringContaining(HOG_FOLDER),
             details: { errno: 'EROFS' },
         })
         expect(worked).toBe(false)

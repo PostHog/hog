@@ -185,9 +185,15 @@ export function hostPath(path: string): string {
     return ON_WINDOWS ? win32.resolve(path) : path
 }
 
-// The key a path has in the fake file system: the POSIX form a test writes. On Windows, a path on
-// the drive the tests run from loses its drive, and every separator becomes a slash.
-function fakeKey(path: string): string {
+// hog's own folder on the fake Linux machine, as hog reports it: joined with POSIX rules under the home
+// folder, which is native on Windows.
+export const HOG_FOLDER = `${hostPath('/home/test')}/.config/hog`
+
+// The POSIX form a test writes for a path hog reports, which is also its key in the fake file system.
+// On Windows, a path on the drive the tests run from loses its drive, and every separator becomes a
+// slash. hog's own folder on a fake Linux machine is joined with POSIX rules under a native home, as
+// D:\home\test/.config/hog, and this gives /home/test/.config/hog for it too.
+export function fakePath(path: string): string {
     if (!ON_WINDOWS) {
         return path
     }
@@ -197,14 +203,14 @@ function fakeKey(path: string): string {
 }
 
 function folderPrefix(folder: string): string {
-    return `${fakeKey(folder).replace(/\/$/, '')}/`
+    return `${fakePath(folder).replace(/\/$/, '')}/`
 }
 
 export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     let stdout = ''
     let stderr = ''
     const requests: FakeRuntime['requests'] = []
-    const files = Object.fromEntries(Object.entries(options.files ?? {}).map(([path, text]) => [fakeKey(path), text]))
+    const files = Object.fromEntries(Object.entries(options.files ?? {}).map(([path, text]) => [fakePath(path), text]))
     const opened: string[] = []
     const statuses: StatusReport[] = []
     const tls = { verify: true }
@@ -226,7 +232,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         },
         replaceExecutables: async (replaced) => {
             for (const { path, contents } of replaced) {
-                executables[fakeKey(path)] = contents
+                executables[fakePath(path)] = contents
             }
         },
         stdinIsTTY: options.stdinIsTTY ?? options.stdoutIsTTY ?? false,
@@ -275,12 +281,12 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         exists: async (path) =>
             options.useDisk
                 ? existsSync(path)
-                : fakeKey(path) in files || Object.keys(files).some((file) => file.startsWith(folderPrefix(path))),
+                : fakePath(path) in files || Object.keys(files).some((file) => file.startsWith(folderPrefix(path))),
         readFile: async (path) => {
             if (options.useDisk) {
                 return readFileSync(path, 'utf8')
             }
-            const contents = files[fakeKey(path)]
+            const contents = files[fakePath(path)]
             if (contents === undefined) {
                 throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: 'ENOENT' })
             }
@@ -295,7 +301,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
                 const stats = statSync(path, { throwIfNoEntry: false })
                 return stats?.isFile() ? stats.size : undefined
             }
-            const contents = files[fakeKey(path)]
+            const contents = files[fakePath(path)]
             return contents === undefined ? undefined : Buffer.byteLength(contents, 'utf8')
         },
         listFiles: async (folder) => {
@@ -326,25 +332,27 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
                 .sort()
         },
         writeFile: async (path, contents) => {
-            files[fakeKey(path)] = contents
+            files[fakePath(path)] = contents
         },
         realPath: async (path) => {
-            const resolved = fakeKey(resolve(path))
+            const resolved = fakePath(resolve(path))
             const link = Object.keys(options.links ?? {}).find(
-                (from) => resolved === fakeKey(from) || resolved.startsWith(folderPrefix(from))
+                (from) => resolved === fakePath(from) || resolved.startsWith(folderPrefix(from))
             )
-            return hostPath(
-                link === undefined ? resolved : `${options.links?.[link]}${resolved.slice(fakeKey(link).length)}`
-            )
+            const real =
+                link === undefined ? resolved : `${options.links?.[link]}${resolved.slice(fakePath(link).length)}`
+            // A path in POSIX form stays in that form, as the fake Linux machine's own hog binary does, so
+            // code that splits it with POSIX rules still finds its folder.
+            return path.startsWith('/') ? real : hostPath(real)
         },
         replaceFile: async (path, contents) => {
-            files[fakeKey(path)] = contents
+            files[fakePath(path)] = contents
         },
         writePrivateFile: async (path, contents) => {
-            files[fakeKey(path)] = contents
+            files[fakePath(path)] = contents
         },
         createFile: async (path, contents) => {
-            const key = fakeKey(path)
+            const key = fakePath(path)
             if (key in files) {
                 return false
             }
@@ -352,7 +360,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
             return true
         },
         removeFile: async (path) => {
-            delete files[fakeKey(path)]
+            delete files[fakePath(path)]
         },
         readStdin: async () => options.stdin ?? '',
         openUrl: async (url) => {
