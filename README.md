@@ -292,7 +292,7 @@ It saves them in `~/.posthog/skills/` (`HOG_HOME` moves the folder), and serves 
 - Agents get the names only, grouped by kind, as `{ learning: [...], implementation: [...] }`. `hog skills search` returns descriptions.
 - The output starts with the result, then the folders written, then any notes.
 - They go in the closest git repository, or in the working folder outside of one. The output names which.
-- Claude Code reads `.claude/skills/<id>/` and Augment reads `.augment/skills/<id>/`. Every other agent reads `.agents/skills/<id>/`, as in the agent table of [`npx skills add`](https://skills.sh).
+- Claude Code reads `.claude/skills/<id>/`, Augment reads `.augment/skills/<id>/` and Grok Build reads `.grok/skills/<id>/`. Every other agent reads `.agents/skills/<id>/`, as in the agent table of [`npx skills add`](https://skills.sh).
 - The folder follows the agent running the command. `--agent <name>` overrides it and can repeat. With no agent, the skills go in `.agents/skills/`.
 - A skill that is already installed stays as it is, unless you pass `--force`.
 - Agents get `{ root, rootKind, agentSource, skills: [{ name, agent, path, status }], assets }`, where `status` is `installed` or `already_installed`.

@@ -11,12 +11,14 @@ export const KNOWN_AGENTS = [
     'augment',
     'antigravity',
     'github-copilot',
+    'grok',
 ] as const
 
 export type KnownAgent = (typeof KNOWN_AGENTS)[number]
 
 // Env vars that coding agents set for the commands they run, checked in order.
-// Sources: the env vars @vercel/detect-agent and the Gauge CLI check. CURSOR_TRACE_ID and
+// Sources: the env vars @vercel/detect-agent and the Gauge CLI check, and GROK_AGENT=1, which Grok Build
+// sets on every command it runs. CURSOR_TRACE_ID and
 // REPL_ID are left out on purpose, because people also see them in Cursor's and Replit's
 // own terminals.
 const AGENT_ENV_MARKERS: ReadonlyArray<readonly [envVar: string, agent: KnownAgent]> = [
@@ -34,6 +36,7 @@ const AGENT_ENV_MARKERS: ReadonlyArray<readonly [envVar: string, agent: KnownAge
     ['ANTIGRAVITY_AGENT', 'antigravity'],
     ['COPILOT_MODEL', 'github-copilot'],
     ['COPILOT_ALLOW_ALL', 'github-copilot'],
+    ['GROK_AGENT', 'grok'],
 ]
 
 const TRUE_VALUES = new Set(['1', 'true', 'yes'])
