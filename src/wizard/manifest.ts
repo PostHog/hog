@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { HogError } from '@/core/errors'
 import { parseJson, parseJsonOrUndefined } from '@/core/json'
+import { escapeControls } from '@/core/output'
 import type { Runtime } from '@/core/runtime'
 import { ArtifactSchema, VersionText } from '@/updates/manifest'
 
@@ -32,8 +33,18 @@ const WizardManifestSchema = z.object({
 
 export type WizardManifest = z.infer<typeof WizardManifestSchema>
 
+// The archive's SHA-256 comes from the manifest, so both must come over HTTPS, as `hog upgrade` requires
+// for its own downloads.
 function releasesUrl(runtime: Pick<Runtime, 'env'>): string {
-    return (runtime.env.HOG_WIZARD_RELEASES_URL ?? WIZARD_RELEASES_URL).replace(/\/+$/, '')
+    const url = (runtime.env.HOG_WIZARD_RELEASES_URL ?? WIZARD_RELEASES_URL).replace(/\/+$/, '')
+    if (URL.parse(url)?.protocol !== 'https:') {
+        throw new HogError(
+            'untrusted_wizard_url',
+            `HOG_WIZARD_RELEASES_URL is ${escapeControls(url)}, and hog downloads the Wizard only over HTTPS.`,
+            'Set HOG_WIZARD_RELEASES_URL to an https:// address, or unset it.'
+        )
+    }
+    return url
 }
 
 export function manifestUrl(runtime: Pick<Runtime, 'env'>): string {
@@ -56,16 +67,18 @@ export function readWizardManifest(text: string): WizardManifest | undefined {
 export async function fetchWizardManifest(
     runtime: Pick<Runtime, 'env' | 'fetch'>
 ): Promise<WizardManifest | undefined> {
-    let response: Response
+    const url = manifestUrl(runtime)
+    let text: string
     try {
-        response = await runtime.fetch(manifestUrl(runtime), { timeoutMs: 10_000, skipRateLimit: true })
+        const response = await runtime.fetch(url, { timeoutMs: 10_000, skipRateLimit: true })
+        if (!response.ok) {
+            return undefined
+        }
+        text = await response.text()
     } catch {
         return undefined
     }
-    if (!response.ok) {
-        return undefined
-    }
-    return parseJson(await response.text(), WizardManifestSchema, {
+    return parseJson(text, WizardManifestSchema, {
         code: 'invalid_wizard_manifest',
         hint: "The Wizard's release manifest is broken. Run the command again in a few minutes.",
     })
