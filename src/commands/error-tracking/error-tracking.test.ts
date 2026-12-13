@@ -1435,3 +1435,122 @@ describe('hog error-tracking upload', () => {
         expect(deriveBaseName(reference, platform)).toBe(expected)
     })
 })
+
+describe('hog error-tracking process on a build folder reached another way', () => {
+    const DEBUG_ID = '11111111-2222-4333-8444-555555555555'
+    const BUILD = {
+        'dist/a.js': `a();\n//# debugId=${DEBUG_ID}\n//# sourceMappingURL=a.js.map\n`,
+        'dist/a.js.map': JSON.stringify({
+            version: 3,
+            sources: ['a.ts'],
+            names: [],
+            mappings: 'AAAA',
+            debugId: DEBUG_ID,
+        }),
+    }
+    const STORAGE = 'https://storage.example.com/symbolsets/a'
+
+    function acceptEveryUpload(url: string): { status: number; body: unknown } {
+        if (url.endsWith('/bulk_check_upload')) {
+            return { status: 200, body: { chunk_ids_to_upload: [DEBUG_ID] } }
+        }
+        if (url.endsWith('/bulk_start_upload')) {
+            return {
+                status: 200,
+                body: { id_map: { [DEBUG_ID]: { presigned_put_url: STORAGE, symbol_set_id: 'set-1' } } },
+            }
+        }
+        if (url === STORAGE) {
+            return { status: 200, body: '' }
+        }
+        if (url.endsWith('/bulk_finish_upload')) {
+            return { status: 200, body: {} }
+        }
+        return { status: 404, body: { detail: 'Not found.' } }
+    }
+
+    function processBuild(cwd: string, path: string): Promise<HogRun> {
+        return runHog(['et', 'process', path, '--delete-after'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd,
+            useDisk: true,
+            respond: acceptEveryUpload,
+        })
+    }
+
+    // What reached PostHog and object storage. The paths hog reports depend on the route, so they are left out.
+    function uploaded(result: HogRun): unknown {
+        return {
+            symbolSets: result
+                .json(UploadOutput)
+                .symbolSets.map(({ chunkId, contentHash, status }) => ({ chunkId, contentHash, status })),
+            deletedMaps: result.json(z.looseObject({ deletedMaps: z.array(z.string()) })).deletedMaps.length,
+            checked: result.requests.find((request) => request.url.endsWith('/bulk_check_upload'))?.body,
+            stored: result.requests.filter((request) => request.url === STORAGE).map((request) => request.body),
+        }
+    }
+
+    // The same build processed through its plain path, which every other route must match.
+    async function expectSameUpload(folder: string, run: () => Promise<HogRun>): Promise<void> {
+        const plainFolder = project(BUILD)
+        const plain = await processBuild(plainFolder, 'dist')
+        expect(plain.exitCode).toBe(EXIT_SUCCESS)
+        expect(uploaded(plain)).toMatchObject({
+            symbolSets: [{ chunkId: DEBUG_ID, status: 'uploaded' }],
+            deletedMaps: 1,
+            checked: { symbol_sets: [{ chunk_id: DEBUG_ID }] },
+            stored: [expect.anything()],
+        })
+
+        const result = await run()
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(uploaded(result)).toEqual(uploaded(plain))
+        expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(
+            readFileSync(join(plainFolder, 'dist/a.js'), 'utf8')
+        )
+        expect(existsSync(join(folder, 'dist/a.js.map'))).toBe(false)
+    }
+
+    test('through a symlinked build folder, it uploads and cleans up what the real folder would', async () => {
+        const folder = project(BUILD)
+        const elsewhere = project({})
+        symlinkSync(join(folder, 'dist'), join(elsewhere, 'dist'), 'dir')
+
+        await expectSameUpload(folder, () => processBuild(elsewhere, 'dist'))
+    })
+
+    // Windows shares every fixed drive as an admin share, such as C$, so a test reaches its own
+    // temporary folder over UNC through localhost. A runner without the share fails here, so the
+    // UNC tests never pass without reaching a UNC path.
+    function adminSharePath(path: string): string {
+        const share = `\\\\localhost\\${path[0]}$${path.slice(2)}`
+        if (!existsSync(share)) {
+            throw new Error(`${share} can't be reached. These tests need the drive's admin share.`)
+        }
+        return share
+    }
+
+    describe.if(process.platform === 'win32')('on Windows', () => {
+        test('through a junction to the build folder, it uploads and cleans up what the real folder would', async () => {
+            const folder = project(BUILD)
+            const elsewhere = project({})
+            symlinkSync(join(folder, 'dist'), join(elsewhere, 'dist'), 'junction')
+
+            await expectSameUpload(folder, () => processBuild(elsewhere, 'dist'))
+        })
+
+        test('from a working folder on an admin share, it uploads and cleans up what the drive path would', async () => {
+            const folder = project(BUILD)
+
+            await expectSameUpload(folder, () => processBuild(adminSharePath(folder), 'dist'))
+        })
+
+        test('given a build folder on an admin share, it uploads and cleans up what the drive path would', async () => {
+            const folder = project(BUILD)
+            const elsewhere = project({})
+
+            await expectSameUpload(folder, () => processBuild(elsewhere, adminSharePath(join(folder, 'dist'))))
+        })
+    })
+})
