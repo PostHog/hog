@@ -1,15 +1,18 @@
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { parse } from 'jsonc-parser'
 
-import { run } from '@/cli'
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import type { Env } from '@/core/runtime'
-import { fakeRuntime, runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
+import { runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
+
+import type { McpAgent } from './clients'
 
 const URL = 'https://mcp.posthog.com/mcp'
 const WIZARD_URL = 'https://mcp.posthog.com/mcp?features=flags,insights'
 const FOREIGN_URL = 'https://mcp.example.com/mcp'
 const HOME = '/home/test'
+const APP_DATA = `${HOME}/AppData/Roaming`
+const AGENT_QUESTION = 'Which agent do you want to connect to PostHog?'
 const REPOSITORY = { '/work/.git/HEAD': 'ref: refs/heads/main\n' }
 const OTHER = { command: 'other-server' }
 
@@ -491,20 +494,44 @@ describe('hog mcp add', () => {
         expect(json(result.files[path])).toEqual({ mcpServers: { posthog: { url: URL } } })
     })
 
-    test.each<[NodeJS.Platform, boolean, boolean]>([
-        ['linux', false, true],
-        ['win32', true, false],
-        ['darwin', true, true],
-    ])('the picker offers agents supported on %s', async (platform, offersClaudeDesktop, offersZed) => {
-        const runtime = fakeRuntime({ platform, stdoutIsTTY: true, answers: ['cursor'] })
-        const picker = spyOn(runtime.prompts, 'select')
+    test('a person in a terminal who passes --raw is not asked which agent to connect', async () => {
+        const result = await mcp(['--raw'], { NO_COLOR: '1' }, { stdoutIsTTY: true, answers: ['cursor'] })
 
-        await run(['mcp', 'add'], runtime)
-
-        const choices = picker.mock.calls[0]?.[1].map(({ value }) => value)
-        expect(choices?.includes('claude-desktop')).toBe(offersClaudeDesktop)
-        expect(choices?.includes('zed')).toBe(offersZed)
+        expect(result.exitCode).toBe(EXIT_USAGE)
+        expect(result.stderr).toStartWith("Error: No agent is running hog, so hog doesn't know which agent")
+        expect(result.asked).toEqual([])
+        expect(result.files).toEqual(REPOSITORY)
     })
+
+    test.each<[NodeJS.Platform, McpAgent, string, McpAgent[]]>([
+        [
+            'linux',
+            'zed',
+            `${HOME}/.config/zed/settings.json`,
+            ['claude-code', 'cursor', 'codex', 'vscode', 'zed', 'opencode'],
+        ],
+        [
+            'win32',
+            'claude-desktop',
+            `${APP_DATA}/Claude/claude_desktop_config.json`,
+            ['claude-code', 'cursor', 'codex', 'vscode', 'opencode', 'claude-desktop'],
+        ],
+        [
+            'darwin',
+            'claude-desktop',
+            `${HOME}/Library/Application Support/Claude/claude_desktop_config.json`,
+            ['claude-code', 'cursor', 'codex', 'vscode', 'zed', 'opencode', 'claude-desktop'],
+        ],
+    ])(
+        'on %s the picker offers only the agents hog serves there, and %s gets its entry',
+        async (platform, picked, path, offered) => {
+            const result = await mcp([], { APPDATA: APP_DATA }, { platform, stdoutIsTTY: true, answers: [picked] })
+
+            expect(result.exitCode).toBe(EXIT_SUCCESS)
+            expect(result.asked).toEqual([{ question: AGENT_QUESTION, choices: offered }])
+            expect(result.files).toEqual({ ...REPOSITORY, [path]: expect.stringContaining(URL) })
+        }
+    )
 
     test('a person is told how the agent logs in, and the detected agent is used', async () => {
         const result = await mcp(['-o', 'text'], { CLAUDECODE: '1', NO_COLOR: '1' })
