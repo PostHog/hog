@@ -104,7 +104,7 @@ async function setupWithWizard(
         throw new HogError(
             'wizard_one_product',
             'The Wizard sets up one product at a time.',
-            `Run \`hog setup <id>\` for each one, or ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup ${products.join(',')}\` in this folder.`,
+            `Ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup ${products.join(',')}\` in this folder. It sets up every product, including ones the Wizard doesn't cover.`,
             EXIT_USAGE
         )
     }
