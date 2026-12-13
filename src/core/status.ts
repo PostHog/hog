@@ -114,6 +114,11 @@ export class TerminalStatus {
                 choices: readonly Choice<Value>[],
                 options?: { help?: string }
             ) => ask('question', message, () => prompts.select(message, choices, options)),
+            multiselect: <Value extends string>(
+                message: string,
+                choices: readonly Choice<Value>[],
+                options?: { help?: string }
+            ) => ask('question', message, () => prompts.multiselect(message, choices, options)),
             text: (message: string, options?: { initialValue?: string; validate?: Validate; help?: string }) =>
                 ask('question', message, () => prompts.text(message, options)),
             password: (message: string, options?: { validate?: Validate }) =>

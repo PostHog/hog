@@ -300,6 +300,8 @@ It saves them in `~/.posthog/skills/` (`HOG_HOME` moves the folder), and serves 
 ## MCP server
 
 `hog mcp add` adds PostHog's MCP server to your agent's settings, in the same file and format as the Wizard, so either tool sees what the other added.
+Run `hog mcp add` in an interactive terminal to choose an agent. When a supported agent runs the command, hog connects that agent automatically.
+In a script, pass the agent explicitly, for example `hog mcp add --agent cursor`. Repeat `--agent` to connect several agents.
 
 | Agent          | `--agent`        | File                                                                                                             |
 | -------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -313,7 +315,6 @@ It saves them in `~/.posthog/skills/` (`HOG_HOME` moves the folder), and serves 
 
 - The entry is the server URL, `https://mcp.posthog.com/mcp`, and never a key. The agent logs in to PostHog with OAuth the first time it connects.
 - The server serves PostHog Cloud, so a self-hosted host stops the command.
-- The agent running hog gets the server. `--agent <name>` overrides it and can repeat.
 - Other servers and comments in the file are kept. An agent that already has a `posthog` entry for PostHog's MCP server keeps it, unless you pass `--force`. For Claude Code, such an entry `claude mcp add` put in `~/.claude.json` counts too.
 - A `posthog` entry that connects to another server stops the command with `mcp_foreign_server`, and hog writes nothing. `--force` replaces it.
 - Agents get `{ added: [{ agent, path, status }] }`, where `status` is `added`, `replaced` or `already_added`.
@@ -351,6 +352,7 @@ hog reads only the `HOG_` names. posthog-cli's `POSTHOG_CLI_` variables, `POSTHO
 - At a terminal, `hog feedback` alone asks for the message. Agents pass it as an argument, or `-` to read stdin.
 - It sends the event `cli feedback submitted` to the project telemetry goes to, with the same `feedback_` properties as the MCP server's `agent-feedback` tool.
 - Feedback goes out with telemetry off too, because you asked hog to send it. Then it carries no PostHog user, organization or install ID.
+- When PostHog asks for the feedback again, hog resends it once. When PostHog doesn't accept it, the command fails with `feedback_refused`, and sending it again won't help.
 - `--dry-run` shows the summary and type without sending anything.
 - Every error hog prints ends with a `hog feedback` command for it, like `hog feedback --area "hog query run" "<what happened>"`.
 
@@ -421,9 +423,10 @@ posthog-cli rewrites `posthog.json` with only `languages` when it pulls, so it d
 - a `.js`, `.mjs` or `.cjs` file is a JavaScript bundle when its sourcemap exists, through its `sourceMappingURL` comment or a `.map` file next to it
 - a `.bundle` or `.jsbundle` file is a React Native bundle when its sourcemap exists
 - a `.map` file is a Hermes map when it has `x_hermes_function_offsets`, which only the Hermes compiler writes
+- a `.map` file with a `debugId` uploads on its own, under that ID, when a program `bun build --compile` wrote sits next to it under the same name without `.map` (`app` or `app.exe` beside `app.map`), and no bundle in the selected paths references the map. `bun build --compile --sourcemap` writes such a map, and hog skips the executable. hog knows the program by the section Bun stores the app in. A map beside any other file stays skipped, and an ELF or Mach-O file there uploads as a native file. A path that names the program itself uploads the map beside it the same way. `--delete-after` keeps such a map when it is too large to upload, because it can be the only copy. A program built from several entry points also writes a map for each other entry point, such as `worker.js.map`. hog can't tell those maps from a leftover one, so it uploads none of them and lists each one it skips
 - a `.txt` file is a ProGuard or R8 mapping when its content parses as one
 - a `.dSYM` folder is an Apple debug symbol bundle, and hog uploads each architecture in it separately
-- any other file is an ELF or Mach-O binary when its first bytes say so. hog uploads it when it has debug info and a build ID or UUID, and lists why it skipped the others
+- any other file is an ELF or Mach-O binary when its first bytes say so. hog uploads it when it has debug info and a build ID or UUID, and lists why it skipped the others. hog never uploads a program `bun build --compile` wrote: it uploads the map beside it, or says to build with `--sourcemap` when there is none
 - a `.jvmbundle` file is a JVM source bundle that `hog error-tracking bundle` wrote
 
 Without paths, the commands read `errorTracking.sources` from `posthog.json`, where `ignore` globs skip files. Each folder there must be inside the project. Pass a folder outside it on the command line.
@@ -432,6 +435,8 @@ When you pass JavaScript file paths, hog skips a readable bundle if it has neith
 An unreadable bundle or an unresolved sourcemap reference fails the command. An upload also fails if none of the paths contain an artifact to upload.
 `--kind` skips detection.
 hog skips a bundle whose sourcemap is outside the selected paths and never opens that map, so it never reads, rewrites, uploads or deletes a file elsewhere.
+On Windows, hog follows a sourcemap reference, or a link on the way to the map, to a network share or device only when the bundle is on that same share, and lists a bundle whose map it doesn't follow as skipped.
+`inject` and `process` leave a Bun bundle whose first line is `// @bun @bun-cjs` or carries `@bytecode` as it is, because Bun stops running it when code goes above that line. It uploads under the debug ID Bun wrote, which posthog-node reads from the file. Bun gives the same code the same debug ID in every release, so in symbol-set mode such a bundle uploads without a release. `upload` warns when a `// @bun` bundle keeps its map beside it without `--delete-after`, because Bun applies that map when the bundle runs.
 
 JavaScript releases work in two modes, as in posthog-cli:
 

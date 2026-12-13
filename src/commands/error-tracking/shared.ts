@@ -4,7 +4,7 @@ import type { OptionSpec } from '@/core/command'
 import { ARTIFACT_KINDS, type ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
-import type { Output, Report } from '@/core/output'
+import { escapeControls, type Output, type Report } from '@/core/output'
 import { plural } from '@/core/text'
 import type { UploadReport } from '@/error-tracking/run'
 import type { ErrorTrackingOptions, InjectedReport } from '@/error-tracking/session'
@@ -241,8 +241,15 @@ export function releaseLines(out: Output, release: UploadReport['release']): str
     return release ? [`Release ${out.style(`${release.name}@${release.version}`, 'bold')}`] : []
 }
 
+// A file name from the build can hold terminal escape sequences, which would rewrite the terminal,
+// and newlines, which would start a forged line of output, so a printed line escapes both.
+export function escapeLine(text: string): string {
+    return escapeControls(text).replaceAll('\n', '\\n')
+}
+
+// Skip reasons and warnings carry file names from the build.
 export function warningLines(report: Pick<UploadReport, 'skipped' | 'warnings'>): string[] {
-    return [...report.skipped.map((skip) => `Skipped ${skip.path}: ${skip.reason}`), ...report.warnings]
+    return [...report.skipped.map((skip) => `Skipped ${skip.path}: ${skip.reason}`), ...report.warnings].map(escapeLine)
 }
 
 export function renderInjected(out: Output, injected: InjectedReport[]): void {
@@ -277,8 +284,8 @@ export function renderUpload(out: Output, report: UploadReport, effects: readonl
         effects: [
             ...releaseLines(out, report.release),
             ...effects,
-            ...(report.meta === null ? [] : [`Wrote ${report.meta}`]),
-            ...report.deletedMaps.map((path) => `Deleted ${path}`),
+            ...(report.meta === null ? [] : [`Wrote ${escapeLine(report.meta)}`]),
+            ...report.deletedMaps.map((path) => `Deleted ${escapeLine(path)}`),
         ],
     })
     if (report.symbolSets.length > 0) {

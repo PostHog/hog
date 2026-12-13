@@ -5,3 +5,12 @@
 /.sampo/config.toml @PostHog/team-growth
 /release/ @PostHog/team-growth
 /.github/ @PostHog/team-growth
+
+# team-growth also owns the dependency manifests and lockfiles, so every Dependabot pull request asks
+# team-growth for review. Dependabot has no reviewers option, and GitHub routes its review requests
+# through this file.
+/package.json @PostHog/team-growth
+/bun.lock @PostHog/team-growth
+/worker/Cargo.toml @PostHog/team-growth
+/worker/Cargo.lock @PostHog/team-growth
+/worker/rust-toolchain.toml @PostHog/team-growth

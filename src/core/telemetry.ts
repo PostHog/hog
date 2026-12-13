@@ -10,26 +10,78 @@ import { VERSION } from '@/version'
 
 import type { Mode } from './agent'
 import { detectCi, isRunningInCI } from './ci'
-import { JsonObject } from './json'
+import { JsonObject, parseJsonOrUndefined } from './json'
 import type { Runtime } from './runtime'
 
 // PostHog's own project, where posthog-cli release builds send their events too.
 export const DEFAULT_TELEMETRY_TOKEN = 'sTMFPsFhdP1Ssg'
 
-const TELEMETRY_BATCH_URL = new URL('/batch/', INGESTION_HOSTS.us)
+const TELEMETRY_EVENTS_URL = new URL('/i/v1/analytics/events', INGESTION_HOSTS.us)
 // posthog-cli's timeout. A CLI must not hang on its own analytics.
 export const SEND_TIMEOUT_MS = 5000
 const ID_FILE = 'hog-telemetry-id'
 
 export const TelemetryBatch = z.object({ api_key: z.string(), batch: z.array(JsonObject).min(1) })
 
-export function postBatch(fetch: (url: URL, init: RequestInit) => Promise<Response>, body: string): Promise<Response> {
-    return fetch(TELEMETRY_BATCH_URL, {
+// One capture v1 request. A resend keeps the request ID and `created_at` and raises the attempt.
+interface CaptureRequest {
+    requestId: string
+    createdAt: string
+    attempt: number
+}
+
+function newCaptureRequest(): CaptureRequest {
+    return { requestId: randomUUID(), createdAt: new Date().toISOString(), attempt: 1 }
+}
+
+export function postBatch(
+    fetch: (url: URL, init: RequestInit) => Promise<Response>,
+    token: string,
+    batch: readonly object[],
+    request: CaptureRequest = newCaptureRequest()
+): Promise<Response> {
+    return fetch(TELEMETRY_EVENTS_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
+        headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'PostHog-Sdk-Info': `hog/${VERSION}`,
+            'PostHog-Attempt': String(request.attempt),
+            'PostHog-Request-Id': request.requestId,
+            'PostHog-Request-Timestamp': new Date().toISOString(),
+        },
+        body: JSON.stringify({ created_at: request.createdAt, batch }),
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     })
+}
+
+// Capture answers a 200 with one result per event uuid, and a 200 can still leave events unstored,
+// such as over quota.
+const CaptureAnswer = z.object({ results: z.record(z.string(), z.object({ result: z.string() })) })
+
+// What became of one event. `retry` means capture did not store it and asks for the same event again.
+export type Delivery = 'stored' | 'dropped' | 'retry' | 'failed'
+
+// Capture's `Retry-After` for a `retry` result.
+const RETRY_AFTER_MS = 1000
+
+async function deliveries(response: Response, batch: BatchEvent[]): Promise<Delivery[]> {
+    const answer = response.ok ? parseJsonOrUndefined(await response.text().catch(() => ''), CaptureAnswer) : undefined
+    return batch.map((event) => delivery(answer?.results[event.uuid]?.result))
+}
+
+function delivery(result: string | undefined): Delivery {
+    switch (result) {
+        case 'ok':
+        case 'warning':
+            return 'stored'
+        case 'drop':
+            return 'dropped'
+        case 'retry':
+            return 'retry'
+        default:
+            return 'failed'
+    }
 }
 
 interface QueuedEvent {
@@ -40,9 +92,11 @@ interface QueuedEvent {
 
 interface BatchEvent {
     event: string
+    uuid: string
     timestamp: string
     distinct_id: string
     properties: Record<string, unknown>
+    options: Record<string, unknown>
 }
 
 interface Sender {
@@ -50,10 +104,11 @@ interface Sender {
     installId: string
     identified: boolean
     properties: Record<string, unknown>
+    options: Record<string, unknown>
 }
 
 export interface SentEvent {
-    sent: boolean
+    delivery: Delivery
     identified: boolean
 }
 
@@ -138,9 +193,11 @@ export class Telemetry {
 
         const batch = this.queue.splice(0).map(({ event, properties, timestamp }) => ({
             event,
+            uuid: randomUUID(),
             timestamp,
             distinct_id: sender.distinctId,
             properties: { ...sender.properties, ...properties },
+            options: sender.options,
         }))
         // Attempt to send telemetry in the background, except if:
         //   1. we're in debug mode, where we need to print the result
@@ -164,7 +221,7 @@ export class Telemetry {
     // and this run's usage event pairs the invocation ID with the install ID.
     async send(event: string, properties: Record<string, unknown>, debug = false): Promise<SentEvent> {
         if (this.runtime.telemetryToken === undefined) {
-            return { sent: false, identified: false }
+            return { delivery: 'failed', identified: false }
         }
 
         const known = this.enabled ? await this.sender() : undefined
@@ -178,21 +235,26 @@ export class Telemetry {
                       ...this.commonProperties(),
                       install_method: await this.installMethod(),
                       invocation_id: undefined,
-                      $process_person_profile: false,
                   },
+                  options: { process_person_profile: false },
               }
-        const sent = await this.post(
-            [
-                {
-                    event,
-                    timestamp: new Date(this.runtime.now()).toISOString(),
-                    distinct_id: sender.distinctId,
-                    properties: { ...sender.properties, ...properties },
-                },
-            ],
-            debug
-        )
-        return { sent, identified: sent && sender.identified }
+        const batch = [
+            {
+                event,
+                uuid: randomUUID(),
+                timestamp: new Date(this.runtime.now()).toISOString(),
+                distinct_id: sender.distinctId,
+                properties: { ...sender.properties, ...properties },
+                options: sender.options,
+            },
+        ]
+        const request = newCaptureRequest()
+        let [delivery] = await this.post(batch, debug, request)
+        if (delivery === 'retry') {
+            await this.runtime.sleep(RETRY_AFTER_MS)
+            ;[delivery] = await this.post(batch, debug, { ...request, attempt: request.attempt + 1 })
+        }
+        return { delivery: delivery!, identified: delivery === 'stored' && sender.identified }
     }
 
     private async sender(): Promise<Sender> {
@@ -223,26 +285,34 @@ export class Telemetry {
                 env_id: key && isCloudHost(key.host) ? key.projectId : null,
                 credential_type: key?.status().kind ?? null,
                 ...(workload ? { workload_provider: workload.provider } : {}),
-                ...(identity?.distinctId ? {} : { $process_person_profile: false }),
                 ...(Object.keys(groups).length > 0 ? { $groups: groups } : {}),
             },
+            options: identity?.distinctId ? {} : { process_person_profile: false },
         }
     }
 
-    private async post(batch: BatchEvent[], debug: boolean): Promise<boolean> {
+    private async post(batch: BatchEvent[], debug: boolean, request?: CaptureRequest): Promise<Delivery[]> {
+        const token = this.runtime.telemetryToken
+        if (token === undefined) {
+            return batch.map(() => 'failed')
+        }
         try {
-            const response = await postBatch(this.runtime.fetch, this.body(batch))
+            const response = await postBatch(this.runtime.fetch, token, batch, request)
+            const results = await deliveries(response, batch)
             if (debug) {
-                this.runtime.writeStderr(`[debug] telemetry: sent ${batch.length} events, ${response.status}\n`)
+                const stored = results.filter((result) => result === 'stored').length
+                this.runtime.writeStderr(
+                    `[debug] telemetry: sent ${batch.length} events, ${response.status}, ${stored} stored\n`
+                )
             }
-            return response.ok
+            return results
         } catch (error) {
             if (debug) {
                 this.runtime.writeStderr(
                     `[debug] telemetry: not sent: ${error instanceof Error ? error.message : error}\n`
                 )
             }
-            return false
+            return batch.map(() => 'failed')
         }
     }
 

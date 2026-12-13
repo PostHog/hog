@@ -12,16 +12,18 @@ use sourcemap::SourceMap;
 use std::{
     collections::BTreeMap,
     fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
 };
 
 use crate::{
+    bun,
     constant::{
         CHUNKID_COMMENT_PREFIX, CHUNKID_PLACEHOLDER, CHUNK_ID_NAMESPACE, CODE_SNIPPET_TEMPLATE,
         CODE_SNIPPET_WITH_RELEASE_TEMPLATE, QUOTED_CHUNKID_PLACEHOLDER, RELEASE_ID_PLACEHOLDER,
     },
     location::{self, LinkError},
-    node,
+    node, sources,
 };
 
 // A release id longer than this between the snippet halves is not one hog or posthog-cli wrote.
@@ -30,6 +32,9 @@ pub const SOURCEMAP_REFERENCE_PREFIXES: [&str; 2] =
     ["//# sourceMappingURL=", "//@ sourceMappingURL="];
 pub const CHUNK_ID_COMMENT: &str = "//# chunkId=";
 pub const DEBUG_ID_COMMENT: &str = "//# debugId=";
+// Bun's bundler starts a bundle for its own runtime with this line, plus flags like `@bun-cjs`.
+const BUN_PRAGMA: &str = "// @bun";
+const MAP_EXTENSION: &str = "map";
 
 fn build_code_snippet(chunk_id: &str, release_id: Option<&str>) -> Result<String> {
     let Some(release_id) = release_id else {
@@ -147,6 +152,7 @@ pub struct SourcePair {
     pub map_path: PathBuf,
     pub source: String,
     pub map: SourceMapContent,
+    pub map_only: bool,
 }
 
 pub enum Unreadable {
@@ -213,7 +219,17 @@ pub fn read_pair(
         sourcemap_reference(&source),
         public_path_prefix,
     )
-    .map_err(|_| skipped("the sourcemap reference is not valid UTF-8 once decoded".to_string()))?
+    .map_err(|error| {
+        skipped(match error {
+            LookupError::NotUtf8 => {
+                "the sourcemap reference is not valid UTF-8 once decoded".to_string()
+            }
+            LookupError::Elsewhere(map_path) => format!(
+                "its sourcemap reference names {}, which is on a network share or device other than the bundle's, so hog doesn't read it. Keep the map next to the bundle.",
+                map_path.display()
+            ),
+        })
+    })?
     .ok_or(Unreadable::NoSourcemap)?;
 
     // Only hog: a bundle can name any file as its map, such as a file elsewhere on the machine or a
@@ -249,11 +265,148 @@ pub fn read_pair(
         map_path,
         source,
         map,
+        map_only: false,
     })
 }
 
+// Only hog: a map `bun build --compile` wrote has no bundle, so its source is a stub that names
+// the debug id. Bun maps the frames itself, so PostHog reads only the map's sources.
+pub fn read_map_only(path: &Path, roots: &[PathBuf]) -> Result<SourcePair, Unreadable> {
+    // `canonicalize` opens what it resolves, so only the folder is resolved, and `read_source_file`
+    // refuses the map itself when it is a link. A map that hog uploads and can delete is then never
+    // read through a link to a path outside the bundle's own location.
+    let map_path = resolve_folder(path).map_err(|error| {
+        Unreadable::Skipped(format!(
+            "failed to read sourcemap: {}",
+            node::message(&error, "lstat", path)
+        ))
+    })?;
+    // As in `read_pair`, hog uploads and can delete this map, so it must still be inside a selected
+    // folder when it is read.
+    if !is_within_roots(roots, &map_path) {
+        return Err(Unreadable::Outside(map_path));
+    }
+    let bytes = sources::read_source_file(&map_path, MAX_READ_BYTES).map_err(|message| {
+        Unreadable::Skipped(if message == sources::REFUSED_TOO_LARGE {
+            "it is larger than 1 GiB, so hog doesn't read it.".to_string()
+        } else {
+            format!("failed to read sourcemap: {message}")
+        })
+    })?;
+    let map: SourceMapContent = serde_json::from_slice(&bytes)
+        .map_err(|error| Unreadable::Skipped(format!("failed to read sourcemap: {error}")))?;
+
+    let composed = map.fields.contains_key(HERMES_FUNCTION_OFFSETS);
+    let debug_id = match &map.debug_id {
+        Some(debug_id) if is_map_only(&map_path, Some(debug_id.as_str()), composed) => {
+            debug_id.clone()
+        }
+        _ => return Err(Unreadable::NoSourcemap),
+    };
+    if !is_sourcemap(&map) {
+        return Err(Unreadable::Skipped(
+            "it has no mappings, so it isn't a sourcemap.".to_string(),
+        ));
+    }
+    Ok(SourcePair {
+        source_path: map_path.clone(),
+        map_path,
+        source: format!("{DEBUG_ID_COMMENT}{debug_id}"),
+        map,
+        map_only: true,
+    })
+}
+
+fn resolve_folder(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok(dunce::canonicalize(folder)?.join(name))
+}
+
+// On Windows `canonicalize` opens what it resolves, so there a path that is a link is refused
+// before it is resolved, and cleanup never follows a link to another location.
+pub(crate) fn is_windows_link(path: &Path) -> bool {
+    cfg!(windows) && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+// Only hog: only a map beside an executable uploads alone. A leftover map stays skipped.
+fn is_map_only(path: &Path, debug_id: Option<&str>, composed: bool) -> bool {
+    is_uploadable_alone(debug_id, composed) && executable_beside(path).is_some()
+}
+
+fn is_uploadable_alone(debug_id: Option<&str>, composed: bool) -> bool {
+    debug_id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) && !composed
+}
+
+// Bun names the map after `--outfile`: `app.map` beside `app`, or beside `app.exe` on Windows. Both
+// names come from the map's own file name, so they stay in its folder: `..map` names none. The
+// answer is the file name of the compiled Bun program, because a folder can hold both an `app` and
+// an `app.exe`, and only the one this returns gives its native upload to the map.
+fn executable_beside(map: &Path) -> Option<String> {
+    if map
+        .extension()
+        .is_none_or(|extension| extension != MAP_EXTENSION)
+    {
+        return None;
+    }
+    let stem = map
+        .file_stem()
+        .filter(|stem| !matches!(stem.to_str(), Some("." | "..")))?;
+    let mut windows = stem.to_os_string();
+    windows.push(".exe");
+    [stem.to_os_string(), windows]
+        .into_iter()
+        .find(|name| is_bun_executable(&map.with_file_name(name)))
+        .and_then(|name| name.into_string().ok())
+}
+
+// No sourcemap comes near this size, so a larger file, such as a sparse one, is never read.
+const MAX_READ_BYTES: u64 = 1024 * 1024 * 1024;
+
+// A file counts only when it is an ELF, Mach-O or PE program that `bun build --compile` wrote. So a
+// map beside any other binary, or beside a file that only starts like one, never uploads alone or
+// takes a native binary's place in the native upload. Discovery runs this for `--kind js` too, and
+// for many maps at once, so it reads only the headers that lead to Bun's section and the end of
+// that section, never the whole binary.
+fn is_bun_executable(path: &Path) -> bool {
+    let Some(mut file) = open_regular_file(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    file.read_exact(&mut magic).is_ok()
+        && bun::has_program_magic(&magic)
+        && bun::is_compiled_bun_program(&mut file)
+}
+
+// Discovery never listed this file, so it can be a FIFO or a device, whose open or read blocks, or
+// a symlink to one. It is opened without following a link or waiting, and read only when it is a
+// regular file. On Windows the open stops at any reparse point, so it never follows a link to
+// another location, and `is_file` is false when that point is a symlink or a junction. Other
+// reparse points, such as OneDrive placeholders, name no other file, so the probe still reads them.
+fn open_regular_file(path: &Path) -> Option<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(sources::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 // By path component, as `isInside` in src/core/paths.ts, so a folder named `..maps` is inside.
-fn is_within_roots(roots: &[PathBuf], path: &Path) -> bool {
+pub(crate) fn is_within_roots(roots: &[PathBuf], path: &Path) -> bool {
     roots.iter().any(|root| {
         path.strip_prefix(root)
             .is_ok_and(|within| !within.as_os_str().is_empty())
@@ -282,8 +435,10 @@ pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> Source
     };
 
     if let Some(reference) = sourcemap_reference(&source) {
+        // A reference that hog doesn't follow still makes the file a bundle, so reading it reports
+        // the skip instead of leaving the file out of the run.
         return match find_sourcemap(&path, Some(reference), public_path_prefix) {
-            Ok(Some(_)) => SourcemapStatus::Found,
+            Ok(Some(_)) | Err(LookupError::Elsewhere(_)) => SourcemapStatus::Found,
             _ => SourcemapStatus::Unknown,
         };
     }
@@ -304,35 +459,69 @@ pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> Source
 // Hermes compiler composed apart from Metro's packager map.
 const HERMES_FUNCTION_OFFSETS: &str = "x_hermes_function_offsets";
 
-pub fn is_composed_map(path: &Path) -> bool {
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<ComposedProbe>(&bytes).ok())
-        .is_some_and(|probe| probe.0)
+#[derive(Default)]
+pub struct MapKind {
+    pub composed: bool,
+    // The file name of the compiled Bun program beside a map that uploads alone.
+    pub executable: Option<String>,
 }
 
-// Discovery asks this of every `.map` in a build, so values are skipped, not built. It fails where
-// reading a `SourceMapContent` fails, so it agrees with that on what counts as a map.
-struct ComposedProbe(bool);
-
-impl<'de> Deserialize<'de> for ComposedProbe {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(ComposedProbeVisitor)
+// A map is read for `map_only` only when a compiled Bun program is beside it, which costs a read of
+// that program's headers, so `--kind js` doesn't read every map in a build. hog can delete a map
+// that uploads alone, so that read refuses a link. The `composed` read follows one, as a Hermes map
+// named on the command line can be a link.
+pub fn probe_map(path: &Path, composed: bool, map_only: bool) -> MapKind {
+    let parse = |bytes: Vec<u8>| serde_json::from_slice::<MapProbe>(&bytes).ok();
+    if let Some(executable) = map_only.then(|| executable_beside(path)).flatten() {
+        let probe = sources::read_source_file(path, MAX_READ_BYTES)
+            .ok()
+            .and_then(parse);
+        if let Some(probe) = probe {
+            if is_uploadable_alone(probe.debug_id.as_deref(), probe.composed) {
+                return MapKind {
+                    composed: false,
+                    executable: Some(executable),
+                };
+            }
+        }
+    }
+    let composed = composed
+        && sources::read_named_file(path, MAX_READ_BYTES)
+            .ok()
+            .and_then(parse)
+            .is_some_and(|probe| probe.composed);
+    MapKind {
+        composed,
+        executable: None,
     }
 }
 
-struct ComposedProbeVisitor;
+// Discovery asks this of every `.map` in a build, so values other than the debug id are skipped,
+// not built. It fails where reading a `SourceMapContent` fails, so both agree on what is a map.
+struct MapProbe {
+    composed: bool,
+    debug_id: Option<String>,
+}
 
-impl<'de> Visitor<'de> for ComposedProbeVisitor {
-    type Value = ComposedProbe;
+impl<'de> Deserialize<'de> for MapProbe {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(MapProbeVisitor)
+    }
+}
+
+struct MapProbeVisitor;
+
+impl<'de> Visitor<'de> for MapProbeVisitor {
+    type Value = MapProbe;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
         formatter.write_str("a sourcemap object")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ComposedProbe, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<MapProbe, A::Error> {
         let mut typed_seen = [false; 3];
         let mut composed = false;
+        let mut debug_id = None;
         while let Some(key) = map.next_key::<String>()? {
             let typed = match key.as_str() {
                 "release_id" => Some(0),
@@ -346,7 +535,10 @@ impl<'de> Visitor<'de> for ComposedProbeVisitor {
                     if std::mem::replace(&mut typed_seen[index], true) {
                         return Err(de::Error::custom(format!("duplicate field `{key}`")));
                     }
-                    map.next_value::<Option<String>>()?;
+                    let value = map.next_value::<Option<String>>()?;
+                    if key == "debugId" {
+                        debug_id = value;
+                    }
                 }
                 None => {
                     composed |= key == HERMES_FUNCTION_OFFSETS;
@@ -354,7 +546,7 @@ impl<'de> Visitor<'de> for ComposedProbeVisitor {
                 }
             }
         }
-        Ok(ComposedProbe(composed))
+        Ok(MapProbe { composed, debug_id })
     }
 }
 
@@ -373,6 +565,26 @@ impl SourcePair {
 
     pub fn source_debug_id(&self) -> Option<String> {
         self.comment_value(DEBUG_ID_COMMENT)
+    }
+
+    pub fn bun_pragma(&self) -> Option<&str> {
+        let first = self.source.lines().next()?;
+        let flags = first.strip_prefix(BUN_PRAGMA)?;
+        (flags.is_empty() || flags.starts_with(' ')).then_some(first)
+    }
+
+    // Only hog: Bun stops running a CommonJS or bytecode bundle with code above its first line, so
+    // such a bundle keeps its bytes and uploads under Bun's debug id, which posthog-node reads from
+    // the file.
+    pub fn kept_bun_debug_id(&self) -> Option<String> {
+        let pragma = self.bun_pragma()?;
+        if self.chunk_id().is_some()
+            || !(pragma.contains(" @bun-cjs") || pragma.contains(" @bytecode"))
+        {
+            return None;
+        }
+        self.debug_id()
+            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
     }
 
     // The chunk's own comment wins, because several chunks can share one sourcemap.
@@ -476,11 +688,23 @@ fn js_string(text: &str) -> String {
     serde_json::to_string(text).expect("a string serializes")
 }
 
+fn kept_bun_bundle(pair: &SourcePair, warnings: &mut Vec<String>) -> Option<String> {
+    let debug_id = pair.kept_bun_debug_id()?;
+    warnings.push(format!(
+        "{}: Bun stops running this bundle when code goes above its first line, so hog leaves it as it is. It uploads under its debug id {debug_id}.",
+        pair.source_path.display()
+    ));
+    Some(debug_id)
+}
+
 pub fn inject_event_mode(
     pair: &mut SourcePair,
     release_id: Option<&str>,
     warnings: &mut Vec<String>,
 ) -> Result<(Action, String)> {
+    if let Some(debug_id) = kept_bun_bundle(pair, warnings) {
+        return Ok((Action::Unchanged, debug_id));
+    }
     let Some(existing) = pair.chunk_id() else {
         let chunk_id = adopted_debug_id(pair, warnings).unwrap_or_else(|| {
             uuid::Uuid::new_v5(&CHUNK_ID_NAMESPACE, pair.source.as_bytes()).to_string()
@@ -500,12 +724,28 @@ pub fn inject_event_mode(
 }
 
 // A pair whose release changed gets a new chunk id, because PostHog binds a symbol set to one
-// release.
+// release. A Bun bundle that must keep its bytes can't take a new chunk id, and Bun gives the same
+// code the same debug id in every release, so its map carries no release.
 pub fn inject_symbol_set_mode(
     pair: &mut SourcePair,
     release_id: Option<&str>,
     now: &uuid::Timestamp,
+    warnings: &mut Vec<String>,
 ) -> Result<(Action, String)> {
+    if let Some(debug_id) = kept_bun_bundle(pair, warnings) {
+        if release_id.is_some() {
+            warnings.push(format!(
+                "{}: hog uploads this bundle without a release. Its chunk ID is Bun's debug ID, which stays the same while the code does, and PostHog ties a symbol set to one release.",
+                pair.source_path.display()
+            ));
+        }
+        let action = if pair.map.release_id.take().is_some() {
+            Action::ReleaseUpdated
+        } else {
+            Action::Unchanged
+        };
+        return Ok((action, debug_id));
+    }
     let existing = pair.chunk_id();
     if let Some(existing) = &existing {
         if pair.map.release_id.as_deref() == release_id {
@@ -558,17 +798,23 @@ fn node_join(folder: &Path, relative: &str) -> PathBuf {
     out.iter().collect()
 }
 
-// Err means the decoded reference is not valid UTF-8. A candidate that is a link to another share
-// or device is found without being opened, so reading it reports the link.
+pub enum LookupError {
+    NotUtf8,
+    // No candidate was found, and this one was left out because it is not where the bundle is.
+    Elsewhere(PathBuf),
+}
+
+// A candidate that is a link to another share or device is found without being opened, so reading
+// it reports the link.
 pub fn find_sourcemap(
     source_path: &Path,
     reference: Option<&str>,
     public_path_prefix: Option<&str>,
-) -> Result<Option<PathBuf>, ()> {
+) -> Result<Option<PathBuf>, LookupError> {
     let folder = source_path.parent().unwrap_or(Path::new(""));
     let mut candidates = Vec::new();
     if let Some(reference) = reference {
-        let decoded = urlencoding::decode(reference).map_err(|_| ())?;
+        let decoded = urlencoding::decode(reference).map_err(|_| LookupError::NotUtf8)?;
         let resolve = |path: &str| {
             if Path::new(path).is_absolute() {
                 PathBuf::from(path)
@@ -586,17 +832,45 @@ pub fn find_sourcemap(
         }
     }
     candidates.push(source_path.with_added_extension("map"));
-    Ok(candidates.into_iter().find(|candidate| {
-        matches!(
-            location::real_path(candidate, source_path),
+
+    let mut elsewhere = None;
+    for candidate in candidates {
+        if !location::same_location(&candidate, source_path) {
+            elsewhere.get_or_insert(candidate);
+            continue;
+        }
+        if matches!(
+            location::real_path(&candidate, source_path),
             Ok(_) | Err(LinkError::Elsewhere(_))
-        )
-    }))
+        ) {
+            return Ok(Some(candidate));
+        }
+    }
+    elsewhere.map_or(Ok(None), |candidate| Err(LookupError::Elsewhere(candidate)))
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_reference_to_another_share_is_reported_without_being_looked_up() {
+        let bundle = Path::new(r"C:\build\dist\a.js");
+        let reference = "//maps.example.com/builds/a.js.map";
+
+        let found = find_sourcemap(bundle, Some(reference), None);
+
+        assert!(
+            matches!(&found, Err(LookupError::Elsewhere(path)) if path == Path::new(reference)),
+            "{reference} was looked up"
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::native;
     use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::mpsc, thread, time::Duration};
 
     const MAP: &str = r#"{"version":3,"sources":["a.ts"],"names":[],"mappings":"AAAA"}"#;
@@ -615,16 +889,20 @@ mod tests {
     }
 
     // Opening a FIFO to read blocks until a writer opens it, and /dev/zero never ends, so a worker
-    // that opened either would never answer. The read runs on a thread to fail the test instead, and
+    // that opened either would never answer. The call runs on a thread to fail the test instead, and
     // None means it timed out.
-    fn read_bundle(bundle: &Path, roots: &[PathBuf]) -> Option<Result<SourcePair, Unreadable>> {
-        let (bundle, roots) = (bundle.to_path_buf(), roots.to_vec());
+    fn in_time<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Option<T> {
         let (send, receive) = mpsc::channel();
         thread::spawn(move || {
-            let _ = send.send(read_pair(&bundle, None, &roots));
+            let _ = send.send(call());
         });
 
         receive.recv_timeout(READ_TIMEOUT).ok()
+    }
+
+    fn read_bundle(bundle: &Path, roots: &[PathBuf]) -> Option<Result<SourcePair, Unreadable>> {
+        let (bundle, roots) = (bundle.to_path_buf(), roots.to_vec());
+        in_time(move || read_pair(&bundle, None, &roots))
     }
 
     #[test]
@@ -661,6 +939,213 @@ mod tests {
         let inside = read_bundle(&bundle, std::slice::from_ref(&dist));
 
         assert!(matches!(inside, Some(Ok(pair)) if pair.map_path == dist.join("a.js.map")));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    const COMPILED_MAP: &str = r#"{"version":3,"sources":["src/index.ts"],"sourcesContent":["main()"],"names":[],"mappings":"AAAA","debugId":"0DEC47A8FA89B47E64756E2164756E21"}"#;
+
+    // None means the probe never answered.
+    fn probe(map: &Path) -> Option<bool> {
+        let map = map.to_path_buf();
+        in_time(move || probe_map(&map, false, true).executable.is_some())
+    }
+
+    #[test]
+    fn a_composed_hermes_map_named_through_a_link_is_still_composed() {
+        let folder = scratch();
+        fs::write(
+            folder.join("main.hbc.map"),
+            r#"{"version":3,"sources":["index.js"],"names":[],"mappings":"AAAA","x_hermes_function_offsets":{}}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(folder.join("main.hbc.map"), folder.join("link.map")).unwrap();
+
+        assert!(probe_map(&folder.join("link.map"), true, false).composed);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_executable_beside_a_map_counts_only_as_a_compiled_bun_program_in_a_regular_file() {
+        let folder = scratch();
+        make_fifo(&folder.join("pipe"));
+        fs::write(
+            folder.join("compiled"),
+            native::test_support::compiled_bun_elf(),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("runtime"),
+            native::test_support::bun_runtime_elf(),
+        )
+        .unwrap();
+        fs::write(folder.join("malformed"), malformed_bun_elf()).unwrap();
+        let app = bun::test_support::bun_app();
+        fs::write(
+            folder.join("macos"),
+            bun::test_support::macho_with_bun_section(&app),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("windows"),
+            bun::test_support::pe_with_bun_section(&app),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("universal"),
+            bun::test_support::universal_macho(&[
+                bun::test_support::macho_with_bun_section(&[0; 64]),
+                bun::test_support::macho_with_bun_section(&app),
+            ]),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("repeating"),
+            bun::test_support::universal_macho_repeating_one_slice(),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("past-slice"),
+            bun::test_support::universal_macho_with_section_past_its_slice(),
+        )
+        .unwrap();
+        fs::write(folder.join("mz"), b"MZ, and no PE headers after it").unwrap();
+        fs::write(
+            folder.join("stalling"),
+            bun::test_support::macho_with_a_command_that_never_advances(),
+        )
+        .unwrap();
+
+        for (case, place, expected) in [
+            ("a compiled Bun program", Place::Copy("compiled"), true),
+            (
+                "a compiled Bun program for macOS",
+                Place::Copy("macos"),
+                true,
+            ),
+            (
+                "a compiled Bun program for Windows",
+                Place::Copy("windows"),
+                true,
+            ),
+            (
+                "a universal program with a compiled Bun slice",
+                Place::Copy("universal"),
+                true,
+            ),
+            ("an ordinary ELF binary", Place::Copy("runtime"), false),
+            (
+                "a file that only starts like a Windows program",
+                Place::Copy("mz"),
+                false,
+            ),
+            (
+                "a Mach-O file whose load command never advances",
+                Place::Copy("stalling"),
+                false,
+            ),
+            (
+                "a universal file that repeats one slice 200,000 times",
+                Place::Copy("repeating"),
+                false,
+            ),
+            (
+                "a universal file whose Bun section lies past its slice",
+                Place::Copy("past-slice"),
+                false,
+            ),
+            (
+                "a binary whose Bun section is past its end",
+                Place::Copy("malformed"),
+                false,
+            ),
+            ("a FIFO", Place::Fifo, false),
+            ("a symlink to a FIFO", Place::Link("pipe"), false),
+            (
+                "a symlink to a compiled Bun program",
+                Place::Link("compiled"),
+                false,
+            ),
+        ] {
+            let build = folder.join(case.replace(' ', "-"));
+            fs::create_dir(&build).unwrap();
+            fs::write(build.join("app.map"), COMPILED_MAP).unwrap();
+            match place {
+                Place::Copy(name) => {
+                    fs::copy(folder.join(name), build.join("app")).unwrap();
+                }
+                Place::Fifo => make_fifo(&build.join("app")),
+                Place::Link(name) => {
+                    std::os::unix::fs::symlink(folder.join(name), build.join("app")).unwrap()
+                }
+            }
+
+            assert_eq!(probe(&build.join("app.map")), Some(expected), "{case}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // A compiled Bun program whose `.bun` section header points past the end of the file.
+    fn malformed_bun_elf() -> Vec<u8> {
+        let mut file = native::test_support::compiled_bun_elf();
+        let headers = u64::from_le_bytes(file[40..48].try_into().unwrap()) as usize;
+        let bun_offset = headers + 64 + 24;
+        let past_end = (file.len() as u64 + 4096).to_le_bytes();
+        file[bun_offset..bun_offset + 8].copy_from_slice(&past_end);
+        file
+    }
+
+    enum Place {
+        Copy(&'static str),
+        Fifo,
+        Link(&'static str),
+    }
+
+    #[test]
+    fn a_map_only_pair_is_read_only_from_a_regular_sourcemap_inside_the_roots() {
+        let folder = scratch();
+        let (dist, outside) = (folder.join("dist"), folder.join("outside"));
+        for build in [&dist, &outside] {
+            fs::create_dir(build).unwrap();
+            fs::write(build.join("app"), native::test_support::compiled_bun_elf()).unwrap();
+        }
+        fs::write(outside.join("app.map"), COMPILED_MAP).unwrap();
+        std::os::unix::fs::symlink(outside.join("app.map"), dist.join("app.map")).unwrap();
+
+        let roots = std::slice::from_ref(&dist);
+        assert!(matches!(
+            read_map_only(&outside.join("app.map"), roots),
+            Err(Unreadable::Outside(path)) if path == outside.join("app.map")
+        ));
+        // Resolving the link would open the file it names, which on Windows can be on a network share.
+        assert!(matches!(
+            read_map_only(&dist.join("app.map"), roots),
+            Err(Unreadable::Skipped(reason)) if reason.contains("symlink")
+        ));
+
+        fs::remove_file(dist.join("app.map")).unwrap();
+        fs::write(
+            dist.join("app.map"),
+            COMPILED_MAP.replace(r#","mappings":"AAAA""#, ""),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_map_only(&dist.join("app.map"), roots),
+            Err(Unreadable::Skipped(reason)) if reason.contains("isn't a sourcemap")
+        ));
+
+        // A FIFO can replace the map after discovery listed it.
+        fs::remove_file(dist.join("app.map")).unwrap();
+        make_fifo(&dist.join("app.map"));
+        let (fifo, fifo_roots) = (dist.join("app.map"), roots.to_vec());
+        assert!(matches!(
+            in_time(move || read_map_only(&fifo, &fifo_roots)),
+            Some(Err(Unreadable::Skipped(reason))) if reason.contains("not a regular file")
+        ));
+        assert_eq!(probe(&dist.join("app.map")), Some(false));
+        fs::remove_file(dist.join("app.map")).unwrap();
+
+        fs::write(dist.join("app.map"), COMPILED_MAP).unwrap();
+        assert!(read_map_only(&dist.join("app.map"), roots).is_ok_and(|pair| pair.map_only));
         fs::remove_dir_all(folder).unwrap();
     }
 }
