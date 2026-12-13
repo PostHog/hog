@@ -3,11 +3,10 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deflateRawSync } from 'node:zlib'
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { replaceExecutables } from '@/core/runtime'
-import { readJson, runHog, type FakeRuntimeOptions } from '@/testing'
+import { readJson, runHog, zipOf, type FakeRuntimeOptions } from '@/testing'
 import { extractAll } from '@/updates/archive'
 import type { Manifest } from '@/updates/manifest'
 
@@ -31,45 +30,6 @@ function archiveOf(files: Record<string, Uint8Array>): Uint8Array {
 }
 
 // A zip of deflated entries, the way release/package.ts packs the Windows archives.
-function zipOf(files: Record<string, Uint8Array>): Uint8Array {
-    const locals: Uint8Array[] = []
-    const centrals: Uint8Array[] = []
-    let offset = 0
-    for (const [name, contents] of Object.entries(files)) {
-        const nameBytes = new TextEncoder().encode(name)
-        const data = deflateRawSync(contents)
-        const crc = Bun.hash.crc32(contents)
-        const local = Buffer.alloc(30 + nameBytes.length)
-        local.writeUInt32LE(0x04034b50, 0)
-        local.writeUInt16LE(8, 8)
-        local.writeUInt32LE(crc, 14)
-        local.writeUInt32LE(data.length, 18)
-        local.writeUInt32LE(contents.length, 22)
-        local.writeUInt16LE(nameBytes.length, 26)
-        local.set(nameBytes, 30)
-        const central = Buffer.alloc(46 + nameBytes.length)
-        central.writeUInt32LE(0x02014b50, 0)
-        central.writeUInt16LE(8, 10)
-        central.writeUInt32LE(crc, 16)
-        central.writeUInt32LE(data.length, 20)
-        central.writeUInt32LE(contents.length, 24)
-        central.writeUInt16LE(nameBytes.length, 28)
-        central.writeUInt32LE(offset, 42)
-        central.set(nameBytes, 46)
-        locals.push(local, data)
-        centrals.push(central)
-        offset += local.length + data.length
-    }
-    const directory = Buffer.concat(centrals)
-    const end = Buffer.alloc(22)
-    end.writeUInt32LE(0x06054b50, 0)
-    end.writeUInt16LE(centrals.length, 8)
-    end.writeUInt16LE(centrals.length, 10)
-    end.writeUInt32LE(directory.length, 12)
-    end.writeUInt32LE(offset, 16)
-    return new Uint8Array(Buffer.concat([...locals, directory, end]))
-}
-
 const ARCHIVE = archiveOf({ hog: BINARY, 'hog-worker': WORKER })
 const ARCHIVE_SHA = createHash('sha256').update(ARCHIVE).digest('hex')
 const HOG = '/usr/local/bin/hog'

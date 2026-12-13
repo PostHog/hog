@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { unzipSync } from 'fflate'
+import { deflateRawSync } from 'node:zlib'
 import { z } from 'zod'
 
 import type {
@@ -14,7 +14,7 @@ import type { Background } from '@/brand/draw'
 import type { WorkloadProvider } from '@/ci/providers/registry'
 import { parseJson, parseJsonOrUndefined } from '@/core/json'
 import type { Prompts } from '@/core/prompts'
-import { zipEntryPath, type Env, type Runtime, type Secrets } from '@/core/runtime'
+import type { Env, Runtime, Secrets } from '@/core/runtime'
 import type { StatusReport } from '@/core/status'
 
 import { run } from './cli'
@@ -102,7 +102,6 @@ function fakePrompts(answers: string[]): Prompts {
     return {
         select: (message) => next(message) as never,
         // The answer lists the values picked, separated by commas.
-        multiselect: async (message) => (await next(message)).split(',').filter(Boolean) as never,
         text: (message) => next(message),
         password: (message) => next(message),
         confirm: async (message) => (await next(message)) === 'yes',
@@ -309,7 +308,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
                 .sort()
         },
         writeFile: async (path, contents) => {
-            files[path] = contents
+            files[path] = typeof contents === 'string' ? contents : new TextDecoder().decode(contents)
         },
         realPath: async (path) => {
             const resolved = resolve(path)
@@ -337,17 +336,6 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         removeFolder: async (folder) => {
             for (const path of Object.keys(files).filter((file) => file.startsWith(`${folder}/`))) {
                 delete files[path]
-            }
-        },
-        unpackZip: async (archive, folder) => {
-            const unpacked = Object.entries(unzipSync(archive))
-                .filter(([name]) => !name.endsWith('/'))
-                .map(([name, bytes]) => [zipEntryPath(folder, name), new TextDecoder().decode(bytes)] as const)
-            for (const path of Object.keys(files).filter((file) => file.startsWith(`${folder}/`))) {
-                delete files[path]
-            }
-            for (const [path, contents] of unpacked) {
-                files[path] = contents
             }
         },
         importModule: async (path) => {
@@ -485,4 +473,44 @@ export const FAKE_WORKLOAD_PROVIDER: WorkloadProvider = {
     missingTokenHint: 'Turn on OIDC tokens in Fake CI.',
     configPath: '.fake-ci.yml',
     nameFromRemote: (remote) => remote.match(/ci\.example\.com[:/](.+?)(?:\.git)?$/)?.[1],
+}
+
+// A zip archive with each file deflated, in the layout hog's zip reader expects.
+export function zipOf(files: Record<string, Uint8Array>): Uint8Array {
+    const locals: Uint8Array[] = []
+    const centrals: Uint8Array[] = []
+    let offset = 0
+    for (const [name, contents] of Object.entries(files)) {
+        const nameBytes = new TextEncoder().encode(name)
+        const data = deflateRawSync(contents)
+        const crc = Bun.hash.crc32(contents)
+        const local = Buffer.alloc(30 + nameBytes.length)
+        local.writeUInt32LE(0x04034b50, 0)
+        local.writeUInt16LE(8, 8)
+        local.writeUInt32LE(crc, 14)
+        local.writeUInt32LE(data.length, 18)
+        local.writeUInt32LE(contents.length, 22)
+        local.writeUInt16LE(nameBytes.length, 26)
+        local.set(nameBytes, 30)
+        const central = Buffer.alloc(46 + nameBytes.length)
+        central.writeUInt32LE(0x02014b50, 0)
+        central.writeUInt16LE(8, 10)
+        central.writeUInt32LE(crc, 16)
+        central.writeUInt32LE(data.length, 20)
+        central.writeUInt32LE(contents.length, 24)
+        central.writeUInt16LE(nameBytes.length, 28)
+        central.writeUInt32LE(offset, 42)
+        central.set(nameBytes, 46)
+        locals.push(local, data)
+        centrals.push(central)
+        offset += local.length + data.length
+    }
+    const directory = Buffer.concat(centrals)
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    end.writeUInt16LE(centrals.length, 8)
+    end.writeUInt16LE(centrals.length, 10)
+    end.writeUInt32LE(directory.length, 12)
+    end.writeUInt32LE(offset, 16)
+    return new Uint8Array(Buffer.concat([...locals, directory, end]))
 }

@@ -9,9 +9,8 @@ export const review: Step = {
         // Passed with the install, `--reviewed` would skip reading the rules again, so it counts only on
         // a run that starts here, after this step asked for it.
         const early = run.input.reviewed === true && !run.startedOn('review')
-        const reviewed = !early && run.input.reviewed === true
 
-        if (reviewed) {
+        if (run.input.reviewed === true && !early) {
             await run.complete('review')
             return undefined
         }

@@ -110,8 +110,8 @@ export interface Runtime {
     listEntries: (folder: string) => Promise<{ files: string[]; folders: string[] }>
     // The files under `cwd` that match a glob pattern, as paths relative to it, sorted.
     glob: (pattern: string, cwd: string) => Promise<string[]>
-    // Writes a project file, such as a generated SDK, and creates the folders above it.
-    writeFile: (path: string, contents: string) => Promise<void>
+    // Writes a file, such as a generated SDK or a file of the Wizard's bundle, and creates the folders above it.
+    writeFile: (path: string, contents: string | Uint8Array) => Promise<void>
     // Where a write to `path` lands, with every link resolved. A missing file resolves inside its
     // folder's real path. Throws for a link to a missing file, whose write could land anywhere.
     realPath: (path: string) => Promise<string>
@@ -124,9 +124,6 @@ export interface Runtime {
     removeFile: (path: string) => Promise<void>
     // Deletes a folder and everything in it. A missing folder is not an error.
     removeFolder: (folder: string) => Promise<void>
-    // Replaces the folder with the files in a zip archive. An entry whose path leaves the folder fails
-    // the whole unpack, before anything is written.
-    unpackZip: (archive: Uint8Array, folder: string) => Promise<void>
     // Loads a JavaScript module from a file, such as the Wizard's bundle, in this process.
     importModule: (path: string) => Promise<unknown>
     // Ends the process when the command finishes, even with timers or sockets still open. A program that
@@ -174,20 +171,6 @@ function browserCommand(url: string): string[] {
         default:
             return ['xdg-open', url]
     }
-}
-
-// Where a zip entry lands in `folder`. A name that is absolute or climbs out with `..` is refused, so an
-// archive can't write outside the folder it unpacks into.
-export function zipEntryPath(folder: string, name: string): string {
-    const parts = name.split(/[\\/]/)
-    if (name.startsWith('/') || /^[a-z]:/i.test(name) || parts.some((part) => part === '..')) {
-        throw new HogError(
-            'invalid_archive',
-            `The archive has a file outside its folder: ${name}.`,
-            'Run the command again in a few minutes.'
-        )
-    }
-    return join(folder, ...parts.filter((part) => part !== '' && part !== '.'))
 }
 
 // `bun src/index.ts` runs as the bun executable, a compiled hog as itself.
@@ -487,17 +470,6 @@ export function processRuntime(): Runtime {
         },
         removeFile: (path) => rm(path, { force: true }),
         removeFolder: (folder) => rm(folder, { recursive: true, force: true }),
-        unpackZip: async (archive, folder) => {
-            const { unzipSync } = await import('fflate')
-            const entries = Object.entries(unzipSync(archive))
-                .filter(([name]) => !name.endsWith('/'))
-                .map(([name, bytes]) => ({ path: zipEntryPath(folder, name), bytes }))
-            await rm(folder, { recursive: true, force: true })
-            for (const { path, bytes } of entries) {
-                await mkdir(dirname(path), { recursive: true })
-                await writeFile(path, bytes)
-            }
-        },
         importModule: (path) => import(pathToFileURL(path).href),
         endProcessWhenDone: () => {
             endProcess = true

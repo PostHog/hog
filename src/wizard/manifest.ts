@@ -1,38 +1,35 @@
 import { z } from 'zod'
 
 import { HogError } from '@/core/errors'
-import { parseJson } from '@/core/json'
+import { parseJson, parseJsonOrUndefined } from '@/core/json'
 import type { Runtime } from '@/core/runtime'
-import { parseVersion } from '@/updates/version'
+import { ArtifactSchema, VersionText } from '@/updates/manifest'
 
 // The Wizard publishes its archive and this manifest with every GitHub release. HOG_WIZARD_RELEASES_URL
 // points hog at another copy, for tests and mirrors.
-export const WIZARD_RELEASES_URL = 'https://github.com/PostHog/wizard/releases'
+const WIZARD_RELEASES_URL = 'https://github.com/PostHog/wizard/releases'
 export const MANIFEST_FILE = 'posthog-wizard.json'
 
 // The archive shape this hog can start. The Wizard raises it when the shape changes, so an older hog
 // asks for an upgrade instead of running an archive it can't start.
-export const WIZARD_LAYOUT = 1
+const WIZARD_LAYOUT = 1
 
-const FileName = z.string().regex(/^[\w.-]+$/)
-
-export const WizardCommandSchema = z.object({
-    name: z.string().regex(/^[a-z][a-z0-9-]*$/),
-    aliases: z.array(z.string()),
-    description: z.string(),
-})
-
-export const WizardManifestSchema = z.object({
-    version: z.string().refine((text) => parseVersion(text) !== undefined, { error: 'Not a semver version' }),
+const WizardManifestSchema = z.object({
+    version: VersionText,
     layout: z.number().int(),
-    archive: FileName,
-    entry: FileName,
+    archive: ArtifactSchema.shape.file,
+    entry: ArtifactSchema.shape.file,
     size: z.number().int().positive(),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    commands: z.array(WizardCommandSchema),
+    sha256: ArtifactSchema.shape.sha256,
+    commands: z.array(
+        z.object({
+            name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+            aliases: z.array(z.string()),
+            description: z.string(),
+        })
+    ),
 })
 
-export type WizardCommand = z.infer<typeof WizardCommandSchema>
 export type WizardManifest = z.infer<typeof WizardManifestSchema>
 
 function releasesUrl(runtime: Pick<Runtime, 'env'>): string {
@@ -49,11 +46,9 @@ export function archiveUrl(runtime: Pick<Runtime, 'env'>, manifest: WizardManife
     return `${releasesUrl(runtime)}/download/v${manifest.version}/${manifest.archive}`
 }
 
-export function parseWizardManifest(text: string): WizardManifest {
-    return parseJson(text, WizardManifestSchema, {
-        code: 'invalid_wizard_manifest',
-        hint: "The Wizard's release manifest is broken. Run the command again in a few minutes.",
-    })
+// For a manifest hog wrote next to a Wizard it unpacked, where a broken one only means a broken folder.
+export function readWizardManifest(text: string): WizardManifest | undefined {
+    return parseJsonOrUndefined(text, WizardManifestSchema)
 }
 
 // Resolves to undefined when the manifest can't be downloaded, so the caller can fall back to a Wizard
@@ -70,12 +65,15 @@ export async function fetchWizardManifest(
     if (!response.ok) {
         return undefined
     }
-    return parseWizardManifest(await response.text())
+    return parseJson(await response.text(), WizardManifestSchema, {
+        code: 'invalid_wizard_manifest',
+        hint: "The Wizard's release manifest is broken. Run the command again in a few minutes.",
+    })
 }
 
-// The Wizard command that `name` starts, by name or alias.
-export function findWizardCommand(manifest: WizardManifest, name: string): WizardCommand | undefined {
-    return manifest.commands.find((command) => command.name === name || command.aliases.includes(name))
+// Whether the Wizard has a command named `name`, by name or alias.
+export function hasWizardCommand(manifest: WizardManifest, name: string): boolean {
+    return manifest.commands.some((command) => command.name === name || command.aliases.includes(name))
 }
 
 export function assertLayout(manifest: WizardManifest): void {

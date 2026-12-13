@@ -252,7 +252,7 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
         if (help) {
             command.addHelpText('after', help)
         }
-        if (node.passesUnknownOptions) {
+        if (node.passesUnknownOptions && personAtTerminal(mode, runtime)) {
             command.allowUnknownOption()
         }
 
@@ -442,8 +442,7 @@ function expandShortcut(argv: readonly string[]): string[] {
 
 // A command that passes unknown options hands a person's operands to another program, such as the
 // Wizard. `--` before the first operand stops hog from reading that program's options as its own, such
-// as `--help`. Options before that operand are still hog's. An agent's options stay hog's everywhere,
-// so `hog setup status -o json` works for it.
+// as `--help`. Options before that operand are still hog's.
 function endOptionsAtOperands(argv: readonly string[]): string[] {
     const route = resolveRoute(preParse(argv).tokens)
     if (route.node?.kind !== 'command' || !route.node.passesUnknownOptions) {
@@ -697,19 +696,22 @@ function captureFailure(telemetry: Telemetry, command: string | undefined, error
     })
 }
 
-export async function run(argv: readonly string[], baseRuntime: Runtime): Promise<number> {
-    if (argv[0] === COMPLETE_ARG) {
+export async function run(given: readonly string[], baseRuntime: Runtime): Promise<number> {
+    if (given[0] === COMPLETE_ARG) {
         // The word under the cursor stays as typed, so `whoami<Tab>` isn't expanded to `auth status`.
-        const words = [...expandShortcut(argv.slice(1, -1)), ...argv.slice(-1)]
+        const words = [...expandShortcut(given.slice(1, -1)), ...given.slice(-1)]
         baseRuntime.writeStdout(formatCompletions(complete(COMMANDS, SHORTCUTS, words)))
         return EXIT_SUCCESS
     }
     const notices = new Notices(baseRuntime)
     const runtime: Runtime = { ...baseRuntime, fetch: notices.watch(baseRuntime.fetch) }
-    const { format, debug, noFail, noTelemetry, tokens } = preParse(argv)
     const terminal = { isTTY: runtime.stdoutIsTTY, hasColors: runtime.stdoutHasColors, columns: runtime.stdoutColumns }
     const envFormat = GLOBAL_OPTIONS.output.choices.find((choice) => choice === runtime.env.HOG_OUTPUT)
-    const mode = resolveMode(runtime.env, terminal, format ?? envFormat)
+    const mode = resolveMode(runtime.env, terminal, preParse(given).format ?? envFormat)
+    // Ends hog's options before a person's Wizard options, so flags such as --debug after the Wizard
+    // command reach only the Wizard.
+    const argv = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expandShortcut(given)) : given
+    const { debug, noFail, noTelemetry, tokens } = preParse(argv)
     const state: RunState = { exitCode: EXIT_SUCCESS }
     const optOuts = await configOptOuts(runtime)
     const telemetry = new Telemetry(
@@ -751,10 +753,9 @@ export async function run(argv: readonly string[], baseRuntime: Runtime): Promis
         return EXIT_SUCCESS
     }
     const isHelp = commandIndex !== undefined && argv[commandIndex] === 'help'
-    const expanded = expandShortcut(
+    const args = expandShortcut(
         isHelp ? [...argv.slice(0, commandIndex), ...argv.slice(commandIndex + 1), '--help'] : argv
     )
-    const args = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expanded) : expanded
     // Help and --version answer at once, so they don't wait for a request to finish.
     const answersAtOnce =
         isHelp || tokens.some((token) => token.kind === 'option' && ['help', 'h', 'version', 'V'].includes(token.name))

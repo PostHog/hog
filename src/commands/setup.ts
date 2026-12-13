@@ -1,14 +1,15 @@
 import { z } from 'zod'
 
 import { personAtTerminal } from '@/core/agent'
-import { defineCommand, type OptionSpec } from '@/core/command'
+import { defineCommand, longFlag, type OptionSpec, type OptionValues } from '@/core/command'
+import type { Context } from '@/core/context'
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
-import { escapeControls } from '@/core/output'
+import { escapeControls, type Output } from '@/core/output'
 import { parseOrThrow, type ParseFailure } from '@/core/schema'
 import { REGION_IDS } from '@/posthog/host'
 import { PRODUCT_IDS, ProductListSchema } from '@/setup/products'
 import type { SetupResult } from '@/setup/result'
-import type { WizardSetup } from '@/wizard/setup'
+import type { WizardSetup } from '@/wizard/run'
 
 const Reason = z
     .string()
@@ -47,15 +48,66 @@ const OPTIONS = {
     },
 } as const satisfies Record<string, OptionSpec>
 
+type SetupOptions = OptionValues<typeof OPTIONS>
+
 const AGENT_LEADING_KEYS = ['step', 'status', 'code', 'next', 'done'] as const
 
 function ranWizard(result: SetupResult | WizardSetup): result is WizardSetup {
     return 'wizardVersion' in result
 }
 
-function agentResult(result: SetupResult): unknown {
-    const { skills } = result.context
-    return skills ? { ...result, context: { ...result.context, skills: skills.map((skill) => skill.id) } } : result
+// The steps are for agents and scripts, so `-o text` prints the same JSON. After the Wizard, hog adds
+// nothing to its screens.
+function printSteps({ result, out }: { result: SetupResult | WizardSetup; out: Output }): void {
+    if (!ranWizard(result)) {
+        const { skills } = result.context
+        out.json(
+            skills ? { ...result, context: { ...result.context, skills: skills.map((skill) => skill.id) } } : result,
+            { first: AGENT_LEADING_KEYS }
+        )
+    }
+}
+
+const isSet = (value: unknown): boolean => value !== undefined && value !== false
+
+// Options an agent passes with what it worked out from the conversation. The Wizard asks a person instead.
+const AGENT_OPTIONS = (Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]).filter((name) => name !== 'products')
+
+// `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run.
+async function setupWithWizard(
+    ctx: Context,
+    next: boolean,
+    words: readonly string[],
+    options: SetupOptions
+): Promise<WizardSetup> {
+    if (!next) {
+        throw new HogError(
+            'setup_status_for_agents',
+            '`hog setup status` shows the step a coding agent is on.',
+            'Run `hog setup` to set up PostHog with the Wizard.',
+            EXIT_USAGE
+        )
+    }
+    const agentOption = AGENT_OPTIONS.find((name) => isSet(options[name]))
+    if (agentOption !== undefined) {
+        throw new HogError(
+            'setup_option_for_agents',
+            `\`${longFlag(agentOption)}\` is for coding agents.`,
+            'Run `hog setup` without it. The Wizard asks you for what it needs.',
+            EXIT_USAGE
+        )
+    }
+    const products = options.products ?? []
+    if (products.length > 1) {
+        throw new HogError(
+            'wizard_one_product',
+            'The Wizard sets up one product at a time.',
+            `Run \`hog setup --products <id>\` for each one, or ask your coding agent to run \`hog setup --products ${products.join(',')}\`.`,
+            EXIT_USAGE
+        )
+    }
+    const { runWizard } = await import('@/wizard/run')
+    return runWizard(ctx, products[0], words)
 }
 
 export default defineCommand({
@@ -95,23 +147,12 @@ export default defineCommand({
 
     async run({ args, options, ctx }): Promise<SetupResult | WizardSetup> {
         const words = args.words ?? []
+        const next = words[0] !== 'status'
         if (personAtTerminal(ctx.mode, ctx.runtime)) {
-            const { setupWithWizard } = await import('@/wizard/setup')
-            return setupWithWizard(ctx, words, options)
+            return setupWithWizard(ctx, next, words, options)
         }
 
-        // Only a person's unknown options go to the Wizard. An agent's are a mistake.
-        const unknownOption = words.find((word) => word.startsWith('-'))
-        if (unknownOption !== undefined) {
-            throw new HogError(
-                'usage_error',
-                `Unknown option '${escapeControls(unknownOption)}'.`,
-                'Run `hog setup --help` to see its options.',
-                EXIT_USAGE
-            )
-        }
-        const [action, ...extra] = words
-        if (action !== undefined && (action !== 'status' || extra.length > 0)) {
+        if (words.length > (next ? 0 : 1)) {
             throw new HogError(
                 'invalid_setup_command',
                 `There is no \`hog setup ${escapeControls(words.join(' '))}\`.`,
@@ -119,10 +160,7 @@ export default defineCommand({
                 EXIT_USAGE
             )
         }
-
-        const next = action !== 'status'
-        const given = Object.values(options).some((value) => value !== undefined && value !== false)
-        if (!next && given) {
+        if (!next && Object.values(options).some(isSet)) {
             throw new HogError(
                 'setup_status_takes_no_options',
                 '`hog setup status` takes no options.',
@@ -142,17 +180,8 @@ export default defineCommand({
         return { ...(await runSetup(ctx, { next, ...options })), hog }
     },
 
-    // The steps are for agents and scripts, so `-o text` prints the same JSON. After the Wizard, hog adds
-    // nothing to its screens.
-    human({ result, out }) {
-        if (!ranWizard(result)) {
-            out.json(agentResult(result), { first: AGENT_LEADING_KEYS })
-        }
-    },
-
-    agent({ result, out }) {
-        out.json(ranWizard(result) ? result : agentResult(result), { first: AGENT_LEADING_KEYS })
-    },
+    human: printSteps,
+    agent: printSteps,
 
     // The agent does `run` and `read` itself, so only an approval waits on the person.
     exitCode: (result) => {
@@ -171,7 +200,7 @@ export default defineCommand({
                   wizard_exit_code: result.exitCode,
               }
             : {
-                  setup_action: args.words?.[0] ?? 'run',
+                  setup_action: args.words?.[0] === 'status' ? 'status' : 'run',
                   setup_step: result.step,
                   setup_status: result.status,
                   setup_code: result.code,

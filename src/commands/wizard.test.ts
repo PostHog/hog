@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { strToU8, zipSync } from 'fflate'
 
 import { EXIT_CANCELLED, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
+import { runHog, zipOf, type FakeRuntimeOptions, type HogRun } from '@/testing'
 
 const RELEASES = 'https://github.com/PostHog/wizard/releases'
 const MANIFEST_URL = `${RELEASES}/latest/download/posthog-wizard.json`
@@ -21,7 +20,9 @@ interface Release {
 }
 
 function release(version: string, files: Record<string, string> = { 'wizard.js': '// bundle' }): Release {
-    const archive = zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])))
+    const archive = zipOf(
+        Object.fromEntries(Object.entries(files).map(([name, text]) => [name, new TextEncoder().encode(text)]))
+    )
     return {
         archive,
         manifest: {
@@ -45,6 +46,10 @@ function installed(version: string): Record<string, string> {
     }
 }
 
+function releaseRequests(result: HogRun): string[] {
+    return result.requests.map((request) => request.url).filter((url) => url.startsWith(RELEASES))
+}
+
 interface WizardCall {
     path: string
     args: readonly string[]
@@ -62,6 +67,7 @@ async function wizard(
     const calls: WizardCall[] = []
     const result = await runHog(argv, {
         stdoutIsTTY: true,
+        telemetryToken: 'phc_telemetry',
         ...options,
         env: { NO_COLOR: '1', ...options.env },
         respond: (url) => {
@@ -88,7 +94,6 @@ async function wizard(
 
 describe('the Wizard', () => {
     test.each<[string, string[], Record<string, string>, readonly string[], boolean]>([
-        ['hog setup starts the Wizard for a person', ['setup'], {}, [], false],
         [
             'one product starts its Wizard command',
             ['setup', '--products', 'error-tracking'],
@@ -103,7 +108,6 @@ describe('the Wizard', () => {
             [],
             false,
         ],
-        ['hog wizard starts the Wizard', ['wizard'], {}, [], false],
         [
             'hog wizard passes the command and its options',
             ['wizard', 'error-tracking', '--install-dir', 'app'],
@@ -135,10 +139,7 @@ describe('the Wizard', () => {
                 },
             },
         ])
-        expect(result.requests.map((request) => request.url)).toEqual([
-            MANIFEST_URL,
-            `${RELEASES}/download/v3.4.1/posthog-wizard.zip`,
-        ])
+        expect(releaseRequests(result)).toEqual([MANIFEST_URL, `${RELEASES}/download/v3.4.1/posthog-wizard.zip`])
         expect(result.endProcess.requested).toBe(true)
         expect(result.stdout).not.toContain('PostHog is set up')
     })
@@ -152,24 +153,6 @@ describe('the Wizard', () => {
         const result = await wizard(['wizard'], { exitCode: wizardCode })
 
         expect(result.exitCode).toBe(hogCode)
-    })
-
-    test.each<[string, string[], string]>([
-        ['hog setup status', ['setup', 'status'], '`hog setup status` shows the step a coding agent is on.'],
-        ['--reason', ['setup', '--reason', 'Track signups'], '`--reason` is for coding agents.'],
-        ['two products', ['setup', '--products', 'error-tracking,logs'], 'The Wizard sets up one product at a time.'],
-        [
-            'a product the Wizard has no command for',
-            ['setup', '--products', 'logs'],
-            "The Wizard can't set up Logs yet.",
-        ],
-        ['a command the Wizard does not have', ['wizard', 'nope'], 'The Wizard has no `nope` command.'],
-    ])('a person who passes %s gets no Wizard', async (_case, argv, message) => {
-        const result = await wizard(argv)
-
-        expect(result.stderr).toStartWith(`Error: ${message}\n`)
-        expect(result.exitCode).toBe(EXIT_USAGE)
-        expect(result.calls).toEqual([])
     })
 
     test.each(['setup', 'wizard', 'install', 'init'])(
@@ -187,15 +170,48 @@ describe('the Wizard', () => {
         }
     )
 
-    test.each([
-        ['an unknown option', ['setup', '--install-dir', 'app'], "Unknown option '--install-dir'."],
-        ['a Wizard command', ['wizard', 'error-tracking'], 'There is no `hog setup error-tracking`.'],
-    ])('an agent that passes %s gets a usage error, not the Wizard', async (_case, argv, message) => {
-        const result = await wizard(argv, { env: AGENT })
+    test.each<[string, string[], Record<string, string>, string]>([
+        [
+            'a person: hog setup status',
+            ['setup', 'status'],
+            {},
+            '`hog setup status` shows the step a coding agent is on.',
+        ],
+        ['a person: --reason', ['setup', '--reason', 'Track signups'], {}, '`--reason` is for coding agents.'],
+        [
+            'a person: two products',
+            ['setup', '--products', 'error-tracking,logs'],
+            {},
+            'The Wizard sets up one product at a time.',
+        ],
+        [
+            'a person: a product the Wizard has no command for',
+            ['setup', '--products', 'logs'],
+            {},
+            "The Wizard can't set up Logs yet.",
+        ],
+        ['a person: a command the Wizard does not have', ['wizard', 'nope'], {}, 'The Wizard has no `nope` command.'],
+        ['an agent: an unknown option', ['setup', '--install-dir', 'app'], AGENT, "Unknown option '--install-dir'"],
+        ['an agent: a Wizard command', ['wizard', 'error-tracking'], AGENT, 'There is no `hog setup error-tracking`.'],
+    ])('%s is a usage error that starts no Wizard', async (_case, argv, env, message) => {
+        const result = await wizard(argv, { env })
 
-        expect(result.error().message).toBe(message)
+        expect(result.stderr).toContain(message)
         expect(result.exitCode).toBe(EXIT_USAGE)
         expect(result.calls).toEqual([])
+    })
+
+    test('with TLS verification off, the Wizard hog downloaded before runs, and nothing is downloaded', async () => {
+        const first = await wizard(['wizard'])
+        const tlsOff = { env: { HOG_SKIP_SSL_VERIFICATION: '1' } }
+
+        const cached = await wizard(['wizard'], { ...tlsOff, files: first.files })
+        const fresh = await wizard(['wizard'], tlsOff)
+
+        expect(cached.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
+        expect(releaseRequests(cached)).toEqual([])
+        expect(fresh.stderr).toContain("hog doesn't download the Wizard with TLS verification off")
+        expect(releaseRequests(fresh)).toEqual([])
     })
 
     test('a terminal too small for the Wizard downloads nothing', async () => {
@@ -204,14 +220,7 @@ describe('the Wizard', () => {
         expect(result.stderr).toStartWith(
             'Error: The Wizard needs a terminal at least 80 columns wide and 28 rows tall.\nMake the window bigger and run the command again. Or ask your coding agent to run `hog setup`.\n'
         )
-        expect(result.requests).toEqual([])
-    })
-
-    test('an agent that runs hog setup gets the steps, not the Wizard', async () => {
-        const result = await wizard(['setup', 'status'], { env: AGENT })
-
-        expect(result.calls).toEqual([])
-        expect(result.json()).toMatchObject({ step: 'purpose' })
+        expect(releaseRequests(result)).toEqual([])
     })
 
     test.each<[string, Release, string]>([
@@ -223,7 +232,7 @@ describe('the Wizard', () => {
         [
             'an archive with a file outside its folder',
             release('3.4.1', { '../escape.js': '// x' }),
-            'The archive has a file outside its folder: ../escape.js.',
+            "The Wizard's archive has a file outside its folder: ../escape.js.",
         ],
         [
             'a Wizard that needs a newer hog',
@@ -243,7 +252,7 @@ describe('the Wizard', () => {
         const again = await wizard(['wizard'], { files: first.files })
         const offline = await wizard(['wizard'], { files: first.files, latest: null })
 
-        expect(again.requests.map((request) => request.url)).toEqual([MANIFEST_URL])
+        expect(releaseRequests(again)).toEqual([MANIFEST_URL])
         expect(offline.exitCode).toBe(EXIT_SUCCESS)
         expect(offline.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
     })

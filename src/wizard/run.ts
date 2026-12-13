@@ -2,22 +2,26 @@ import { join } from 'node:path'
 
 import type { Context } from '@/core/context'
 import { EXIT_CANCELLED, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
+import { escapeControls } from '@/core/output'
+import { productLabel, type ProductId } from '@/setup/products'
 
 import { installWizard } from './install'
-import type { WizardManifest } from './manifest'
+import { hasWizardCommand, type WizardManifest } from './manifest'
 
 // The smallest terminal the Wizard's screens fit in.
-export const MIN_COLUMNS = 80
-export const MIN_ROWS = 28
+const MIN_COLUMNS = 80
+const MIN_ROWS = 28
 
 // The command a person types to start the Wizard through hog. It reaches the Wizard's hints and
 // analytics, so it never names a path on this machine.
-export const WIZARD_COMMAND = 'hog wizard'
+const WIZARD_COMMAND = 'hog wizard'
 
 export const AGENT_HINT = 'Or ask your coding agent to run `hog setup`.'
 
-export interface WizardRun {
+export interface WizardSetup {
     wizardVersion: string
+    // The Wizard command the run started, or undefined for the Wizard's own pick.
+    wizardCommand: string | undefined
     exitCode: number
 }
 
@@ -35,7 +39,7 @@ function isWizardBundle(value: unknown): value is WizardBundle {
 }
 
 // hog exits with its own codes only, so a script that branches on them never sees one of the Wizard's.
-export function hogExitCode(wizardCode: number): number {
+function hogExitCode(wizardCode: number): number {
     switch (wizardCode) {
         case EXIT_SUCCESS:
         case EXIT_USAGE:
@@ -55,6 +59,37 @@ function checkTerminalSize(ctx: Context): void {
             `Make the window bigger and run the command again. ${AGENT_HINT}`
         )
     }
+}
+
+// The Wizard's default run sets up product analytics, so that product has no command of its own.
+function commandLine(product: ProductId | undefined, words: readonly string[]): string[] {
+    return product === undefined || product === 'product-analytics' ? [...words] : [product, ...words]
+}
+
+// The Wizard command in a command line, or undefined when it starts with an option, such as
+// `--install-dir app`, and the Wizard picks what to set up.
+function commandWord(args: readonly string[]): string | undefined {
+    const [first] = args
+    return first === undefined || first.startsWith('-') ? undefined : first
+}
+
+function checkCommand(manifest: WizardManifest, product: ProductId | undefined, command: string | undefined): void {
+    if (command === undefined || hasWizardCommand(manifest, command)) {
+        return
+    }
+    throw product === undefined
+        ? new HogError(
+              'unknown_wizard_command',
+              `The Wizard has no \`${escapeControls(command)}\` command.`,
+              `Run \`hog setup\` to pick what to set up. ${AGENT_HINT}`,
+              EXIT_USAGE
+          )
+        : new HogError(
+              'wizard_has_no_product',
+              `The Wizard can't set up ${productLabel(product)} yet.`,
+              `Ask your coding agent to run \`hog setup --products ${product}\`.`,
+              EXIT_USAGE
+          )
 }
 
 async function loadBundle(ctx: Context, folder: string, manifest: WizardManifest): Promise<WizardBundle> {
@@ -79,16 +114,20 @@ async function loadBundle(ctx: Context, folder: string, manifest: WizardManifest
     return bundle
 }
 
-// Runs the Wizard in this process with a person at the terminal. `check` sees the manifest before the
-// Wizard starts, so a caller can refuse a command this Wizard doesn't have.
+// Runs the Wizard in this process for a person at the terminal: `product`'s command, or the Wizard command
+// in `words`, with the options after it.
 export async function runWizard(
     ctx: Context,
-    args: readonly string[],
-    check: (manifest: WizardManifest) => void = () => {}
-): Promise<WizardRun> {
+    product: ProductId | undefined,
+    words: readonly string[]
+): Promise<WizardSetup> {
     checkTerminalSize(ctx)
-    const { folder, manifest } = await installWizard(ctx.runtime, ctx.prompts)
-    check(manifest)
+    const { folder, manifest } = await installWizard(ctx.runtime, ctx.prompts, {
+        verifiesTls: ctx.globals.skipSslVerification !== true,
+    })
+    const args = commandLine(product, words)
+    const command = commandWord(args)
+    checkCommand(manifest, product, command)
     const bundle = await loadBundle(ctx, folder, manifest)
 
     // The Wizard's Ink screens and analytics can keep the process alive after it returns.
@@ -96,8 +135,8 @@ export async function runWizard(
     const code = await ctx.status.handOff(() =>
         bundle.run(args, {
             launcher: { name: 'hog', command: WIZARD_COMMAND, runId: ctx.telemetry.invocationId },
-            noTelemetry: ctx.globals.noTelemetry === true,
+            noTelemetry: !ctx.telemetry.isEnabled,
         })
     )
-    return { wizardVersion: manifest.version, exitCode: hogExitCode(code) }
+    return { wizardVersion: manifest.version, wizardCommand: command, exitCode: hogExitCode(code) }
 }

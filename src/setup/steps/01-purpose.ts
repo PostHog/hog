@@ -40,11 +40,10 @@ export const purpose: Step = {
         const { ctx, input } = run
         const named = await run.namedHost()
         const lastLogin = named === undefined ? fallbackHost(await readSettings(ctx.runtime)) : undefined
-        const given = { reason: input.reason, products: input.products, region: input.region }
-        const { reason, products, region } = given
+        const { reason, products, region } = input
 
         if (reason === undefined || products === undefined) {
-            if (Object.values(given).some((answer) => answer !== undefined)) {
+            if ([reason, products, region].some((answer) => answer !== undefined)) {
                 const missing = reason === undefined ? '--reason' : '--products'
                 throw new HogError(
                     'setup_needs_answers',

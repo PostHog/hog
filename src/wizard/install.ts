@@ -1,11 +1,14 @@
-import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { HogError } from '@/core/errors'
+import { escapeControls } from '@/core/output'
+import { isInside } from '@/core/paths'
 import type { Prompts } from '@/core/prompts'
 import type { Runtime } from '@/core/runtime'
 import { posthogPath } from '@/posthog/credentials'
-import { compareVersions, parseVersion, type Version } from '@/updates/version'
+import { extractAll, MAX_EXTRACTED_BYTES } from '@/updates/archive'
+import { readAtMost, sha256 } from '@/updates/download'
+import { compareVersions, parseVersion } from '@/updates/version'
 
 import {
     archiveUrl,
@@ -13,7 +16,7 @@ import {
     fetchWizardManifest,
     MANIFEST_FILE,
     manifestUrl,
-    parseWizardManifest,
+    readWizardManifest,
     type WizardManifest,
 } from './manifest'
 
@@ -28,6 +31,8 @@ const KEPT_VERSIONS = 2
 
 const ARCHIVE_TIMEOUT_MS = 120_000
 
+const RETRY_HINT = 'Run the command again in a few minutes.'
+
 function wizardHome(runtime: Pick<Runtime, 'env' | 'homeDir'>): string {
     const home = posthogPath(runtime, 'wizard')
     if (home === undefined) {
@@ -37,41 +42,39 @@ function wizardHome(runtime: Pick<Runtime, 'env' | 'homeDir'>): string {
             'Set HOG_HOME to a folder hog can write to, then run the command again.'
         )
     }
-    return home
+    return resolve(home)
 }
 
 // A version folder holds a Wizard only once its manifest is in it. hog writes the manifest after the
 // last file, so a folder an interrupted download left behind doesn't count.
 async function readInstalled(runtime: Runtime, folder: string): Promise<WizardManifest | undefined> {
-    const file = join(folder, MANIFEST_FILE)
-    if (!(await runtime.exists(file))) {
-        return undefined
-    }
-    try {
-        const manifest = parseWizardManifest(await runtime.readFile(file))
-        return (await runtime.exists(join(folder, manifest.entry))) ? manifest : undefined
-    } catch {
-        return undefined
-    }
+    const text = await runtime.readFile(join(folder, MANIFEST_FILE)).catch(() => undefined)
+    const manifest = text === undefined ? undefined : readWizardManifest(text)
+    return manifest && (await runtime.exists(join(folder, manifest.entry))) ? manifest : undefined
 }
 
-// Every Wizard in the folder, newest first.
-async function listInstalled(runtime: Runtime, home: string): Promise<InstalledWizard[]> {
+// The version folders in the Wizard folder, newest first, from their names alone.
+async function versionFolders(runtime: Runtime, home: string): Promise<string[]> {
     if (!(await runtime.isDirectory(home))) {
         return []
     }
-    const installed: (InstalledWizard & { version: Version })[] = []
-    for (const name of (await runtime.listEntries(home)).folders) {
-        const version = parseVersion(name)
-        const folder = join(home, name)
-        const manifest = version === undefined ? undefined : await readInstalled(runtime, folder)
-        if (version !== undefined && manifest?.version === name) {
-            installed.push({ folder, manifest, version })
+    return (await runtime.listEntries(home)).folders
+        .flatMap((name) => {
+            const version = parseVersion(name)
+            return version ? [{ name, version }] : []
+        })
+        .sort((a, b) => compareVersions(b.version, a.version))
+        .map(({ name }) => join(home, name))
+}
+
+async function newestInstalled(runtime: Runtime, home: string): Promise<InstalledWizard | undefined> {
+    for (const folder of await versionFolders(runtime, home)) {
+        const manifest = await readInstalled(runtime, folder)
+        if (manifest) {
+            return { folder, manifest }
         }
     }
-    return installed
-        .sort((a, b) => compareVersions(b.version, a.version))
-        .map(({ folder, manifest }) => ({ folder, manifest }))
+    return undefined
 }
 
 async function download(runtime: Runtime, manifest: WizardManifest): Promise<Uint8Array> {
@@ -87,16 +90,11 @@ async function download(runtime: Runtime, manifest: WizardManifest): Promise<Uin
         )
     }
     if (!response.ok) {
-        throw new HogError(
-            'wizard_unreachable',
-            `${url} answered with HTTP ${response.status}.`,
-            'Run the command again in a few minutes.'
-        )
+        throw new HogError('wizard_unreachable', `${url} answered with HTTP ${response.status}.`, RETRY_HINT)
     }
 
-    const archive = new Uint8Array(await response.arrayBuffer())
-    const sha256 = createHash('sha256').update(archive).digest('hex')
-    if (archive.byteLength !== manifest.size || sha256 !== manifest.sha256) {
+    const archive = await readAtMost(response, manifest.size)
+    if (archive.byteLength !== manifest.size || sha256(archive) !== manifest.sha256) {
         throw new HogError(
             'wizard_archive_mismatch',
             `The Wizard ${manifest.version} that hog downloaded doesn't match its release.`,
@@ -106,22 +104,57 @@ async function download(runtime: Runtime, manifest: WizardManifest): Promise<Uin
     return archive
 }
 
+// Every file is checked before the folder is replaced, so a bad archive leaves the folder as it was.
+async function unpack(runtime: Runtime, archive: Uint8Array, folder: string): Promise<void> {
+    let files: Map<string, Uint8Array>
+    try {
+        files = extractAll(archive, 'wizard.zip', MAX_EXTRACTED_BYTES, { keepPaths: true })
+    } catch (error) {
+        throw new HogError('invalid_wizard_archive', (error as Error).message, RETRY_HINT)
+    }
+    const entries = [...files].map(([name, bytes]) => {
+        const path = resolve(folder, name)
+        if (!isInside(folder, path)) {
+            throw new HogError(
+                'invalid_wizard_archive',
+                `The Wizard's archive has a file outside its folder: ${escapeControls(name)}.`,
+                RETRY_HINT
+            )
+        }
+        return { path, bytes }
+    })
+    await runtime.removeFolder(folder)
+    await Promise.all(entries.map(({ path, bytes }) => runtime.writeFile(path, bytes)))
+}
+
 async function removeOlder(runtime: Runtime, home: string): Promise<void> {
-    for (const { folder } of (await listInstalled(runtime, home)).slice(KEPT_VERSIONS)) {
+    for (const folder of (await versionFolders(runtime, home)).slice(KEPT_VERSIONS)) {
         await runtime.removeFolder(folder).catch(() => {})
     }
 }
 
-// The latest Wizard, downloaded once per version into the PostHog folder. Offline, the newest Wizard
-// hog downloaded before runs instead.
-export async function installWizard(runtime: Runtime, prompts: Prompts | undefined): Promise<InstalledWizard> {
+// The latest Wizard, downloaded once per version into the PostHog folder. Offline, or with TLS
+// verification off, when nothing hog downloads can be trusted, the newest Wizard hog downloaded before
+// runs instead.
+export async function installWizard(
+    runtime: Runtime,
+    prompts: Prompts | undefined,
+    { verifiesTls }: { verifiesTls: boolean }
+): Promise<InstalledWizard> {
     const home = wizardHome(runtime)
-    const latest = await fetchWizardManifest(runtime)
+    const latest = verifiesTls ? await fetchWizardManifest(runtime) : undefined
     if (latest === undefined) {
-        const [newest] = await listInstalled(runtime, home)
+        const newest = await newestInstalled(runtime, home)
         if (newest) {
             assertLayout(newest.manifest)
             return newest
+        }
+        if (!verifiesTls) {
+            throw new HogError(
+                'wizard_needs_tls',
+                "hog doesn't download the Wizard with TLS verification off, because it couldn't trust what it runs.",
+                'Run it without --skip-ssl-verification and HOG_SKIP_SSL_VERIFICATION.'
+            )
         }
         throw new HogError(
             'wizard_unreachable',
@@ -139,7 +172,7 @@ export async function installWizard(runtime: Runtime, prompts: Prompts | undefin
 
     const spinner = await prompts?.spinner(`Downloading the Wizard ${latest.version}`)
     try {
-        await runtime.unpackZip(await download(runtime, latest), folder)
+        await unpack(runtime, await download(runtime, latest), folder)
         await runtime.replaceFile(join(folder, MANIFEST_FILE), JSON.stringify(latest))
     } catch (error) {
         spinner?.error(`Couldn't download the Wizard ${latest.version}`)

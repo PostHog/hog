@@ -94,8 +94,9 @@ interface CommandDefinition<Args, Options, Result> {
     logo?(result: Result): boolean
     // Left out of help and `hog commands`, for something only people go looking for, like `hog say`.
     hidden?: boolean
-    // Options hog doesn't know join the last, variadic argument instead of failing, so `hog setup` can
-    // pass a person's options on to the Wizard. hog's own global options still apply to the command.
+    // For a person at a terminal, options hog doesn't know join the last, variadic argument instead of
+    // failing, and hog reads no options after the first operand, so `hog setup` can pass them to the
+    // Wizard. Agents and scripts get hog's usual unknown-option error.
     passesUnknownOptions?: boolean
     // Does the work and returns data. It never prints: `human` and `agent` decide how the data
     // looks. Import heavy dependencies here with `await import()`, so other commands don't load them.

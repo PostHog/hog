@@ -93,10 +93,7 @@ function fakeSkills(catalog: CatalogSkill[] = CATALOG): SkillsLibrary {
 }
 
 interface World {
-    run(
-        argv: string[],
-        extra?: { cwd?: string; telemetry?: boolean; person?: string[]; env?: Record<string, string> }
-    ): Promise<HogRun>
+    run(argv: string[], extra?: { cwd?: string; telemetry?: boolean; env?: Record<string, string> }): Promise<HogRun>
     files: Record<string, string>
     // When PostHog received each event, as epoch milliseconds.
     events: number[]
@@ -236,9 +233,7 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
                 return { status: 404, body: { detail: 'Not found.' } }
             }
             const result = await runHog(argv, {
-                env: { ...(extra.person ? { NO_COLOR: '1' } : AGENT), ...extra.env },
-                stdoutIsTTY: extra.person !== undefined,
-                answers: extra.person,
+                env: { ...AGENT, ...extra.env },
                 cwd: extra.cwd ?? cwd,
                 files: state.files,
                 keychain,

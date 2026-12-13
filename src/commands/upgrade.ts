@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import { z } from 'zod'
 
@@ -11,6 +10,7 @@ import { checkWorker } from '@/error-tracking/worker'
 import { brokenArchive, extractAll } from '@/updates/archive'
 import { type Channel, CHANNELS, channelFor, readChannel, writeChannel } from '@/updates/channel'
 import { rememberRelease, upgradeCommandFor } from '@/updates/check'
+import { readAtMost, sha256 } from '@/updates/download'
 import {
     detectInstallMethod,
     type InstallKind,
@@ -79,22 +79,6 @@ function trustedDownloadUrls(runtime: Runtime, manifest: Manifest, artifact: Art
     })
 }
 
-// Stops one chunk past the expected size, so a larger body fails the size check without being held whole.
-async function readAtMost(response: Response, limit: number): Promise<Uint8Array> {
-    const chunks: Uint8Array[] = []
-    let total = 0
-    if (response.body) {
-        for await (const chunk of response.body) {
-            chunks.push(chunk)
-            total += chunk.length
-            if (total > limit) {
-                break
-            }
-        }
-    }
-    return Buffer.concat(chunks, Math.min(total, limit + 1))
-}
-
 async function download(runtime: Runtime, urls: string[], size: number): Promise<Uint8Array> {
     for (const url of urls) {
         try {
@@ -109,10 +93,6 @@ async function download(runtime: Runtime, urls: string[], size: number): Promise
         `hog couldn't download ${urls[0]}.`,
         'Check your connection and run `hog upgrade` again.'
     )
-}
-
-function sha256(bytes: Uint8Array): string {
-    return createHash('sha256').update(bytes).digest('hex')
 }
 
 async function replaceSelf(runtime: Runtime, method: InstallMethod, manifest: Manifest): Promise<void> {
