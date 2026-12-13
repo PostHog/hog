@@ -77,10 +77,11 @@ export async function findGitRoot(
 }
 
 // The path to store in posthog.json, relative to its folder. A sibling folder stays relative, as
-// posthog-cli stored it, so the file works in any checkout.
+// posthog-cli stored it, so the file works in any checkout. Separators are forward slashes, so a file
+// written on Windows also works on macOS and Linux.
 export function storedPath(root: string, path: string): string {
     const rel = relative(root, path)
-    return isAbsolute(rel) ? path : rel
+    return isAbsolute(rel) ? path : rel.replaceAll(sep, '/')
 }
 
 // hog's own folder, where it keeps its settings, the approvals it waits for and, without a keychain,
