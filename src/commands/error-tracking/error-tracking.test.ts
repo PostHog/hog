@@ -17,12 +17,11 @@ import { z } from 'zod'
 
 import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { TelemetryBatch } from '@/core/telemetry'
 import { contentHash, SymbolDataType } from '@/error-tracking/container'
 import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING } from '@/error-tracking/run'
 import { deriveBaseName } from '@/error-tracking/symbols'
 import { Worker } from '@/error-tracking/worker'
-import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TEST_CREDENTIALS } from '@/testing'
+import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TelemetryRequest, TEST_CREDENTIALS } from '@/testing'
 
 import { GIT_REPO, SMALL_MAPPING } from '../../../test/parity/fixtures'
 import { HERMES_BUILD } from '../../../test/parity/hermes-fixtures'
@@ -50,13 +49,13 @@ const WORKLOAD_EXCHANGE = {
     scope: 'error_tracking:write',
 }
 
-const TELEMETRY = 'https://us.i.posthog.com/batch/'
+const TELEMETRY = 'https://us.i.posthog.com/i/v1/analytics/events'
 const COMMIT_ID_SHAPED = 'feedface'.repeat(5)
 
 function exception(result: HogRun): unknown {
     return result.requests
         .filter((request) => request.url === TELEMETRY)
-        .flatMap((request) => TelemetryBatch.parse(request.body).batch)
+        .flatMap((request) => TelemetryRequest.parse(request.body).batch)
         .find((event) => event.event === '$exception')?.properties
 }
 

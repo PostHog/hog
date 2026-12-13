@@ -3,6 +3,7 @@ import { EXIT_FAILURE, EXIT_USAGE, HogError } from '@/core/errors'
 
 // Its properties match the MCP server's `mcp feedback submitted` event, so one query can read both.
 export const FEEDBACK_EVENT = 'cli feedback submitted'
+const FEEDBACK_ISSUES_URL = 'https://github.com/PostHog/hog/issues'
 
 const TYPES = ['cli', 'product', 'docs', 'mcp', 'other'] as const
 const SENTIMENTS = ['positive', 'neutral', 'negative', 'mixed'] as const
@@ -104,8 +105,28 @@ export default defineCommand({
         if (ctx.telemetry.isEnabled) {
             await ctx.credentials().catch(() => undefined)
         }
-        const { sent, identified } = await ctx.telemetry.send(FEEDBACK_EVENT, properties, ctx.globals.debug === true)
-        if (!sent) {
+        const { delivery, identified } = await ctx.telemetry.send(
+            FEEDBACK_EVENT,
+            properties,
+            ctx.globals.debug === true
+        )
+        if (delivery === 'dropped') {
+            throw new HogError(
+                'feedback_refused',
+                "PostHog didn't accept your feedback, and sending it again won't change that.",
+                `Open an issue at ${FEEDBACK_ISSUES_URL} instead.`,
+                EXIT_FAILURE
+            )
+        }
+        if (delivery === 'retry') {
+            throw new HogError(
+                'feedback_not_sent',
+                "PostHog couldn't store your feedback yet.",
+                'Run the command again in a minute.',
+                EXIT_FAILURE
+            )
+        }
+        if (delivery !== 'stored') {
             throw new HogError(
                 'feedback_not_sent',
                 "hog couldn't send your feedback.",

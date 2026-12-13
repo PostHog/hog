@@ -11,7 +11,7 @@ import type {
 
 import type { Background } from '@/brand/draw'
 import type { WorkloadProvider } from '@/ci/providers/registry'
-import { parseJson, parseJsonOrUndefined } from '@/core/json'
+import { JsonObject, parseJson, parseJsonOrUndefined } from '@/core/json'
 import type { Prompts } from '@/core/prompts'
 import type { Env, Runtime, Secrets } from '@/core/runtime'
 import type { StatusReport } from '@/core/status'
@@ -448,6 +448,18 @@ const ErrorOutputSchema = z.object({
 type ErrorOutput = z.output<typeof ErrorOutputSchema>['error']
 
 const UNREADABLE_OUTPUT = { code: 'unreadable_test_output' }
+
+// The body of a telemetry request to capture v1.
+export const TelemetryRequest = z.object({ created_at: z.string(), batch: z.array(JsonObject).min(1) })
+
+// Capture's reply to a telemetry request, with the same result for every event.
+export function telemetryReply(body: unknown, result = 'ok'): { status: number; body: unknown } {
+    const { batch } = TelemetryRequest.parse(body)
+    return {
+        status: 200,
+        body: { results: Object.fromEntries(batch.map((event) => [String(event.uuid), { result }])) },
+    }
+}
 
 export function readJson(text: string): unknown
 export function readJson<S extends z.ZodType>(text: string, schema: S): z.output<S>

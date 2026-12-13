@@ -352,6 +352,7 @@ hog reads only the `HOG_` names. posthog-cli's `POSTHOG_CLI_` variables, `POSTHO
 - At a terminal, `hog feedback` alone asks for the message. Agents pass it as an argument, or `-` to read stdin.
 - It sends the event `cli feedback submitted` to the project telemetry goes to, with the same `feedback_` properties as the MCP server's `agent-feedback` tool.
 - Feedback goes out with telemetry off too, because you asked hog to send it. Then it carries no PostHog user, organization or install ID.
+- When PostHog asks for the feedback again, hog resends it once. When PostHog doesn't accept it, the command fails with `feedback_refused`, and sending it again won't help.
 - `--dry-run` shows the summary and type without sending anything.
 - Every error hog prints ends with a `hog feedback` command for it, like `hog feedback --area "hog query run" "<what happened>"`.
 
