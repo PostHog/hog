@@ -154,18 +154,28 @@ async function request(
     if (!identity?.distinctId) {
         return undefined
     }
+    const groups: Record<string, string> = {}
+    const groupProperties: Record<string, Record<string, string>> = {}
+    if (identity.organization) {
+        groups.organization = identity.organization
+        groupProperties.organization = { $group_key: identity.organization, id: identity.organization }
+    }
+    if (identity.project) {
+        groups.project = identity.project
+        // The project group's key is its UUID, and flags that target projects match the numeric ID as `id`.
+        groupProperties.project = { $group_key: identity.project, id: key.projectId }
+    }
     const response = await runtime.fetch(FLAGS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // What posthog-node sends for the MCP server, so both get the same answer.
+        // What posthog-node's `evaluateFlags` sends for the MCP server, which adds `$group_key` to each
+        // group's properties, so both get the same answer.
         body: JSON.stringify({
             token,
             distinct_id: identity.distinctId,
-            groups: { organization: identity.organization, project: identity.project },
-            group_properties: {
-                ...(identity.organization ? { organization: { id: identity.organization } } : {}),
-                ...(identity.projectId ? { project: { id: identity.projectId } } : {}),
-            },
+            groups,
+            person_properties: {},
+            group_properties: groupProperties,
             flag_keys_to_evaluate: keys,
             evaluation_runtime: 'server',
             geoip_disable: true,
