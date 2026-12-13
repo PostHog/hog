@@ -42,10 +42,13 @@ pub enum Format {
 pub fn magic_format(path: &Path) -> Option<Format> {
     let mut magic = [0u8; 4];
     fs::File::open(path).ok()?.read_exact(&mut magic).ok()?;
+    format_of(&magic)
+}
 
-    if magic == ELF_MAGIC {
+pub fn format_of(magic: &[u8; 4]) -> Option<Format> {
+    if *magic == ELF_MAGIC {
         Some(Format::Elf)
-    } else if MACHO_MAGICS.contains(&magic) {
+    } else if MACHO_MAGICS.contains(magic) {
         Some(Format::Macho)
     } else {
         None
@@ -96,6 +99,7 @@ impl Binary {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
+    BunExecutable,
     NoDebugInfo,
     NoBuildId,
     MissingUuid,
@@ -142,6 +146,10 @@ pub fn candidates(path: &Path) -> Result<Vec<Candidate>, String> {
             continue;
         }
 
+        if crate::bun::is_compiled_bun_program(&mut object.data()) {
+            candidates.push(Candidate::Problem(Problem::BunExecutable));
+            continue;
+        }
         candidates.push(match problem(&object, format) {
             Some(problem) => Candidate::Problem(problem),
             None => {
@@ -213,4 +221,98 @@ pub fn pack(
     };
 
     Container::write(&container, folder)
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+
+    const ET_EXEC: u16 = 2;
+    const EM_X86_64: u16 = 0x3e;
+    const SHT_PROGBITS: u32 = 1;
+    const SHT_STRTAB: u32 = 3;
+    const ELF_HEADER_SIZE: u64 = 64;
+
+    fn section_header(name: u32, kind: u32, offset: u64, size: u64) -> Vec<u8> {
+        let mut header = Vec::with_capacity(64);
+        header.extend_from_slice(&name.to_le_bytes());
+        header.extend_from_slice(&kind.to_le_bytes());
+        header.extend_from_slice(&[0; 16]);
+        header.extend_from_slice(&offset.to_le_bytes());
+        header.extend_from_slice(&size.to_le_bytes());
+        header.extend_from_slice(&[0; 24]);
+        header
+    }
+
+    pub(crate) fn elf_with_bun_section(bun: &[u8]) -> Vec<u8> {
+        let names = b"\0.bun\0.shstrtab\0";
+        let names_offset = ELF_HEADER_SIZE + bun.len() as u64;
+        let headers_offset = names_offset + names.len() as u64;
+
+        let mut file = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        file.extend_from_slice(&ET_EXEC.to_le_bytes());
+        file.extend_from_slice(&EM_X86_64.to_le_bytes());
+        file.extend_from_slice(&1u32.to_le_bytes());
+        file.extend_from_slice(&[0; 16]);
+        file.extend_from_slice(&headers_offset.to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        file.extend_from_slice(&(ELF_HEADER_SIZE as u16).to_le_bytes());
+        file.extend_from_slice(&[0; 4]);
+        for value in [64u16, 3, 2] {
+            file.extend_from_slice(&value.to_le_bytes());
+        }
+        file.extend_from_slice(bun);
+        file.extend_from_slice(names);
+        file.extend(section_header(0, 0, 0, 0));
+        file.extend(section_header(
+            1,
+            SHT_PROGBITS,
+            ELF_HEADER_SIZE,
+            bun.len() as u64,
+        ));
+        file.extend(section_header(
+            6,
+            SHT_STRTAB,
+            names_offset,
+            names.len() as u64,
+        ));
+        file
+    }
+
+    // A compiled Bun program, and the plain Bun runtime, whose section is empty.
+    pub(crate) fn compiled_bun_elf() -> Vec<u8> {
+        elf_with_bun_section(&crate::bun::test_support::bun_app())
+    }
+
+    pub(crate) fn bun_runtime_elf() -> Vec<u8> {
+        elf_with_bun_section(&[0; 64])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{bun_runtime_elf, compiled_bun_elf};
+    use super::{candidates, Candidate, Problem};
+
+    #[test]
+    fn a_compiled_bun_app_is_reported_and_the_bun_runtime_is_not() {
+        for (case, file, reported) in [
+            ("compiled app", compiled_bun_elf(), true),
+            ("runtime", bun_runtime_elf(), false),
+        ] {
+            let path =
+                std::env::temp_dir().join(format!("hog-worker-bun-{}", uuid::Uuid::new_v4()));
+            std::fs::write(&path, file).unwrap();
+
+            let found = candidates(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(
+                matches!(
+                    found.as_slice(),
+                    [Candidate::Problem(Problem::BunExecutable)]
+                ),
+                reported,
+                "{case}"
+            );
+        }
+    }
 }

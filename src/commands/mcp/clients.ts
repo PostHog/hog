@@ -62,17 +62,32 @@ interface JsonLocation {
 interface McpClient {
     name: string
     file(where: Where): Promise<McpFile> | McpFile
+    supportsPlatform?(platform: NodeJS.Platform): boolean
     format: JsonFormat | { kind: 'codex-toml' }
     elsewhere?(where: Where): JsonLocation[]
     afterAdd: string
 }
 
-function unsupportedPlatform(name: string, platform: string): HogError {
-    return new HogError(
-        'mcp_unsupported_platform',
-        `hog doesn't know where ${name} keeps its MCP servers on ${platform}.`,
-        'Pass `--agent` with another agent.'
-    )
+function platformUserConfig(
+    name: string,
+    paths: Partial<Record<NodeJS.Platform, (where: Where) => string>>
+): Pick<McpClient, 'name' | 'file' | 'supportsPlatform'> {
+    return {
+        name,
+        supportsPlatform: (platform) => paths[platform] !== undefined,
+        file(where) {
+            const platform = where.runtime.platform
+            const path = paths[platform]
+            if (!path) {
+                throw new HogError(
+                    'mcp_unsupported_platform',
+                    `hog doesn't know where ${name} keeps its MCP servers on ${platform}.`,
+                    'Pass `--agent` with another agent.'
+                )
+            }
+            return { scope: 'user', path: path(where) }
+        },
+    }
 }
 
 function appData(name: string, env: Env): string {
@@ -89,6 +104,9 @@ function appData(name: string, env: Env): string {
 
 // An exact version, so a later release of the bridge doesn't run in the login without a new install.
 const MCP_REMOTE = 'mcp-remote@0.16.5'
+
+const VSCODE_MCP_FILE = join('Code', 'User', 'mcp.json')
+const CLAUDE_DESKTOP_MCP_FILE = join('Claude', 'claude_desktop_config.json')
 
 const LOGS_IN_ON_CONNECT = (name: string): string =>
     `${name} asks you to log in to PostHog the first time it connects to the server.`
@@ -125,33 +143,20 @@ export const MCP_CLIENTS: Readonly<Record<McpAgent, McpClient>> = {
         afterAdd: 'Run `codex mcp login posthog` to log in to PostHog.',
     },
     vscode: {
-        name: 'VS Code',
-        file: ({ runtime, home }) => {
-            const user = ['Code', 'User', 'mcp.json']
-            switch (runtime.platform) {
-                case 'darwin':
-                    return { path: join(home, 'Library', 'Application Support', ...user), scope: 'user' }
-                case 'win32':
-                    return { path: join(appData('VS Code', runtime.env), ...user), scope: 'user' }
-                case 'linux':
-                    return { path: join(home, '.config', ...user), scope: 'user' }
-                default:
-                    throw unsupportedPlatform('VS Code', runtime.platform)
-            }
-        },
+        ...platformUserConfig('VS Code', {
+            darwin: ({ home }) => join(home, 'Library', 'Application Support', VSCODE_MCP_FILE),
+            win32: ({ runtime }) => join(appData('VS Code', runtime.env), VSCODE_MCP_FILE),
+            linux: ({ home }) => join(home, '.config', VSCODE_MCP_FILE),
+        }),
         format: { kind: 'json', serversKey: 'servers', entry: (url) => ({ type: 'http', url }) },
         afterAdd: LOGS_IN_ON_CONNECT('VS Code'),
     },
     zed: {
-        name: 'Zed',
-        file: ({ runtime, home }) => {
-            if (runtime.platform !== 'darwin' && runtime.platform !== 'linux') {
-                throw unsupportedPlatform('Zed', runtime.platform)
-            }
-
-            const xdg = runtime.platform === 'linux' ? runtime.env.XDG_CONFIG_HOME : undefined
-            return { path: join(xdg || join(home, '.config'), 'zed', 'settings.json'), scope: 'user' }
-        },
+        ...platformUserConfig('Zed', {
+            darwin: ({ home }) => join(home, '.config', 'zed', 'settings.json'),
+            linux: ({ home, runtime }) =>
+                join(runtime.env.XDG_CONFIG_HOME || join(home, '.config'), 'zed', 'settings.json'),
+        }),
         format: { kind: 'json', serversKey: 'context_servers', entry: (url) => ({ enabled: true, url }) },
         afterAdd: LOGS_IN_ON_CONNECT('Zed'),
     },
@@ -172,18 +177,10 @@ export const MCP_CLIENTS: Readonly<Record<McpAgent, McpClient>> = {
     // Claude Desktop runs local servers only, so mcp-remote connects it to the remote server and
     // runs the OAuth login itself.
     'claude-desktop': {
-        name: 'Claude Desktop',
-        file: ({ runtime, home }) => {
-            const file = 'claude_desktop_config.json'
-            switch (runtime.platform) {
-                case 'darwin':
-                    return { path: join(home, 'Library', 'Application Support', 'Claude', file), scope: 'user' }
-                case 'win32':
-                    return { path: join(appData('Claude Desktop', runtime.env), 'Claude', file), scope: 'user' }
-                default:
-                    throw unsupportedPlatform('Claude Desktop', runtime.platform)
-            }
-        },
+        ...platformUserConfig('Claude Desktop', {
+            darwin: ({ home }) => join(home, 'Library', 'Application Support', CLAUDE_DESKTOP_MCP_FILE),
+            win32: ({ runtime }) => join(appData('Claude Desktop', runtime.env), CLAUDE_DESKTOP_MCP_FILE),
+        }),
         format: {
             kind: 'json',
             serversKey: 'mcpServers',
@@ -191,6 +188,13 @@ export const MCP_CLIENTS: Readonly<Record<McpAgent, McpClient>> = {
         },
         afterAdd: `Restart Claude Desktop. ${LOGS_IN_ON_CONNECT('It')}`,
     },
+}
+
+export function mcpAgentChoices(platform: NodeJS.Platform): { value: McpAgent; label: string }[] {
+    return MCP_AGENTS.filter((agent) => MCP_CLIENTS[agent].supportsPlatform?.(platform) !== false).map((agent) => ({
+        value: agent,
+        label: MCP_CLIENTS[agent].name,
+    }))
 }
 
 export function detectedMcpAgent(detected: string | undefined, env: Env): McpAgent | undefined {

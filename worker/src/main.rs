@@ -1,12 +1,17 @@
 // hog-worker does the file work of `hog error-tracking` with the Rust code posthog-cli runs, so
 // both write the same bytes. hog starts one worker per command and talks to it in JSON lines over
-// stdin and stdout. The worker sends {"type":"hello","protocol":4,"version":"1.0.0"}, then answers
+// stdin and stdout. The worker sends {"type":"hello","protocol":5,"version":"1.0.0"}, then answers
 // each request in order with {"ok":true,"result":R} or {"ok":false,"error":{"code","message"}},
 // and keeps running after a failure. R for each `op`:
-//   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],"mapping":[],"elf":[],"macho":[]}
-//   read_pairs         {"pairs":[{"id":0,"sourcePath":"...",...} | {"skipped":"reason"}
-//                      | {"outside":"map path"} | null]}, outside for a map that resolves outside
-//                      the selected `roots`, which the worker never opens
+//   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],
+//                      "mapOnly":[{"index","executable"}],"mapping":[],"elf":[],"macho":[]},
+//                      mapOnly for a map beside the compiled Bun program `executable` names
+//   read_pairs         {"pairs":[{"id":0,"sourcePath":"...","bunPragma":false,"bunKept":false,...}
+//                      | {"skipped":"reason"} | {"outside":"map path"} | null]}, bunPragma for a
+//                      bundle whose first line is Bun's `// @bun`, bunKept for a Bun bundle that
+//                      keeps its bytes and uploads under its debug id, outside for a map that
+//                      resolves outside the selected `roots`, which the worker never opens
+//   read_map_only      `read_pairs` for map-only pairs, null for a file that is no longer one
 //   inject             {"outcomes":[{"action","chunkId","warnings","pair"}]}
 //   drop, save         {}
 //   fingerprint        {"targets":[id]}, which record what each pair's files hold for `clean_up`
@@ -20,7 +25,8 @@
 //   clone_metadata     {"map":{"id":1,...}}, the `to` map with the chunk id and release of `from`
 //   write_maps         {}, every map or none
 //   prepare_maps       the answer of `prepare`, with no duplicates
-//   native_candidates  {"files":[{"candidates":[{"id",...} | {"problem"}]} | {"unparseable"}]}
+//   native_candidates  {"files":[{"candidates":[{"id",...} | {"problem"}]} | {"unparseable"}]},
+//                      problem bun_executable for a program `bun build --compile` wrote
 //   dsym_slices        {"members":[{"slices":[{"id","uuid"}]} | {"unreadable"}]}
 //   source_paths       {"sources":[{"paths":["..."]} | {"failed"}]}
 //   pack_native        {"unreadable":[[{"path","message"}]],"containers":[{"contentHash",...} | {"failed"}
@@ -46,6 +52,7 @@
 // the worker ship as two files, and WORKER_PROTOCOL in src/error-tracking/worker.ts must
 // equal it.
 
+mod bun;
 mod cleanup;
 mod constant;
 mod dsym;
@@ -78,7 +85,7 @@ use pair::{Action, SourcePair, SourcemapStatus, Unreadable};
 use store::Store;
 use trace::Trace;
 
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 5;
 
 // A release build carries hog's version, which release/build-worker.ts passes in this variable,
 // so the two binaries of a release name the same version. Any other build is a dev build.
@@ -105,6 +112,10 @@ enum Request {
     ReadPairs {
         paths: Vec<String>,
         public_path_prefix: Option<String>,
+        roots: Vec<String>,
+    },
+    ReadMapOnly {
+        paths: Vec<String>,
         roots: Vec<String>,
     },
     Drop {
@@ -210,10 +221,12 @@ enum Packed {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Candidate {
     path: String,
     bundle: bool,
-    map: bool,
+    composed: bool,
+    map_only: bool,
     mapping: bool,
     // A native binary has any name, so discovery asks for the format its first bytes give.
     native: bool,
@@ -221,9 +234,15 @@ struct Candidate {
 
 struct Detected {
     sourcemap: SourcemapStatus,
-    composed: bool,
+    map: pair::MapKind,
     mapping: bool,
     native: Option<native::Format>,
+}
+
+#[derive(Serialize)]
+struct MapOnlyAnswer {
+    index: usize,
+    executable: String,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -242,6 +261,7 @@ enum Answer {
         sourcemap: Vec<usize>,
         missing_sourcemap: Vec<usize>,
         composed: Vec<usize>,
+        map_only: Vec<MapOnlyAnswer>,
         mapping: Vec<usize>,
         elf: Vec<usize>,
         macho: Vec<usize>,
@@ -388,6 +408,8 @@ struct PairState {
     map_chunk_id: Option<String>,
     map_release_id: Option<String>,
     map_debug_id: Option<String>,
+    bun_pragma: bool,
+    bun_kept: bool,
 }
 
 #[derive(Serialize)]
@@ -453,6 +475,8 @@ fn state(id: usize, pair: &SourcePair) -> PairState {
         map_chunk_id: pair.map.chunk_id.clone(),
         map_release_id: pair.map.release_id.clone(),
         map_debug_id: pair.map.debug_id.clone(),
+        bun_pragma: pair.bun_pragma().is_some(),
+        bun_kept: pair.kept_bun_debug_id().is_some(),
     }
 }
 
@@ -477,6 +501,7 @@ impl Worker {
                 public_path_prefix,
                 roots,
             } => self.read_pairs(&paths, public_path_prefix.as_deref(), &roots),
+            Request::ReadMapOnly { paths, roots } => self.read_map_only(&paths, &roots),
             Request::Drop { ids } => {
                 self.pairs.take_all(&ids)?;
                 Ok(Answer::Done {})
@@ -554,7 +579,11 @@ impl Worker {
                     } else {
                         SourcemapStatus::Unknown
                     },
-                    composed: file.map && pair::is_composed_map(path),
+                    map: if file.composed || file.map_only {
+                        pair::probe_map(path, file.composed, file.map_only)
+                    } else {
+                        pair::MapKind::default()
+                    },
                     mapping: file.mapping && proguard::is_valid_mapping(&node::read(path)?),
                     native: file.native.then(|| native::magic_format(path)).flatten(),
                 })
@@ -577,7 +606,15 @@ impl Worker {
         Ok(Answer::Detected {
             sourcemap: indices(|file| file.sourcemap == SourcemapStatus::Found),
             missing_sourcemap: indices(|file| file.sourcemap == SourcemapStatus::Missing),
-            composed: indices(|file| file.composed),
+            composed: indices(|file| file.map.composed),
+            map_only: found
+                .iter()
+                .enumerate()
+                .filter_map(|(index, file)| {
+                    let executable = file.map.executable.clone()?;
+                    Some(MapOnlyAnswer { index, executable })
+                })
+                .collect(),
             mapping: indices(|file| file.mapping),
             elf: indices(|file| file.native == Some(native::Format::Elf)),
             macho: indices(|file| file.native == Some(native::Format::Macho)),
@@ -598,6 +635,22 @@ impl Worker {
             .collect();
         self.trace.mark("read pairs");
 
+        Ok(self.hold_pairs(read))
+    }
+
+    fn read_map_only(&mut self, paths: &[String], roots: &[String]) -> Result<Answer, Failure> {
+        let roots: Vec<PathBuf> = cleanup::canonical_roots(roots).map_err(Failure::failed)?;
+
+        let read: Vec<Result<SourcePair, Unreadable>> = paths
+            .par_iter()
+            .map(|path| pair::read_map_only(Path::new(path), &roots))
+            .collect();
+        self.trace.mark("read map-only pairs");
+
+        Ok(self.hold_pairs(read))
+    }
+
+    fn hold_pairs(&mut self, read: Vec<Result<SourcePair, Unreadable>>) -> Answer {
         let pairs = read
             .into_iter()
             .map(|result| match result {
@@ -613,7 +666,7 @@ impl Worker {
                 },
             })
             .collect();
-        Ok(Answer::Pairs { pairs })
+        Answer::Pairs { pairs }
     }
 
     fn inject(
@@ -636,7 +689,9 @@ impl Worker {
                 let mut warnings = Vec::new();
                 let (action, chunk_id) = match mode {
                     ReleaseMode::Event => pair::inject_event_mode(pair, release_id, &mut warnings)?,
-                    ReleaseMode::SymbolSet => pair::inject_symbol_set_mode(pair, release_id, &now)?,
+                    ReleaseMode::SymbolSet => {
+                        pair::inject_symbol_set_mode(pair, release_id, &now, &mut warnings)?
+                    }
                 };
                 Ok((action, chunk_id, warnings))
             })
@@ -826,7 +881,7 @@ impl Worker {
         }
         all.extend(&stylesheets);
 
-        let cleaned = cleanup::clean_up(&all).map_err(Failure::failed)?;
+        let cleaned = cleanup::clean_up(&all, &roots).map_err(Failure::failed)?;
         self.trace.mark("clean up");
 
         warnings.extend(cleaned.warnings);

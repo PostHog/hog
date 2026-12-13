@@ -1,8 +1,8 @@
 import { defineCommand } from '@/core/command'
+import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
 import { escapeControls } from '@/core/output'
 import { findGitRoot } from '@/core/paths'
-import type { Env } from '@/core/runtime'
 import { parseOrThrow } from '@/core/schema'
 
 import {
@@ -10,6 +10,7 @@ import {
     detectedMcpAgent,
     MCP_AGENTS,
     MCP_CLIENTS,
+    mcpAgentChoices,
     McpAgentName,
     mcpUrl,
     planAdd,
@@ -21,15 +22,14 @@ import {
 const AGENT_HINT = `Pass \`--agent\` with one of: ${MCP_AGENTS.join(', ')}.`
 
 interface AddResult {
-    agentSource: 'option' | 'detected'
+    agentSource: 'option' | 'detected' | 'prompt'
     added: AddedServer[]
 }
 
-function chosenAgents(
+async function chosenAgents(
     chosen: readonly string[] | undefined,
-    detected: string | undefined,
-    env: Env
-): { source: AddResult['agentSource']; agents: McpAgent[] } {
+    ctx: Context
+): Promise<{ source: AddResult['agentSource']; agents: McpAgent[] }> {
     if (chosen?.length) {
         const failure = { code: 'unknown_agent', hint: AGENT_HINT, exitCode: EXIT_USAGE }
         return {
@@ -38,19 +38,29 @@ function chosenAgents(
         }
     }
 
-    const agent = detectedMcpAgent(detected, env)
-    if (agent === undefined) {
-        throw new HogError(
-            'mcp_agent_required',
-            detected === undefined
-                ? "No agent is running hog, so hog doesn't know which agent to add the MCP server to."
-                : `hog can't add the MCP server to ${escapeControls(detected)}.`,
-            AGENT_HINT,
-            EXIT_USAGE
-        )
+    const detected = ctx.mode.agent
+    const agent = detectedMcpAgent(detected, ctx.runtime.env)
+    if (agent !== undefined) {
+        return { source: 'detected', agents: [agent] }
     }
 
-    return { source: 'detected', agents: [agent] }
+    const prompts = ctx.prompts
+    if (prompts && !ctx.globals.raw) {
+        const selected = await prompts.select(
+            'Which agent do you want to connect to PostHog?',
+            mcpAgentChoices(ctx.runtime.platform)
+        )
+        return { source: 'prompt', agents: [selected] }
+    }
+
+    throw new HogError(
+        'mcp_agent_required',
+        detected === undefined
+            ? "No agent is running hog, so hog doesn't know which agent to add the MCP server to."
+            : `hog can't add the MCP server to ${escapeControls(detected)}.`,
+        AGENT_HINT,
+        EXIT_USAGE
+    )
 }
 
 export default defineCommand({
@@ -66,6 +76,7 @@ export default defineCommand({
     },
     writes: true,
     notes: [
+        'Run this command in an interactive terminal to choose an agent, or pass --agent to name one.',
         'The server URL has no key in it. Each agent logs in to PostHog with OAuth the first time it connects.',
         'Claude Code gets `.mcp.json` in the closest git repository, or in the current folder outside one. Other agents get their user settings file.',
         'Other servers in the file stay as they are.',
@@ -73,7 +84,7 @@ export default defineCommand({
     examples: ['hog mcp add', 'hog mcp add --agent cursor --agent vscode'],
 
     async run({ options, ctx }): Promise<AddResult> {
-        const { source, agents } = chosenAgents(options.agent, ctx.mode.agent, ctx.runtime.env)
+        const { source, agents } = await chosenAgents(options.agent, ctx)
 
         const repository = await findGitRoot(ctx.runtime)
         const where = whereFor(ctx.runtime, repository?.root ?? ctx.runtime.cwd())
