@@ -2,19 +2,26 @@ version: 2
 updates:
     - package-ecosystem: bun
       directory: /
+      # Daily, so a new @posthog/sdk reaches hog the day it publishes. The other packages still wait for
+      # the cooldown below, so the extra runs only refresh the same grouped PR.
       schedule:
-          interval: weekly
-          day: monday
+          interval: daily
           time: '09:00'
           timezone: UTC
       # A registry can pull a malicious release within days of publishing it.
       cooldown:
           default-days: 7
+          # PostHog publishes @posthog/sdk, and hog takes its generated API commands from it.
+          exclude:
+              - '@posthog/sdk'
       commit-message:
           prefix: chore(deps)
       labels:
           - dependencies
       groups:
+          # Its own group, listed first, so an SDK update never waits behind the other packages.
+          posthog-sdk:
+              patterns: ['@posthog/sdk']
           npm-non-major:
               update-types: [minor, patch]
 
