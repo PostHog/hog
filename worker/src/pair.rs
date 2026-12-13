@@ -265,9 +265,9 @@ pub fn read_pair(
 // Only hog: a map `bun build --compile` wrote has no bundle, so its source is a stub that names
 // the debug id. Bun maps the frames itself, so PostHog reads only the map's sources.
 pub fn read_map_only(path: &Path, roots: &[PathBuf]) -> Result<SourcePair, Unreadable> {
-    // `canonicalize` opens what it resolves, and on Windows opening a link to a network share signs
-    // in to that server with the user's NTLM credentials. So only the folder is resolved, and
-    // `read_source_file` refuses the map itself when it is a link.
+    // `canonicalize` opens what it resolves, so only the folder is resolved, and `read_source_file`
+    // refuses the map itself when it is a link. A map that hog uploads and can delete is then never
+    // read through a link to a path outside the bundle's own location.
     let map_path = resolve_folder(path).map_err(|error| {
         Unreadable::Skipped(format!(
             "failed to read sourcemap: {}",
@@ -321,8 +321,8 @@ fn resolve_folder(path: &Path) -> io::Result<PathBuf> {
     Ok(dunce::canonicalize(folder)?.join(name))
 }
 
-// Windows signs in to a network share when a link to one is opened, and `canonicalize` opens what
-// it resolves, so there a path that is a link is refused before it is resolved.
+// On Windows `canonicalize` opens what it resolves, so there a path that is a link is refused
+// before it is resolved, and cleanup never follows a link to another location.
 pub(crate) fn is_windows_link(path: &Path) -> bool {
     cfg!(windows) && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
@@ -378,10 +378,9 @@ fn is_bun_executable(path: &Path) -> bool {
 
 // Discovery never listed this file, so it can be a FIFO or a device, whose open or read blocks, or
 // a symlink to one. It is opened without following a link or waiting, and read only when it is a
-// regular file. On Windows a link can name a file on a network share, and following it makes
-// Windows sign in to that server with the user's NTLM credentials. So the open stops at any reparse
-// point, and `is_file` is false when that point is a symlink or a junction. Other reparse points,
-// such as OneDrive placeholders, name no other file, so the probe still reads them.
+// regular file. On Windows the open stops at any reparse point, so it never follows a link to
+// another location, and `is_file` is false when that point is a symlink or a junction. Other
+// reparse points, such as OneDrive placeholders, name no other file, so the probe still reads them.
 fn open_regular_file(path: &Path) -> Option<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);

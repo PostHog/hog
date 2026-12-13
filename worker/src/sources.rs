@@ -409,8 +409,8 @@ fn open_source(path: &Path, follow_symlinks: bool) -> io::Result<fs::File> {
 pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 // The Windows counterpart of O_NOFOLLOW: the open stops at a link, so a link swapped in after the
-// check opens as itself and fails the regular-file check, instead of opening the file it names,
-// which can be on a network share.
+// check opens as itself and fails the regular-file check, instead of opening the file it names in
+// another location.
 #[cfg(windows)]
 fn open_source(path: &Path, follow_symlinks: bool) -> io::Result<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;

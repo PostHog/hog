@@ -130,8 +130,8 @@ const otherBunMapSkip = (path: string, map: string, executable: string): Skip =>
 
 // Bun names the map after `--outfile`: `app.map` beside `app`, and `app.exe.map` or `app.map` beside a
 // Windows `app.exe`. A selected program lists only itself, so these are asked about besides. Neither
-// these lookups nor the bundle lookup below follow a link: on Windows, following one to a network
-// share makes Windows sign in to that server with the user's NTLM credentials.
+// these lookups nor the bundle lookup below follow a link, so a map is only found at the program's
+// own location.
 export function mapsBeside(executable: string): string[] {
     const names = [`${executable}${MAP_EXTENSION}`]
     if (executable.endsWith(WINDOWS_EXECUTABLE_EXTENSION)) {
