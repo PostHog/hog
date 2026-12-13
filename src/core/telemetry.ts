@@ -66,6 +66,10 @@ export type Delivery = 'stored' | 'dropped' | 'retry' | 'failed'
 const RETRY_AFTER_MS = 1000
 
 async function deliveries(response: Response, batch: BatchEvent[]): Promise<Delivery[]> {
+    // Capture answers 402, with no results, when quota leaves no event in the request to store.
+    if (response.status === 402) {
+        return batch.map(() => 'dropped')
+    }
     const answer = response.ok ? parseJsonOrUndefined(await response.text().catch(() => ''), CaptureAnswer) : undefined
     return batch.map((event) => delivery(answer?.results[event.uuid]?.result))
 }
