@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import type { Context } from '@/core/context'
 import { EXIT_CANCELLED, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
+import { tlsVerificationOff } from '@/core/globals'
 import { escapeControls } from '@/core/output'
 import { productLabel, type ProductId } from '@/setup/products'
 
@@ -123,7 +124,7 @@ export async function runWizard(
 ): Promise<WizardSetup> {
     checkTerminalSize(ctx)
     const { folder, manifest } = await installWizard(ctx.runtime, ctx.prompts, {
-        verifiesTls: ctx.globals.skipSslVerification !== true,
+        tlsOff: tlsVerificationOff(ctx.runtime.env, ctx.globals),
     })
     const args = commandLine(product, words)
     const command = commandWord(args)

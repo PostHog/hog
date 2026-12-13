@@ -139,21 +139,21 @@ async function removeOlder(runtime: Runtime, home: string): Promise<void> {
 export async function installWizard(
     runtime: Runtime,
     prompts: Prompts | undefined,
-    { verifiesTls }: { verifiesTls: boolean }
+    { tlsOff }: { tlsOff: string | undefined }
 ): Promise<InstalledWizard> {
     const home = wizardHome(runtime)
-    const latest = verifiesTls ? await fetchWizardManifest(runtime) : undefined
+    const latest = tlsOff === undefined ? await fetchWizardManifest(runtime) : undefined
     if (latest === undefined) {
         const newest = await newestInstalled(runtime, home)
         if (newest) {
             assertLayout(newest.manifest)
             return newest
         }
-        if (!verifiesTls) {
+        if (tlsOff !== undefined) {
             throw new HogError(
                 'wizard_needs_tls',
-                "hog doesn't download the Wizard with TLS verification off, because it couldn't trust what it runs.",
-                'Run it without --skip-ssl-verification and HOG_SKIP_SSL_VERIFICATION.'
+                `hog doesn't download the Wizard because ${tlsOff}, so it couldn't trust what it runs.`,
+                'Run it without --skip-ssl-verification, HOG_SKIP_SSL_VERIFICATION and NODE_TLS_REJECT_UNAUTHORIZED.'
             )
         }
         throw new HogError(

@@ -201,16 +201,19 @@ describe('the Wizard', () => {
         expect(result.calls).toEqual([])
     })
 
-    test('with TLS verification off, the Wizard hog downloaded before runs, and nothing is downloaded', async () => {
+    test.each([
+        ['HOG_SKIP_SSL_VERIFICATION', 'TLS verification is off'],
+        ['NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_TLS_REJECT_UNAUTHORIZED turns TLS verification off'],
+    ])('with %s, the Wizard hog downloaded before runs, and nothing is downloaded', async (name, reason) => {
         const first = await wizard(['wizard'])
-        const tlsOff = { env: { HOG_SKIP_SSL_VERIFICATION: '1' } }
+        const tlsOff = { env: { [name]: name === 'HOG_SKIP_SSL_VERIFICATION' ? '1' : '0' } }
 
         const cached = await wizard(['wizard'], { ...tlsOff, files: first.files })
         const fresh = await wizard(['wizard'], tlsOff)
 
         expect(cached.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
         expect(releaseRequests(cached)).toEqual([])
-        expect(fresh.stderr).toContain("hog doesn't download the Wizard with TLS verification off")
+        expect(fresh.stderr).toContain(`hog doesn't download the Wizard because ${reason}`)
         expect(releaseRequests(fresh)).toEqual([])
     })
 
