@@ -667,13 +667,16 @@ async function uploadFrom(
 
         // Maps skipped as too large go too, as in posthog-cli, so they never ship with the build. A
         // compiled Bun program carries its own map, so the map beside it ships with nothing, and when
-        // it did not upload it is the only copy, so it stays.
+        // it did not upload, as when it was too large or another bundle took its chunk ID, it is the
+        // only copy, so it stays.
         const mapOnlyIds = new Set(pairIds(mapOnlyPairs))
+        const uploaded = (pairId: number): boolean => {
+            const chunkId = pairChunks.get(pairId)
+            const status = chunkId === undefined ? undefined : statuses.get(chunkId)
+            return status === 'uploaded' || status === 'already_present'
+        }
         const cleanup = await worker.cleanUp(
-            targets.filter((_, index) => {
-                const pairId = targetPairs[index]!
-                return !mapOnlyIds.has(pairId) || statuses.get(pairChunks.get(pairId)!) !== 'too_large'
-            }),
+            targets.filter((_, index) => !mapOnlyIds.has(targetPairs[index]!) || uploaded(targetPairs[index]!)),
             kept.map(({ id }) => id),
             rootPaths
         )

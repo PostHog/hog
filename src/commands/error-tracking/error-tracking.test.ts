@@ -625,6 +625,32 @@ describe('hog error-tracking upload', () => {
         expect(result.json(UploadOutput).warnings).not.toContain(MISSING_RELEASE_WARNING)
     })
 
+    test('upload --delete-after keeps the map of a compiled Bun program that a bundle with the same debug ID uploaded in its place', async () => {
+        const folder = project({
+            'compiled/app.map': BUN_COMPILED_MAP,
+            'dist/a.js': `a();\n//# debugId=${BUN_COMPILED_DEBUG_ID}\n`,
+            'dist/a.js.map': MAP,
+        })
+        writeFileSync(join(folder, 'compiled/app'), compiledBunProgram())
+
+        const result = await runHog(['et', 'upload', 'compiled', 'dist', '--delete-after'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+            respond: (url) =>
+                url.endsWith('/bulk_check_upload')
+                    ? { status: 200, body: { chunk_ids_to_upload: [] } }
+                    : { status: 404, body: { detail: 'Not found.' } },
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.json()).toMatchObject({
+            symbolSets: [{ path: 'dist/a.js', chunkId: BUN_COMPILED_DEBUG_ID }],
+            deletedMaps: ['dist/a.js.map'],
+        })
+        expect(readFileSync(join(folder, 'compiled/app.map'), 'utf8')).toBe(BUN_COMPILED_MAP)
+    })
+
     // The smallest 64-bit ELF executable that hog-worker reads as a program `bun build --compile` wrote.
     function compiledBunProgram(): Buffer {
         return elfWithBunSection(Buffer.from('module graph\n---- Bun! ----\n'))
