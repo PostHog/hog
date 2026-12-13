@@ -1170,6 +1170,17 @@ describe('hog setup', () => {
     })
 
     test.each([
+        ['after a comma', ['setup', 'session-replay,feature-flags', '--reason', 'x']],
+        ['after a space', ['setup', 'session-replay', 'feature-flags', '--reason', 'x']],
+    ])('products passed as words %s are the same as --products', async (_case, argv) => {
+        const flagged = await world().run(['setup', '--reason', 'x', '--products', 'session-replay,feature-flags'])
+
+        const named = await world().run(argv)
+
+        expect(named.json()).toEqual(flagged.json())
+    })
+
+    test.each([
         ['some answers without the rest', ['setup', '--reason', 'x'], 'setup_needs_answers', '--products'],
         [
             'a product that is not in the list',
@@ -1178,11 +1189,13 @@ describe('hog setup', () => {
             'mcp-analytics',
         ],
         ['answers with status', ['setup', 'status', '--reason', 'x'], 'setup_status_takes_no_options', 'hog setup'],
+        ['products with status', ['setup', 'status', 'logs'], 'setup_status_takes_no_options', 'hog setup'],
+        ['a word that is not a product', ['setup', 'logs', 'next'], 'invalid_setup_command', 'error-tracking,logs'],
         [
-            'an action other than status',
-            ['setup', 'next'],
-            'invalid_setup_command',
-            'guides you through setting up PostHog step by step',
+            'products as words and with --products',
+            ['setup', 'session-replay', '--reason', 'x', '--products', 'feature-flags'],
+            'products_given_twice',
+            'hog setup error-tracking,logs',
         ],
     ])('%s fails with a hint', async (_name, argv, code, hint) => {
         const result = await world().run(argv)

@@ -89,7 +89,7 @@ function checkCommand(manifest: WizardManifest, product: ProductId | undefined, 
         : new HogError(
               'wizard_has_no_product',
               `The Wizard can't set up ${productLabel(product)} yet.`,
-              `Ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup --products ${product}\` in this folder.`,
+              `Ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup ${product}\` in this folder.`,
               EXIT_USAGE
           )
 }
