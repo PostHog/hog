@@ -1,11 +1,26 @@
 import { describe, expect, test } from 'bun:test'
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { runHog, telemetryReply, type HogRun } from '@/testing'
+import { runHog, telemetryReply, TelemetryRequest, type HogRun } from '@/testing'
 
 const TELEMETRY = 'https://us.i.posthog.com/i/v1/analytics/events'
 const ON = { telemetryToken: 'phc_test' }
 const AGENT = { CLAUDECODE: '1' }
+const NOT_SENT = {
+    code: 'feedback_not_sent',
+    message: "hog couldn't send your feedback.",
+    hint: 'Check your network connection, then run the command again.',
+}
+const REFUSED = {
+    code: 'feedback_refused',
+    message: "PostHog didn't accept your feedback, and sending it again won't change that.",
+    hint: 'Open an issue at https://github.com/PostHog/hog/issues instead.',
+}
+const NOT_STORED = {
+    code: 'feedback_not_sent',
+    message: "PostHog couldn't store your feedback yet.",
+    hint: 'Run the command again in a minute.',
+}
 
 function feedbackEvents(result: HogRun): { distinct_id: string; properties: Record<string, unknown> }[] {
     return result.requests
@@ -153,14 +168,54 @@ describe('hog feedback', () => {
         expect(feedbackEvents(result)[0]?.distinct_id).toBe('user-distinct-id')
     })
 
+    test('resends an event capture asks for again, as the same request', async () => {
+        const attempts: { uuid: unknown; createdAt: string; requestId: string | null; attempt: string | null }[] = []
+        const result = await runHog(['feedback', 'hog is slow to start'], {
+            ...ON,
+            env: AGENT,
+            respond: (_url, body, _authorization, headers) => {
+                const { created_at, batch } = TelemetryRequest.parse(body)
+                if (batch[0]!.event !== 'cli feedback submitted') {
+                    return telemetryReply(body)
+                }
+                attempts.push({
+                    uuid: batch[0]!.uuid,
+                    createdAt: created_at,
+                    requestId: headers.get('posthog-request-id'),
+                    attempt: headers.get('posthog-attempt'),
+                })
+                return telemetryReply(body, attempts.length === 1 ? 'retry' : 'ok')
+            },
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.json()).toMatchObject({ sent: true })
+        expect(attempts).toHaveLength(2)
+        expect(attempts[0]!.attempt).toBe('1')
+        expect(attempts[1]).toEqual({ ...attempts[0]!, attempt: '2' })
+    })
+
     test.each([
-        ['answers with an error', () => ({ status: 503, body: {} })],
-        ['drops the event', (_url: string, body: unknown) => telemetryReply(body, 'drop')],
-    ])('fails when PostHog %s', async (_name, respond) => {
+        ['answers with an error', () => ({ status: 503, body: {} }), NOT_SENT, 1],
+        [
+            'answers with a page that is not capture results',
+            () => ({ status: 200, body: '<html></html>' }),
+            NOT_SENT,
+            1,
+        ],
+        ['drops the event', (_url: string, body: unknown) => telemetryReply(body, 'drop'), REFUSED, 1],
+        [
+            'asks for the event again after a resend',
+            (_url: string, body: unknown) => telemetryReply(body, 'retry'),
+            NOT_STORED,
+            2,
+        ],
+    ])('fails when PostHog %s', async (_name, respond, expected, sends) => {
         const result = await runHog(['feedback', 'hog is slow to start'], { ...ON, env: AGENT, respond })
 
         expect(result.exitCode).toBe(EXIT_FAILURE)
-        expect(result.error().code).toBe('feedback_not_sent')
+        expect(result.error()).toMatchObject(expected)
+        expect(feedbackEvents(result)).toHaveLength(sends)
     })
 
     test.each([
