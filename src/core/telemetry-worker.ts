@@ -9,8 +9,9 @@ export async function runTelemetryWorker(): Promise<void> {
     setTimeout(() => process.exit(EXIT_SUCCESS), SEND_TIMEOUT_MS + 1000).unref()
     try {
         const body = await new Response(Bun.stdin.stream()).text()
-        if (parseJsonOrUndefined(body, TelemetryBatch) !== undefined) {
-            await postBatch(fetch, body)
+        const payload = parseJsonOrUndefined(body, TelemetryBatch)
+        if (payload !== undefined) {
+            await postBatch(fetch, payload.api_key, payload.batch)
         }
     } catch {
         // No retry, so a worker never outlives its timeout.

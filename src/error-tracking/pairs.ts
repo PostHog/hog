@@ -2,9 +2,9 @@ import { relative, resolve } from 'node:path'
 
 import type { Context } from '@/core/context'
 import { HogError } from '@/core/errors'
-import { realPath } from '@/core/paths'
+import { canonical, realPath } from '@/core/paths'
 
-import { isHermesBundlePath, isIgnored, type Artifact } from './discover'
+import { isHermesBundlePath, isIgnored, isMapOnly, type Artifact } from './discover'
 import type { Release } from './release'
 import {
     DRY_RUN_RELEASE_WARNING,
@@ -24,7 +24,8 @@ import type { SymbolSetFile } from './upload'
 import { commandWorker, type InjectOutcome, type PairState, type Worker } from './worker'
 
 export const isBundle = (artifact: Artifact): boolean =>
-    artifact.kind === 'js' || (artifact.kind === 'hermes' && isHermesBundlePath(artifact.path))
+    (artifact.kind === 'js' && !isMapOnly(artifact)) ||
+    (artifact.kind === 'hermes' && isHermesBundlePath(artifact.path))
 
 export interface OwnedPair {
     pair: PairState
@@ -84,6 +85,40 @@ export async function readPairs(
 
     // The worker holds every pair it read, so the ones hog won't touch are let go.
     await worker.drop(unused)
+    return pairs
+}
+
+export async function readMapOnly(
+    ctx: Context,
+    selection: Selection,
+    paired: OwnedPair[],
+    skipped: Skip[]
+): Promise<OwnedPair[]> {
+    const referenced = new Set(paired.map(({ pair }) => pair.mapRealPath))
+    const maps = selection.artifacts.filter(
+        (artifact) => isMapOnly(artifact) && !referenced.has(canonical(artifact.path))
+    )
+    const answers = await commandWorker(ctx).readMapOnly(
+        maps.map((artifact) => artifact.path),
+        selection.roots.map((root) => resolve(selection.cwd, root.path))
+    )
+
+    const pairs: OwnedPair[] = []
+    for (const [index, artifact] of maps.entries()) {
+        const answer = answers[index]
+        if (!answer) {
+            continue
+        }
+        if ('outside' in answer) {
+            skipped.push({ path: artifact.display, reason: 'it resolves outside the selected paths' })
+            continue
+        }
+        if ('skipped' in answer) {
+            skipped.push({ path: artifact.display, reason: answer.skipped })
+            continue
+        }
+        pairs.push({ pair: answer, artifact })
+    }
     return pairs
 }
 

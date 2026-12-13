@@ -404,15 +404,33 @@ fn open_source(path: &Path, follow_symlinks: bool) -> io::Result<fs::File> {
         .open(path)
 }
 
-// Windows has no flag like O_NOFOLLOW in std, and a symlink there needs elevated rights to
-// create, so the check before the open has to do.
-#[cfg(not(unix))]
+// A Windows SDK value, because std passes custom flags to CreateFileW but names none of them.
+#[cfg(windows)]
+pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+// The Windows counterpart of O_NOFOLLOW: the open stops at a link, so a link swapped in after the
+// check opens as itself and fails the regular-file check, instead of opening the file it names in
+// another location.
+#[cfg(windows)]
+fn open_source(path: &Path, follow_symlinks: bool) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    if !follow_symlinks {
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn open_source(path: &Path, _follow_symlinks: bool) -> io::Result<fs::File> {
     fs::File::open(path)
 }
 
-// A path from DWARF can point anywhere, so symlinks, devices and files over the limit are refused,
-// and the checks run on the opened file, which nothing can swap between the check and the read.
+// A path from DWARF can point anywhere, and a file in a build can be replaced after discovery
+// listed it, so symlinks, devices and files over the limit are refused, and the checks run on the
+// opened file, which nothing can swap between the check and the read.
 pub(crate) fn read_source_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let link = fs::symlink_metadata(path).map_err(|error| node::message(&error, "lstat", path))?;
     if link.file_type().is_symlink() {

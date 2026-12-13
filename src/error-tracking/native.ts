@@ -1,16 +1,18 @@
 import { readdirSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 
 import type { Context } from '@/core/context'
 import { canonical, isInside, realPath } from '@/core/paths'
 
-import { isDsymBundle, isIgnored, type Artifact, type Root } from './discover'
+import { isDsymBundle, isIgnored, mapsBeside, type Artifact, type Root } from './discover'
 import { sameWindowsLocation } from './location'
 import type { Skip } from './session'
 import { MAX_FILE_SIZE, type SymbolSetFile } from './upload'
 import { commandWorker, type NativeBinary, type NativeProblem, type PackItem, type Worker } from './worker'
 
 const NATIVE_PROBLEMS: Record<NativeProblem, string> = {
+    bun_executable:
+        'it is a compiled Bun program with no sourcemap next to it. Build it with `--sourcemap` so Bun writes one beside it, then upload again.',
     no_debug_info: 'it has no debug info. Build with debug info, and upload before stripping it.',
     no_build_id:
         "it has no GNU build ID, so crashes can't be matched to it. Link with `-Wl,--build-id=sha1`. Go needs `-ldflags=-B=gobuildid`.",
@@ -18,6 +20,26 @@ const NATIVE_PROBLEMS: Record<NativeProblem, string> = {
     compressed_dwarf:
         "its DWARF is compressed (`__zdebug` sections), which PostHog can't read yet. Go needs `-ldflags=-compressdwarf=false` on macOS.",
     unparseable_slice: "one of its architectures can't be parsed, so hog skips that architecture.",
+}
+
+// `--kind elf` or `--kind dsym` keeps discovery from listing the map beside a compiled Bun program,
+// so the program reaches the native upload although its map is there.
+const BUN_MAP_LEFT_OUT = 'it is a compiled Bun program, and `--kind` left out its sourcemap '
+const bunMapLeftOut = (map: string): string => `${BUN_MAP_LEFT_OUT}${map}, which hog uploads instead.`
+
+export function noDebugSymbolsHint(skipped: Skip[]): string {
+    if (skipped.length > 0 && skipped.every(({ reason }) => reason.startsWith(BUN_MAP_LEFT_OUT))) {
+        return 'Run the upload without `--kind`, or with `--kind js`.'
+    }
+    return skipped.length > 0 && skipped.every(({ reason }) => reason === NATIVE_PROBLEMS.bun_executable)
+        ? 'Build with `bun build --compile --sourcemap`, then upload again.'
+        : 'Build with debug info and a build ID, and upload before stripping.'
+}
+
+function problemReason(problem: NativeProblem, artifact: Artifact, cwd: string): string {
+    const map =
+        problem === 'bun_executable' && artifact.root.kind !== undefined ? mapsBeside(artifact.path)[0] : undefined
+    return map === undefined ? NATIVE_PROBLEMS[problem] : bunMapLeftOut(relative(cwd, map))
 }
 
 const DSYM_BINARIES = join('Contents', 'Resources', 'DWARF')
@@ -236,7 +258,7 @@ export async function packageNative(
         }
         for (const candidate of answer.candidates) {
             if ('problem' in candidate) {
-                skipped.push({ path: artifact.display, reason: NATIVE_PROBLEMS[candidate.problem] })
+                skipped.push({ path: artifact.display, reason: problemReason(candidate.problem, artifact, cwd) })
             } else {
                 files.push({ binary: candidate, artifact })
             }
