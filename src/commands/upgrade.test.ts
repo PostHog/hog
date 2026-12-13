@@ -183,6 +183,11 @@ describe('update notice', () => {
     test.each([
         ['--skip-ssl-verification', { ...PERSON }, ['--skip-ssl-verification']],
         ['HOG_SKIP_SSL_VERIFICATION', { ...PERSON, env: { NO_COLOR: '1', HOG_SKIP_SSL_VERIFICATION: '1' } }, []],
+        [
+            'NODE_TLS_REJECT_UNAUTHORIZED=0',
+            { ...PERSON, env: { NO_COLOR: '1', NODE_TLS_REJECT_UNAUTHORIZED: '0' } },
+            [],
+        ],
     ])('%s sends no update request, because the manifest could not be trusted', async (_name, options, flags) => {
         const result = await runHog(['config', 'schema', ...flags], {
             ...options,
@@ -604,15 +609,20 @@ describe('hog upgrade', () => {
         expect(result.requests.filter((request) => request.url.includes('releases.posthog.com'))).toEqual([])
     })
 
-    test('refuses to run with TLS verification off, and sends no request', async () => {
-        const result = await runHog(['upgrade'], {
-            env: { ...AGENT, HOG_SKIP_SSL_VERIFICATION: '1' },
-            build: RUNNING,
-            respond: release(NEWER),
-        })
+    test.each([
+        ['HOG_SKIP_SSL_VERIFICATION', '1', 'TLS verification is off'],
+        ['NODE_TLS_REJECT_UNAUTHORIZED', '0', 'NODE_TLS_REJECT_UNAUTHORIZED turns TLS verification off'],
+    ])('refuses to run with %s=%s, and setup skips its version check', async (name, value, reason) => {
+        const env = { ...AGENT, [name]: value }
 
-        expect(result.error()).toMatchObject({ code: 'upgrade_needs_tls' })
-        expect(result.requests.filter((request) => request.url.includes('releases.posthog.com'))).toEqual([])
+        const upgrade = await runHog(['upgrade'], { env, build: RUNNING, respond: release(NEWER) })
+        const setup = await runHog(['setup'], { env, build: RUNNING, respond: release(NEWER) })
+
+        expect(upgrade.error()).toMatchObject({ code: 'upgrade_needs_tls', message: expect.stringContaining(reason) })
+        expect(setup.json()).toMatchObject({ step: 'purpose' })
+        for (const result of [upgrade, setup]) {
+            expect(result.requests.map((request) => new URL(request.url).host)).not.toContain('releases.posthog.com')
+        }
     })
 
     test.each([

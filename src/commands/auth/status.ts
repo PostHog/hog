@@ -1,5 +1,6 @@
 import { defineCommand } from '@/core/command'
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
+import { tlsVerificationOff } from '@/core/globals'
 import { escapeControls } from '@/core/output'
 import { checkAuthStatus } from '@/posthog/auth-status'
 import type { StoreChoice } from '@/posthog/credential-store/types'
@@ -62,7 +63,9 @@ export default defineCommand({
     // Agents read `hog` to see whether to run `hog upgrade` first.
     run: async ({ ctx }) => {
         const config = await ctx.config().catch(() => undefined)
-        const off = updateChecksOff(ctx.runtime, config?.config) || ctx.globals.skipSslVerification === true
+        const off =
+            updateChecksOff(ctx.runtime, config?.config) ||
+            tlsVerificationOff(ctx.runtime.env, ctx.globals) !== undefined
         const [status, hog] = await Promise.all([checkAuthStatus(ctx), currentVersionInfo(ctx.runtime, off)])
         return { ...status, hog }
     },

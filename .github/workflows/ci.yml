@@ -20,10 +20,63 @@ env:
     SEMGREP_IMAGE: semgrep/semgrep:1.175.0@sha256:b94b53d02fd4a022f9eac4e2af1380f5c3c4c21400e79d3336bdff1d1db5e796
 
 jobs:
-    hog:
-        name: Typecheck and test
+    lint:
+        name: Lint and typecheck
         runs-on: ubuntu-24.04
-        timeout-minutes: 20
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              with:
+                  persist-credentials: false
+
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version: ${{ env.BUN_VERSION }}
+
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+
+            - name: Read the Rust version hog-worker builds with
+              id: rust
+              run: echo "version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' worker/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+              with:
+                  toolchain: ${{ steps.rust.outputs.version }}
+                  components: clippy, rustfmt
+
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  workspaces: worker -> target
+
+            - name: Check hog-worker formatting
+              working-directory: worker
+              run: cargo fmt -- --check
+
+            - name: Lint hog-worker
+              working-directory: worker
+              run: cargo clippy --locked --all-targets -- -D warnings
+
+            - name: Typecheck
+              run: bun run typecheck
+
+    test:
+        name: Test (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        strategy:
+            # Every platform reports its own failures, so one red runner doesn't hide another's.
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04, macos-15, windows-2025]
+        defaults:
+            run:
+                shell: bash
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
               with:
@@ -46,15 +99,10 @@ jobs:
               uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
               with:
                   toolchain: ${{ steps.rust.outputs.version }}
-                  components: clippy, rustfmt
 
-            - name: Check hog-worker formatting
-              working-directory: worker
-              run: cargo fmt -- --check
-
-            - name: Lint hog-worker
-              working-directory: worker
-              run: cargo clippy --locked --all-targets -- -D warnings
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  workspaces: worker -> target
 
             - name: Test hog-worker
               working-directory: worker
@@ -63,16 +111,32 @@ jobs:
             - name: Build hog-worker
               run: bun run build:worker
 
-            - name: Typecheck
-              run: bun run typecheck
-
             - name: Test
               run: bun test
+
+    # The ruleset on main requires a check named "Typecheck and test". The matrix jobs report under their
+    # own names, so this job reports that name and passes only when every job it needs succeeded.
+    hog:
+        name: Typecheck and test
+        needs: [lint, test]
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        permissions: {}
+        steps:
+            - name: Check every job passed
+              env:
+                  RESULTS: ${{ toJSON(needs.*.result) }}
+              run: |
+                  echo "$RESULTS"
+                  jq --exit-status 'all(. == "success")' <<< "$RESULTS"
 
     semgrep:
         name: Semgrep rules
         runs-on: ubuntu-24.04
         timeout-minutes: 10
+        permissions:
+            contents: read
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
               with:

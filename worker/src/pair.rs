@@ -20,6 +20,7 @@ use crate::{
         CHUNKID_COMMENT_PREFIX, CHUNKID_PLACEHOLDER, CHUNK_ID_NAMESPACE, CODE_SNIPPET_TEMPLATE,
         CODE_SNIPPET_WITH_RELEASE_TEMPLATE, QUOTED_CHUNKID_PLACEHOLDER, RELEASE_ID_PLACEHOLDER,
     },
+    location::{self, LinkError},
     node,
 };
 
@@ -218,10 +219,17 @@ pub fn read_pair(
     // Only hog: a bundle can name any file as its map, such as a file elsewhere on the machine or a
     // device like /dev/zero that never ends, and hog reads, rewrites and can delete that map. So a
     // map is opened only when it resolves inside a selected folder.
-    match dunce::canonicalize(&map_path) {
+    match location::real_path(&map_path, &source_path) {
         Ok(real_map_path) if is_within_roots(roots, &real_map_path) => {}
         Ok(real_map_path) => return Err(Unreadable::Outside(real_map_path)),
-        Err(_) => return Err(Unreadable::Outside(map_path)),
+        Err(LinkError::Elsewhere(target)) => {
+            return Err(skipped(format!(
+                "its sourcemap {} goes through a link to {}, which is on a network share or device other than the bundle's, so hog doesn't follow it. Keep the map next to the bundle.",
+                map_path.display(),
+                target.display()
+            )))
+        }
+        Err(LinkError::Unreadable) => return Err(Unreadable::Outside(map_path)),
     }
 
     let map: SourceMapContent = node::read(&map_path)
@@ -264,13 +272,17 @@ pub enum SourcemapStatus {
     Unknown,
 }
 
+// A map behind a link to another share or device counts as found, so reading the pair reports it.
 pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> SourcemapStatus {
     let Ok(source) = node::read_text(path) else {
         return SourcemapStatus::Unknown;
     };
+    let Ok(path) = dunce::canonicalize(path) else {
+        return SourcemapStatus::Unknown;
+    };
 
     if let Some(reference) = sourcemap_reference(&source) {
-        return match find_sourcemap(path, Some(reference), public_path_prefix) {
+        return match find_sourcemap(&path, Some(reference), public_path_prefix) {
             Ok(Some(_)) => SourcemapStatus::Found,
             _ => SourcemapStatus::Unknown,
         };
@@ -278,9 +290,11 @@ pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> Source
 
     let adjacent = path.with_added_extension("map");
     match adjacent.symlink_metadata() {
-        Ok(meta) if !meta.is_symlink() || matches!(adjacent.try_exists(), Ok(true)) => {
-            SourcemapStatus::Found
-        }
+        Ok(meta) if !meta.is_symlink() => SourcemapStatus::Found,
+        Ok(_) => match location::real_path(&adjacent, &path) {
+            Ok(_) | Err(LinkError::Elsewhere(_)) => SourcemapStatus::Found,
+            Err(LinkError::Unreadable) => SourcemapStatus::Unknown,
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => SourcemapStatus::Missing,
         _ => SourcemapStatus::Unknown,
     }
@@ -544,7 +558,8 @@ fn node_join(folder: &Path, relative: &str) -> PathBuf {
     out.iter().collect()
 }
 
-// Err means the decoded reference is not valid UTF-8.
+// Err means the decoded reference is not valid UTF-8. A candidate that is a link to another share
+// or device is found without being opened, so reading it reports the link.
 pub fn find_sourcemap(
     source_path: &Path,
     reference: Option<&str>,
@@ -571,7 +586,12 @@ pub fn find_sourcemap(
         }
     }
     candidates.push(source_path.with_added_extension("map"));
-    Ok(candidates.into_iter().find(|candidate| candidate.exists()))
+    Ok(candidates.into_iter().find(|candidate| {
+        matches!(
+            location::real_path(candidate, source_path),
+            Ok(_) | Err(LinkError::Elsewhere(_))
+        )
+    }))
 }
 
 #[cfg(all(test, unix))]
@@ -615,6 +635,7 @@ mod tests {
         fs::write(folder.join("outside.js.map"), MAP).unwrap();
         std::os::unix::fs::symlink(folder.join("outside.js.map"), dist.join("link.js.map"))
             .unwrap();
+        std::os::unix::fs::symlink(&folder, dist.join("linked")).unwrap();
         make_fifo(&folder.join("map.fifo"));
         let bundle = dist.join("a.js");
 
@@ -623,6 +644,7 @@ mod tests {
             ("../map.fifo", folder.join("map.fifo")),
             ("../outside.js.map", folder.join("outside.js.map")),
             ("link.js.map", folder.join("outside.js.map")),
+            ("linked/outside.js.map", folder.join("outside.js.map")),
         ];
         for (reference, expected) in cases {
             fs::write(&bundle, format!("a();\n//# sourceMappingURL={reference}\n")).unwrap();

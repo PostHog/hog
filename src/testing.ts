@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { resolve, win32 } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { z } from 'zod'
 
@@ -180,11 +180,42 @@ function fakeClock(start: number): { now: () => number; sleep: Runtime['sleep'] 
     }
 }
 
+const ON_WINDOWS = process.platform === 'win32'
+const HOST_DRIVE = win32.parse(process.cwd()).root.slice(0, 2).toUpperCase()
+
+// Tests write the fake machine's paths in POSIX form, such as /work/app. On Windows, hog joins and
+// resolves them with win32 rules, so /work/app becomes D:\work\app on the drive the tests run from.
+// This is the path hog reports there, for a test to compare with.
+export function hostPath(path: string): string {
+    return ON_WINDOWS ? win32.resolve(path) : path
+}
+
+// hog's own folder on the fake Linux machine, as hog reports it: joined with POSIX rules under the home
+// folder, which is native on Windows.
+export const HOG_FOLDER = `${hostPath('/home/test')}/.config/hog`
+
+// The POSIX form a test writes for a path hog reports, which is also its key in the fake file system.
+// On Windows, a path on the drive the tests run from loses its drive, and every separator becomes a
+// slash. hog's own folder on a fake Linux machine is joined with POSIX rules under a native home, as
+// D:\home\test/.config/hog, and this gives /home/test/.config/hog for it too.
+export function fakePath(path: string): string {
+    if (!ON_WINDOWS) {
+        return path
+    }
+    const native = win32.resolve(path)
+    const onHostDrive = native.slice(0, 2).toUpperCase() === HOST_DRIVE
+    return (onHostDrive ? native.slice(2) : native).replaceAll('\\', '/')
+}
+
+function folderPrefix(folder: string): string {
+    return `${fakePath(folder).replace(/\/$/, '')}/`
+}
+
 export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     let stdout = ''
     let stderr = ''
     const requests: FakeRuntime['requests'] = []
-    const files = { ...options.files }
+    const files = Object.fromEntries(Object.entries(options.files ?? {}).map(([path, text]) => [fakePath(path), text]))
     const opened: string[] = []
     const statuses: StatusReport[] = []
     const endProcess = { requested: false }
@@ -207,7 +238,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         },
         replaceExecutables: async (replaced) => {
             for (const { path, contents } of replaced) {
-                executables[path] = contents
+                executables[fakePath(path)] = contents
             }
         },
         stdinIsTTY: options.stdinIsTTY ?? options.stdoutIsTTY ?? false,
@@ -251,18 +282,18 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         }) as typeof fetch,
         now: clock.now,
         sleep: clock.sleep,
-        homeDir: () => (options.noHome ? undefined : '/home/test'),
-        cwd: () => options.cwd ?? '/work',
+        homeDir: () => (options.noHome ? undefined : hostPath('/home/test')),
+        cwd: () => hostPath(options.cwd ?? '/work'),
         // A path exists when it is a file, or a folder some file sits under.
         exists: async (path) =>
             options.useDisk
                 ? existsSync(path)
-                : path in files || Object.keys(files).some((file) => file.startsWith(`${path}/`)),
+                : fakePath(path) in files || Object.keys(files).some((file) => file.startsWith(folderPrefix(path))),
         readFile: async (path) => {
             if (options.useDisk) {
                 return readFileSync(path, 'utf8')
             }
-            const contents = files[path]
+            const contents = files[fakePath(path)]
             if (contents === undefined) {
                 throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: 'ENOENT' })
             }
@@ -271,24 +302,24 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         isDirectory: async (path) =>
             options.useDisk
                 ? existsSync(path) && statSync(path).isDirectory()
-                : Object.keys(files).some((file) => file.startsWith(`${path.replace(/\/$/, '')}/`)),
+                : Object.keys(files).some((file) => file.startsWith(folderPrefix(path))),
         fileSize: async (path) => {
             if (options.useDisk) {
                 const stats = statSync(path, { throwIfNoEntry: false })
                 return stats?.isFile() ? stats.size : undefined
             }
-            const contents = files[path]
+            const contents = files[fakePath(path)]
             return contents === undefined ? undefined : Buffer.byteLength(contents, 'utf8')
         },
         listFiles: async (folder) => {
-            const prefix = `${folder.replace(/\/$/, '')}/`
+            const prefix = folderPrefix(folder)
             return Object.keys(files)
                 .filter((file) => file.startsWith(prefix) && !file.slice(prefix.length).includes('/'))
                 .map((file) => file.slice(prefix.length))
                 .sort()
         },
         listEntries: async (folder) => {
-            const prefix = `${folder.replace(/\/$/, '')}/`
+            const prefix = folderPrefix(folder)
             const below = Object.keys(files)
                 .filter((file) => file.startsWith(prefix))
                 .map((file) => file.slice(prefix.length))
@@ -300,7 +331,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
             }
         },
         glob: async (pattern, cwd) => {
-            const prefix = `${cwd.replace(/\/$/, '')}/`
+            const prefix = folderPrefix(cwd)
             const glob = new Bun.Glob(pattern)
             return Object.keys(files)
                 .filter((file) => file.startsWith(prefix) && glob.match(file.slice(prefix.length)))
@@ -308,33 +339,38 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
                 .sort()
         },
         writeFile: async (path, contents) => {
-            files[path] = typeof contents === 'string' ? contents : new TextDecoder().decode(contents)
+            files[fakePath(path)] = typeof contents === 'string' ? contents : new TextDecoder().decode(contents)
         },
         realPath: async (path) => {
-            const resolved = resolve(path)
+            const resolved = fakePath(resolve(path))
             const link = Object.keys(options.links ?? {}).find(
-                (from) => resolved === from || resolved.startsWith(`${from}/`)
+                (from) => resolved === fakePath(from) || resolved.startsWith(folderPrefix(from))
             )
-            return link === undefined ? resolved : `${options.links?.[link]}${resolved.slice(link.length)}`
+            const real =
+                link === undefined ? resolved : `${options.links?.[link]}${resolved.slice(fakePath(link).length)}`
+            // A path in POSIX form stays in that form, as the fake Linux machine's own hog binary does, so
+            // code that splits it with POSIX rules still finds its folder.
+            return path.startsWith('/') ? real : hostPath(real)
         },
         replaceFile: async (path, contents) => {
-            files[path] = contents
+            files[fakePath(path)] = contents
         },
         writePrivateFile: async (path, contents) => {
-            files[path] = contents
+            files[fakePath(path)] = contents
         },
         createFile: async (path, contents) => {
-            if (path in files) {
+            const key = fakePath(path)
+            if (key in files) {
                 return false
             }
-            files[path] = contents
+            files[key] = contents
             return true
         },
         removeFile: async (path) => {
-            delete files[path]
+            delete files[fakePath(path)]
         },
         removeFolder: async (folder) => {
-            for (const path of Object.keys(files).filter((file) => file.startsWith(`${folder}/`))) {
+            for (const path of Object.keys(files).filter((file) => file.startsWith(folderPrefix(folder)))) {
                 delete files[path]
             }
         },

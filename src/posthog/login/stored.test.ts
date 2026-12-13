@@ -9,7 +9,7 @@ import { parseHost, type Host } from '@/posthog/host'
 import { parseProjectId } from '@/posthog/ids'
 import { readSettings } from '@/posthog/settings'
 import { parsePersonalApiKey } from '@/posthog/tokens'
-import { fakeRuntime, readJson } from '@/testing'
+import { fakePath, fakeRuntime, readJson } from '@/testing'
 
 import { loginStorage, logout, logoutAll, readLogin, writeLogin } from './stored'
 
@@ -32,7 +32,7 @@ describe('stored logins', () => {
             writeLogin(runtime, store, login(US, 'phx_us')),
         ])
 
-        const credentials = readJson(runtime.files[store.path] ?? '{}', z.record(z.string(), z.unknown()))
+        const credentials = readJson(runtime.files[fakePath(store.path)] ?? '{}', z.record(z.string(), z.unknown()))
         expect(Object.keys(credentials).sort()).toEqual([`${EU}#42`, `${EU}#7`, `${US}#42`])
         const settings = readJson(
             runtime.files['/home/test/.config/hog/settings.json'] ?? '{}',
@@ -93,7 +93,7 @@ describe('stored logins', () => {
         const { writePrivateFile } = runtime
         let failed = false
         runtime.writePrivateFile = async (path, contents) => {
-            if (path === SETTINGS_FILE && !failed) {
+            if (fakePath(path) === SETTINGS_FILE && !failed) {
                 failed = true
                 throw new Error('disk full')
             }

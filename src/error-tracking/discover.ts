@@ -1,9 +1,10 @@
-import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 
 import type { ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
 import { HogError } from '@/core/errors'
+import { realPath } from '@/core/paths'
 
 import type { Skip } from './session'
 import { commandWorker, type Detected } from './worker'
@@ -235,7 +236,7 @@ export async function discover(
     // Overlapping paths, like `build build/hbc`, reach the same file twice.
     const seen = new Set<string>()
     const add = (artifact: Artifact): void => {
-        const canonical = realpathSync(artifact.path)
+        const canonical = realPath(artifact.path)
         if (!seen.has(canonical)) {
             seen.add(canonical)
             artifacts.push(artifact)

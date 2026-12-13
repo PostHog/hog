@@ -22,6 +22,7 @@ describe('resolveMode', () => {
             'json',
             false,
         ],
+        ['Grok Build is detected by GROK_AGENT', { GROK_AGENT: '1' }, 'tty', undefined, 'grok', 'json', false],
         ['AI_AGENT names the agent', { AI_AGENT: 'v0' }, 'tty', undefined, 'v0', 'json', false],
         [
             'HOG_AGENT=0 overrides detection',
