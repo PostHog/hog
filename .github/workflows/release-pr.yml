@@ -1,8 +1,8 @@
 name: Release pull request
 
-# Keeps one pull request from chore/release open while changesets wait on main. Each push to main resets
-# the branch to main, runs `sampo release` on it and commits the bump as the hog releaser App, so the pull
-# request always holds the next version and its changelog. Merging it is the release: the Release workflow
+# Keeps one pull request from chore/release open while changesets wait on main. Each push to main runs
+# `sampo release` on main and commits the bump as the hog releaser App, so the pull request always holds the
+# next version and its changelog. Merging it is the release: the Release workflow
 # publishes the version once someone approves it in hog-release. See CONTRIBUTING.md, "Releases".
 #
 # The check job runs on that pull request and fails unless the App made every commit and only the release
@@ -24,6 +24,10 @@ permissions:
 env:
     SAMPO_VERSION: 0.17.4
     RELEASE_BRANCH: chore/release
+    # The commit action only commits on top of a branch, so the bump is built on this branch from main and
+    # then moved to RELEASE_BRANCH. Moving RELEASE_BRANCH to main itself would leave the release pull
+    # request with no changes, and GitHub closes a pull request then.
+    STAGING_BRANCH: chore/release-staging
     # The files a release pull request may change. The Release workflow checks the merged commit with the
     # same pattern.
     RELEASE_FILES: '^(package\.json|CHANGELOG\.md|\.sampo/(changesets|prerelease)/[^/]+\.md)$'
@@ -176,7 +180,7 @@ jobs:
                   } >"$body"
                   echo "path=$body" >> "$GITHUB_OUTPUT"
 
-            - name: Reset the release branch to main
+            - name: Reset the staging branch to main
               if: steps.sampo.outputs.version != ''
               env:
                   GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -184,10 +188,10 @@ jobs:
               run: |
                   set -euo pipefail
                   main_sha=$(git rev-parse HEAD)
-                  if gh api "repos/$REPOSITORY/git/ref/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
-                      gh api -X PATCH "repos/$REPOSITORY/git/refs/heads/$RELEASE_BRANCH" -f sha="$main_sha" -F force=true >/dev/null
+                  if gh api "repos/$REPOSITORY/git/ref/heads/$STAGING_BRANCH" >/dev/null 2>&1; then
+                      gh api -X PATCH "repos/$REPOSITORY/git/refs/heads/$STAGING_BRANCH" -f sha="$main_sha" -F force=true >/dev/null
                   else
-                      gh api "repos/$REPOSITORY/git/refs" -f ref="refs/heads/$RELEASE_BRANCH" -f sha="$main_sha" >/dev/null
+                      gh api "repos/$REPOSITORY/git/refs" -f ref="refs/heads/$STAGING_BRANCH" -f sha="$main_sha" >/dev/null
                   fi
 
             # Through the API, so GitHub signs the commit as the App, which the check job and the Release
@@ -199,9 +203,24 @@ jobs:
               with:
                   commit_message: 'chore(release): hog v${{ steps.sampo.outputs.version }}'
                   repo: ${{ github.repository }}
-                  branch: ${{ env.RELEASE_BRANCH }}
+                  branch: ${{ env.STAGING_BRANCH }}
               env:
                   GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
+            - name: Move the release branch to the release commit
+              if: steps.commit.outputs.commit-hash != ''
+              env:
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                  REPOSITORY: ${{ github.repository }}
+                  COMMIT: ${{ steps.commit.outputs.commit-hash }}
+              run: |
+                  set -euo pipefail
+                  if gh api "repos/$REPOSITORY/git/ref/heads/$RELEASE_BRANCH" >/dev/null 2>&1; then
+                      gh api -X PATCH "repos/$REPOSITORY/git/refs/heads/$RELEASE_BRANCH" -f sha="$COMMIT" -F force=true >/dev/null
+                  else
+                      gh api "repos/$REPOSITORY/git/refs" -f ref="refs/heads/$RELEASE_BRANCH" -f sha="$COMMIT" >/dev/null
+                  fi
+                  gh api -X DELETE "repos/$REPOSITORY/git/refs/heads/$STAGING_BRANCH" >/dev/null
 
             - name: Open or update the release pull request
               if: steps.commit.outputs.commit-hash != ''
