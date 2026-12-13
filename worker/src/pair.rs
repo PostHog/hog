@@ -11,6 +11,7 @@ use serde_json::Value;
 use sourcemap::SourceMap;
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     fs,
     io::{self, Read},
     path::{Component, Path, PathBuf, Prefix},
@@ -218,7 +219,17 @@ pub fn read_pair(
         sourcemap_reference(&source),
         public_path_prefix,
     )
-    .map_err(|_| skipped("the sourcemap reference is not valid UTF-8 once decoded".to_string()))?
+    .map_err(|error| {
+        skipped(match error {
+            LookupError::NotUtf8 => {
+                "the sourcemap reference is not valid UTF-8 once decoded".to_string()
+            }
+            LookupError::Elsewhere(map_path) => format!(
+                "its sourcemap reference names {}, which is on a network share or device other than the bundle's, so hog doesn't read it. Keep the map next to the bundle.",
+                map_path.display()
+            ),
+        })
+    })?
     .ok_or(Unreadable::NoSourcemap)?;
 
     // Only hog: a bundle can name any file as its map, such as a file elsewhere on the machine or a
@@ -414,8 +425,10 @@ pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> Source
     };
 
     if let Some(reference) = sourcemap_reference(&source) {
+        // A reference that hog doesn't follow still makes the file a bundle, so reading it reports
+        // the skip instead of leaving the file out of the run.
         return match find_sourcemap(path, Some(reference), public_path_prefix) {
-            Ok(Some(_)) => SourcemapStatus::Found,
+            Ok(Some(_)) | Err(LookupError::Elsewhere(_)) => SourcemapStatus::Found,
             _ => SourcemapStatus::Unknown,
         };
     }
@@ -773,16 +786,21 @@ fn node_join(folder: &Path, relative: &str) -> PathBuf {
     out.iter().collect()
 }
 
-// Err means the decoded reference is not valid UTF-8.
+pub enum LookupError {
+    NotUtf8,
+    // No candidate was found, and this one was left out because it is not where the bundle is.
+    Elsewhere(PathBuf),
+}
+
 pub fn find_sourcemap(
     source_path: &Path,
     reference: Option<&str>,
     public_path_prefix: Option<&str>,
-) -> Result<Option<PathBuf>, ()> {
+) -> Result<Option<PathBuf>, LookupError> {
     let folder = source_path.parent().unwrap_or(Path::new(""));
     let mut candidates = Vec::new();
     if let Some(reference) = reference {
-        let decoded = urlencoding::decode(reference).map_err(|_| ())?;
+        let decoded = urlencoding::decode(reference).map_err(|_| LookupError::NotUtf8)?;
         let resolve = |path: &str| {
             if Path::new(path).is_absolute() {
                 PathBuf::from(path)
@@ -800,20 +818,131 @@ pub fn find_sourcemap(
         }
     }
     candidates.push(source_path.with_added_extension("map"));
-    Ok(candidates
-        .into_iter()
-        .find(|candidate| names_local_disk(candidate) && candidate.exists()))
+
+    let bundle_location = location(source_path);
+    let mut elsewhere = None;
+    for candidate in candidates {
+        if !same_location(location(&candidate), bundle_location) {
+            elsewhere.get_or_insert(candidate);
+            continue;
+        }
+        if candidate.exists() {
+            return Ok(Some(candidate));
+        }
+    }
+    elsewhere.map_or(Ok(None), |candidate| Err(LookupError::Elsewhere(candidate)))
 }
 
-// Only hog: on Windows a UNC path such as `\\host\share\a.map` is absolute, and asking whether it
-// exists signs in to that host with the user's NTLM credentials. Any JavaScript file in a build
-// names its own map, so a copied third-party script could send them anywhere.
-fn names_local_disk(path: &Path) -> bool {
+fn location(path: &Path) -> Option<Prefix<'_>> {
     match path.components().next() {
-        Some(Component::Prefix(prefix)) => {
-            matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+        _ => None,
+    }
+}
+
+// Only hog: a map stays with its bundle. On Windows a reference can name a network share or a
+// device, and hog follows one only when the bundle is on that same share, so reading a build never
+// reaches another machine. A build on a mapped drive or in WSL resolves to a share, and its maps
+// sit on that share too. Drive letters are local.
+fn same_location(candidate: Option<Prefix>, bundle: Option<Prefix>) -> bool {
+    let Some(candidate) = candidate else {
+        return true;
+    };
+    if matches!(candidate, Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+        return true;
+    }
+    match (share(candidate), bundle.and_then(share)) {
+        (Some((server, name)), Some((bundle_server, bundle_name))) => {
+            server.eq_ignore_ascii_case(bundle_server) && name.eq_ignore_ascii_case(bundle_name)
         }
-        _ => true,
+        _ => Some(candidate) == bundle,
+    }
+}
+
+// `\\server\share` and `\\?\UNC\server\share` name the same share.
+fn share(prefix: Prefix<'_>) -> Option<(&OsStr, &OsStr)> {
+    match prefix {
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some((server, share)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn a_map_counts_only_on_the_bundles_share_or_a_local_drive() {
+        let share = |server: &'static str, name: &'static str| {
+            Prefix::UNC(OsStr::new(server), OsStr::new(name))
+        };
+        let verbatim_share = |server: &'static str, name: &'static str| {
+            Prefix::VerbatimUNC(OsStr::new(server), OsStr::new(name))
+        };
+        for (case, candidate, bundle, expected) in [
+            (
+                "a path with no prefix",
+                None,
+                Some(Prefix::Disk(b'C')),
+                true,
+            ),
+            (
+                "another local drive",
+                Some(Prefix::Disk(b'D')),
+                Some(Prefix::Disk(b'C')),
+                true,
+            ),
+            (
+                "a local drive from a share",
+                Some(Prefix::Disk(b'D')),
+                Some(share("build", "app")),
+                true,
+            ),
+            (
+                "the bundle's share",
+                Some(share("build", "app")),
+                Some(share("build", "app")),
+                true,
+            ),
+            (
+                "the bundle's share in other case",
+                Some(share("BUILD", "App")),
+                Some(share("build", "app")),
+                true,
+            ),
+            (
+                "the bundle's share, spelled verbatim",
+                Some(share("build", "app")),
+                Some(verbatim_share("build", "app")),
+                true,
+            ),
+            (
+                "another share on its server",
+                Some(share("build", "other")),
+                Some(share("build", "app")),
+                false,
+            ),
+            (
+                "another server",
+                Some(share("elsewhere", "app")),
+                Some(share("build", "app")),
+                false,
+            ),
+            (
+                "a share from a local drive",
+                Some(share("build", "app")),
+                Some(Prefix::Disk(b'C')),
+                false,
+            ),
+            (
+                "a device",
+                Some(Prefix::DeviceNS(OsStr::new("pipe"))),
+                Some(share("build", "app")),
+                false,
+            ),
+        ] {
+            assert_eq!(same_location(candidate, bundle), expected, "{case}");
+        }
     }
 }
 

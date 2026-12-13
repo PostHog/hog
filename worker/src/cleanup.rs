@@ -80,7 +80,8 @@ pub fn css_candidate(file: &str, public_path_prefix: Option<&str>) -> Option<Css
         let source_path = dunce::canonicalize(file).map_err(|_| ())?;
         let source = node::read_text(&source_path).map_err(|_| ())?;
         let map_path =
-            pair::find_sourcemap(&source_path, css_reference(&source), public_path_prefix)?;
+            pair::find_sourcemap(&source_path, css_reference(&source), public_path_prefix)
+                .map_err(|_| ())?;
 
         Ok(map_path.map(|map_path| CssFound {
             source_hash: content_hash([source.as_bytes()]),

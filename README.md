@@ -433,6 +433,7 @@ When you pass JavaScript file paths, hog skips a readable bundle if it has neith
 An unreadable bundle or an unresolved sourcemap reference fails the command. An upload also fails if none of the paths contain an artifact to upload.
 `--kind` skips detection.
 hog skips a bundle whose sourcemap is outside the selected paths and never opens that map, so it never reads, rewrites, uploads or deletes a file elsewhere.
+On Windows, hog follows a sourcemap reference to a network share or device only when the bundle is on that same share, and lists a bundle whose reference it doesn't follow as skipped.
 `inject` and `process` leave a Bun bundle whose first line is `// @bun @bun-cjs` or carries `@bytecode` as it is, because Bun stops running it when code goes above that line. It uploads under the debug ID Bun wrote, which posthog-node reads from the file. Bun gives the same code the same debug ID in every release, so in symbol-set mode such a bundle uploads without a release. `upload` warns when a `// @bun` bundle keeps its map beside it without `--delete-after`, because Bun applies that map when the bundle runs.
 
 JavaScript releases work in two modes, as in posthog-cli:
