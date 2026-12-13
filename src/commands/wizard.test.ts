@@ -2,11 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 
 import { EXIT_CANCELLED, EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { runHog, zipOf, type FakeRuntimeOptions, type HogRun } from '@/testing'
+import { hostPath, runHog, zipOf, type FakeRuntimeOptions, type HogRun } from '@/testing'
 
 const RELEASES = 'https://github.com/PostHog/wizard/releases'
 const MANIFEST_URL = `${RELEASES}/latest/download/posthog-wizard.json`
 const WIZARDS = '/home/test/.posthog/wizard'
+// The bundle path hog imports, which is native on Windows.
+const BUNDLE = hostPath(`${WIZARDS}/3.4.1/wizard.js`)
 const AGENT = { CLAUDECODE: '1' }
 
 const COMMANDS = [
@@ -138,7 +140,7 @@ describe('the Wizard', () => {
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.calls).toEqual([
             {
-                path: `${WIZARDS}/3.4.1/wizard.js`,
+                path: BUNDLE,
                 args,
                 options: {
                     launcher: { name: 'hog', command: 'hog wizard', runId: expect.any(String) },
@@ -218,7 +220,7 @@ describe('the Wizard', () => {
         const cached = await wizard(['wizard'], { ...tlsOff, files: first.files })
         const fresh = await wizard(['wizard'], tlsOff)
 
-        expect(cached.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
+        expect(cached.calls.map((call) => call.path)).toEqual([BUNDLE])
         expect(releaseRequests(cached)).toEqual([])
         expect(fresh.stderr).toContain(`hog doesn't download the Wizard because ${reason}`)
         expect(releaseRequests(fresh)).toEqual([])
@@ -268,7 +270,7 @@ describe('the Wizard', () => {
         expect(releaseRequests(again)).toEqual([MANIFEST_URL])
         for (const result of [offline, newer]) {
             expect(result.exitCode).toBe(EXIT_SUCCESS)
-            expect(result.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
+            expect(result.calls.map((call) => call.path)).toEqual([BUNDLE])
         }
     })
 
