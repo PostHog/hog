@@ -28,7 +28,6 @@ import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TEST_CREDENTIALS } from '@
 import { GIT_REPO, SMALL_MAPPING } from '../../../test/parity/fixtures'
 import { HERMES_BUILD } from '../../../test/parity/hermes-fixtures'
 import { writeSymbolData, writeZip } from '../../../test/parity/symbol-set-writer'
-import { warningLines } from './shared'
 
 function project(files: Record<string, string>): string {
     const folder = mkdtempSync(join(tmpdir(), 'hog-et-'))
@@ -943,11 +942,36 @@ describe('hog error-tracking upload', () => {
         expect(result.json(UploadOutput).warnings).not.toContain(MISSING_RELEASE_WARNING)
     })
 
-    test('upload escapes control characters in the paths of the maps it deletes', async () => {
-        const bundle = 'dist/a\u001b[2J\nb.js'
-        const folder = project({ [bundle]: `a();\n//# debugId=${DEBUG_ID}\n`, [`${bundle}.map`]: MAP })
+    const ESCAPED_BUNDLE = 'dist/a\u001b[2J\nb.js'
 
-        const result = await runHog(['et', 'upload', 'dist', '--delete-after'], {
+    test.each<{ lines: string; argv: string[]; files: Record<string, string>; line: string }>([
+        {
+            lines: 'the maps it deletes',
+            argv: ['upload', 'dist', '--delete-after'],
+            files: { [ESCAPED_BUNDLE]: `a();\n//# debugId=${DEBUG_ID}\n`, [`${ESCAPED_BUNDLE}.map`]: MAP },
+            line: 'Deleted dist/a\\x1b[2J\\nb.js.map',
+        },
+        {
+            lines: 'the bundles it skips',
+            argv: ['upload', 'dist'],
+            files: {
+                [ESCAPED_BUNDLE]: 'a();\n//# sourceMappingURL=../maps/a.js.map\n',
+                'maps/a.js.map': MAP,
+                'dist/other.js': `other();\n//# debugId=${DEBUG_ID}\n`,
+                'dist/other.js.map': MAP,
+            },
+            line: 'Skipped dist/a\\x1b[2J\\nb.js: its sourcemap is outside the selected paths',
+        },
+        {
+            lines: 'its warnings',
+            argv: ['process', 'dist'],
+            files: { [ESCAPED_BUNDLE]: BUN_CJS_BUNDLE, [`${ESCAPED_BUNDLE}.map`]: BUN_CJS_MAP },
+            line: 'dist/a\\x1b[2J\\nb.js: Bun stops running this bundle',
+        },
+    ])('$argv.0 escapes control characters in the file names of $lines', async ({ argv, files, line }) => {
+        const folder = project(files)
+
+        const result = await runHog(['et', ...argv], {
             env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
             stdoutIsTTY: true,
             cwd: folder,
@@ -958,26 +982,10 @@ describe('hog error-tracking upload', () => {
                     : { status: 404, body: { detail: 'Not found.' } },
         })
 
+        const printed = result.stdout + result.stderr
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.stdout).toContain('Deleted dist/a\\x1b[2J\\nb.js.map')
-        expect(result.stdout).not.toContain('\u001b')
-    })
-
-    test('warning lines escape the terminal control characters a file name can carry', () => {
-        expect(
-            warningLines({
-                skipped: [
-                    {
-                        path: 'dist/\u001b[2Japp\nDeleted /etc/hosts.js',
-                        reason: 'its sourcemap is outside the selected paths',
-                    },
-                ],
-                warnings: ['dist/\u001b]0;title\u0007app.js: Bun stops running this bundle'],
-            })
-        ).toEqual([
-            'Skipped dist/\\x1b[2Japp\\nDeleted /etc/hosts.js: its sourcemap is outside the selected paths',
-            'dist/\\x1b]0;title\\x07app.js: Bun stops running this bundle',
-        ])
+        expect(printed).toContain(line)
+        expect(printed).not.toContain('\u001b')
     })
 
     test.skipIf(process.getuid?.() === 0)('inject changes no bundle when a map cannot be written', async () => {
