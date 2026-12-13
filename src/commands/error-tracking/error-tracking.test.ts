@@ -711,6 +711,40 @@ describe('hog error-tracking upload', () => {
         }
     })
 
+    test('--include-source on Windows skips source paths on another share before reading them', async () => {
+        // The fixture's DWARF names its sources under /tmp/hog-parity-native. This share has as many
+        // bytes, so swapping it in keeps every offset in the DWARF valid. The worker spells the
+        // paths it reads from it with backslashes.
+        const binary = readFileSync(join(NATIVE, 'linux/checkout')).toString('latin1')
+        const folder = project({})
+        writeFileSync(
+            join(folder, 'checkout'),
+            Buffer.from(binary.replaceAll('/tmp/hog-parity-native', '//srv/hog-parity-nativ'), 'latin1')
+        )
+        const sources = [String.raw`\\srv\hog-parity-nativ\checkout.c`, String.raw`\\srv\hog-parity-nativ\pricing.h`]
+        const plan = (platform: NodeJS.Platform): Promise<HogRun> =>
+            runHog(['et', 'upload', 'checkout', '--dry-run', '--include-source'], {
+                env: { CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                platform,
+            })
+
+        const onWindows = await plan('win32')
+        const onLinux = await plan('linux')
+
+        expect(onWindows.exitCode).toBe(EXIT_SUCCESS)
+        expect(onWindows.json(UploadOutput).warnings).toEqual(
+            sources.map(
+                (source) =>
+                    `hog skipped the source file ${source}, so it isn't bundled: it is on a network share or device other than the one checkout is on.`
+            )
+        )
+        expect(onLinux.json(UploadOutput).warnings).toEqual(
+            sources.map((source) => expect.stringContaining(`hog couldn't read the source file ${source}`))
+        )
+    })
+
     test.each([
         ['a file', (folder: string) => join(folder, 'checkout'), 'invalid_source_root', true],
         ['a missing folder', (folder: string) => join(folder, 'lib'), 'invalid_source_root', true],
