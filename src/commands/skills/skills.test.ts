@@ -5,7 +5,7 @@ import type { CatalogSkill, SkillAssetStatus, SkillsLibrary, SkillsRelease } fro
 
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
 import type { Env } from '@/core/runtime'
-import { runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
+import { hostPath, runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
 
 const ASSETS: SkillAssetStatus[] = [
     {
@@ -36,7 +36,7 @@ interface FakeSkills {
 
 function fakeSkills(installed: string[] = [], assets = ASSETS): FakeSkills {
     const calls: InstallCall[] = []
-    const present = new Set(installed)
+    const present = new Set(installed.map(hostPath))
     const release: SkillsRelease = { assets }
 
     const fake: FakeSkills = {
@@ -108,16 +108,16 @@ describe('hog skills', () => {
         const result = await skills(['add', 'posthog:tracing-nodejs', ...flags], fake, env)
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(fake.calls).toEqual([{ id: 'tracing-nodejs', cwd: '/work', force: false, skillsDir: folder }])
+        expect(fake.calls).toEqual([{ id: 'tracing-nodejs', cwd: hostPath('/work'), force: false, skillsDir: folder }])
         expect(result.json()).toEqual({
-            root: '/work',
+            root: hostPath('/work'),
             rootKind: 'repository',
             agentSource,
             skills: [
                 {
                     name: 'tracing-nodejs',
                     agent,
-                    path: `/work/${folder}/tracing-nodejs`,
+                    path: hostPath(`/work/${folder}/tracing-nodejs`),
                     status: 'installed',
                 },
             ],
@@ -139,21 +139,28 @@ describe('hog skills', () => {
         expect(fake.releaseLoads).toBe(1)
         expect(result.json()).toMatchObject({
             skills: [
-                { agent: 'claude-code', path: '/work/.claude/skills/tracing-nodejs', status: 'installed' },
-                { agent: 'codex', path: '/work/.agents/skills/tracing-nodejs', status: 'installed' },
-                { agent: 'cursor', path: '/work/.agents/skills/tracing-nodejs', status: 'installed' },
+                { agent: 'claude-code', path: hostPath('/work/.claude/skills/tracing-nodejs'), status: 'installed' },
+                { agent: 'codex', path: hostPath('/work/.agents/skills/tracing-nodejs'), status: 'installed' },
+                { agent: 'cursor', path: hostPath('/work/.agents/skills/tracing-nodejs'), status: 'installed' },
             ],
         })
     })
 
     test.each<[string, string[], string[]]>([
-        ['a new skill', [], ['✓ Added analyzing-funnels to /scratch', '  Wrote .agents/skills/analyzing-funnels']],
+        [
+            'a new skill',
+            [],
+            [
+                `✓ Added analyzing-funnels to ${hostPath('/scratch')}`,
+                `  Wrote ${join('.agents', 'skills', 'analyzing-funnels')}`,
+            ],
+        ],
         [
             'a skill that is already there',
             ['/scratch/.agents/skills/analyzing-funnels'],
             [
-                '• Nothing to add: analyzing-funnels is already in /scratch',
-                '  Left .agents/skills/analyzing-funnels as it was, because the skill is already there',
+                `• Nothing to add: analyzing-funnels is already in ${hostPath('/scratch')}`,
+                `  Left ${join('.agents', 'skills', 'analyzing-funnels')} as it was, because the skill is already there`,
             ],
         ],
     ])('a person who adds %s sees the result first, then the folder, then the notes', async (_name, installed, top) => {
@@ -170,7 +177,7 @@ describe('hog skills', () => {
         expect(result.stdout.split('\n').slice(0, 5)).toEqual([
             ...top,
             '',
-            "/scratch isn't in a git repository, so the skills went in this folder.",
+            `${hostPath('/scratch')} isn't in a git repository, so the skills went in this folder.`,
             'No agent is running hog, so the skills went in .agents/skills, which most agents read. To add them for one agent, pass --agent, as in --agent claude-code.',
         ])
     })
@@ -184,7 +191,9 @@ describe('hog skills', () => {
         const result = await skills(['add', 'tracing-nodejs', ...flags], fake, { CLAUDECODE: '1' })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(fake.calls).toEqual([{ id: 'tracing-nodejs', cwd: '/work', force, skillsDir: '.claude/skills' }])
+        expect(fake.calls).toEqual([
+            { id: 'tracing-nodejs', cwd: hostPath('/work'), force, skillsDir: '.claude/skills' },
+        ])
         expect(result.json()).toMatchObject({ skills: [{ name: 'tracing-nodejs', status }] })
     })
 

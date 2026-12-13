@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 
 import { usesMusl } from '../src/core/runtime'
@@ -370,6 +370,7 @@ test('install.sh closes its PowerShell comment exactly once, after the sh code',
 })
 
 // Package managers name the command after the `bin` key, and npx and bunx run a package's only bin.
+// npm takes several seconds to start on Windows, past the default 5-second test timeout.
 test.skipIf(!Bun.which('npm'))('the npm launcher package installs the hog command', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'hog-npm-'))
     await mkdir(join(folder, 'bin'))
@@ -383,7 +384,7 @@ test.skipIf(!Bun.which('npm'))('the npm launcher package installs the hog comman
     expect(tarball!.files.map((file) => file.path).sort()).toEqual(['bin/hog.cjs', 'package.json'])
     expect(wrapperPackageJson('1.1.0-alpha.1').bin).toEqual({ hog: 'bin/hog.cjs' })
     expect((await readFile(join(folder, 'bin', 'hog.cjs'), 'utf8')).startsWith('#!/usr/bin/env node\n')).toBe(true)
-})
+}, 60_000)
 
 // Yarn PnP runs files from its zip cache unless a package is unplugged, and the bundler plugins spawn bin/hog.cjs by its path.
 test('the npm launcher and platform packages ask Yarn to unplug them', () => {
@@ -490,7 +491,10 @@ function runtimeImports(entry: string): { files: string[]; packages: string[] } 
         }
     }
     visit(entry)
-    return { files: [...files].map((file) => relative(HOG, file)).sort(), packages: [...packages].sort() }
+    return {
+        files: [...files].map((file) => relative(HOG, file).replaceAll(sep, '/')).sort(),
+        packages: [...packages].sort(),
+    }
 }
 
 describe('the publish job', () => {

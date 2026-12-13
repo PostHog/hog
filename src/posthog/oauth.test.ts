@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { run } from '@/cli'
 import { EXIT_FAILURE, HogError } from '@/core/errors'
 import type { Secrets } from '@/core/runtime'
-import { fakeRuntime, readJson, TelemetryRequest, type FakeRuntime } from '@/testing'
+import { fakePath, fakeRuntime, HOG_FOLDER, readJson, TelemetryRequest, type FakeRuntime } from '@/testing'
 
 import { PostHogApi } from './api'
 import { resolveCredentials, type Credentials } from './credentials'
@@ -216,7 +216,7 @@ describe('OAuth credentials', () => {
         const readFile = runtime.readFile
         let settingsReads = 0
         runtime.readFile = async (path) =>
-            path === SETTINGS_FILE && settingsReads++ > 0 ? settings(3_600_000) : readFile(path)
+            fakePath(path) === SETTINGS_FILE && settingsReads++ > 0 ? settings(3_600_000) : readFile(path)
         const lock = `/home/test/.config/hog/refresh-${createHash('sha256').update(ITEM).digest('hex').slice(0, 16)}.lock`
         runtime.files[lock] = lockContents
 
@@ -246,7 +246,7 @@ describe('OAuth credentials', () => {
             error: {
                 code: 'lock_unwritable',
                 message: expect.stringContaining('EACCES: permission denied'),
-                hint: expect.stringContaining('/home/test/.config/hog'),
+                hint: expect.stringContaining(HOG_FOLDER),
                 errno: 'EACCES',
             },
         })
@@ -258,7 +258,7 @@ describe('OAuth credentials', () => {
             error_code: 'lock_unwritable',
             errno: 'EACCES',
         })
-        expect(JSON.stringify(events)).not.toContain('/home/test')
+        expect(JSON.stringify(events)).not.toContain('/.config/hog')
     })
 
     test('a login hog cannot read again under the lock stops with login_unreadable', async () => {
@@ -266,7 +266,7 @@ describe('OAuth credentials', () => {
         const readFile = runtime.readFile
         let settingsReads = 0
         runtime.readFile = async (path) => {
-            if (path === SETTINGS_FILE && settingsReads++ > 0) {
+            if (fakePath(path) === SETTINGS_FILE && settingsReads++ > 0) {
                 throw denied(path)
             }
             return readFile(path)
@@ -289,7 +289,7 @@ describe('OAuth credentials', () => {
         })
         const writePrivateFile = runtime.writePrivateFile
         runtime.writePrivateFile = async (path, contents) => {
-            if (path === SETTINGS_FILE) {
+            if (fakePath(path) === SETTINGS_FILE) {
                 throw denied(path)
             }
             await writePrivateFile(path, contents)

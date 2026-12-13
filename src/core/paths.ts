@@ -4,9 +4,16 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win
 import { HogError } from './errors'
 import type { Runtime } from './runtime'
 
+// The path with every link resolved, as hog-worker resolves it. On Windows, `realpathSync` keeps a
+// short 8.3 name such as RUNNER~1 that the path was given with, while the native call and the worker
+// return the long name, so a path from one would look outside a folder from the other.
+export function realPath(path: string): string {
+    return realpathSync.native(path)
+}
+
 export function canonical(path: string): string {
     try {
-        return realpathSync(path)
+        return realPath(path)
     } catch {
         return path
     }
@@ -70,10 +77,11 @@ export async function findGitRoot(
 }
 
 // The path to store in posthog.json, relative to its folder. A sibling folder stays relative, as
-// posthog-cli stored it, so the file works in any checkout.
+// posthog-cli stored it, so the file works in any checkout. Separators are forward slashes, so a file
+// written on Windows also works on macOS and Linux.
 export function storedPath(root: string, path: string): string {
     const rel = relative(root, path)
-    return isAbsolute(rel) ? path : rel
+    return isAbsolute(rel) ? path : rel.replaceAll(sep, '/')
 }
 
 // hog's own folder, where it keeps its settings, the approvals it waits for and, without a keychain,

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 
 import { extractSymbolSet } from './symbols'
 import { MAX_FILE_SIZE } from './upload'
@@ -59,7 +59,7 @@ describe('source bundles', () => {
         const sourceFolder = join('out', SOURCE_PREFIX)
         const names = files
             .filter((file) => file.startsWith(sourceFolder))
-            .map((file) => file.slice(sourceFolder.length))
+            .map((file) => file.slice(sourceFolder.length).replaceAll(sep, '/'))
         expect(names).toEqual(['manifest.json', ...expected])
     })
 

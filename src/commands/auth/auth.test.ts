@@ -4,7 +4,7 @@ import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/cor
 import type { Secrets } from '@/core/runtime'
 import { LOGIN_SCOPES } from '@/posthog/device-auth'
 import { HOG_CLIENT_ID } from '@/posthog/oauth'
-import { readJson, runHog } from '@/testing'
+import { HOG_FOLDER, hostPath, readJson, runHog } from '@/testing'
 import { VERSION } from '@/version'
 
 const EU = 'https://eu.posthog.com'
@@ -470,7 +470,7 @@ describe('hog auth login', () => {
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             expect(result.json()).toMatchObject({
                 store: 'file',
-                credentialsPath: HOG_CREDENTIALS_FILE,
+                credentialsPath: `${HOG_FOLDER}/credentials.json`,
                 keychainError: expect.stringContaining('keychain'),
             })
             expect(readJson(result.files[HOG_CREDENTIALS_FILE] ?? '{}')).toEqual({
@@ -634,7 +634,7 @@ describe('hog auth login', () => {
         expect(result.error()).toMatchObject({
             code: 'project_mismatch',
             message: expect.stringContaining(
-                `/repo/apps/docs/posthog.json names project 3, but you aren't logged in to it on ${EU}`
+                `${hostPath('/repo/apps/docs/posthog.json')} names project 3, but you aren't logged in to it on ${EU}`
             ),
             hint: expect.stringContaining(`hog auth login --host ${EU}`),
         })
@@ -647,7 +647,11 @@ describe('hog auth login', () => {
             [],
             {},
             '/repo/apps/web',
-            { projectId: '1', config: '/repo/apps/web/posthog.json', login: { match: 'exact', projectId: '1' } },
+            {
+                projectId: '1',
+                config: hostPath('/repo/apps/web/posthog.json'),
+                login: { match: 'exact', projectId: '1' },
+            },
         ],
         [
             'HOG_PROJECT_ID replaces the project in posthog.json',
@@ -685,7 +689,7 @@ describe('hog auth login', () => {
             {
                 authenticated: false,
                 projectId: '3',
-                config: '/repo/apps/docs/posthog.json',
+                config: hostPath('/repo/apps/docs/posthog.json'),
                 next: `hog auth login --host ${EU}`,
             },
         ],
@@ -701,12 +705,17 @@ describe('hog auth login', () => {
     })
 
     test.each([
-        ['posthog.json names the project', '/repo/apps/web', 'Config    /repo/apps/web/posthog.json', 'picked'],
+        [
+            'posthog.json names the project',
+            '/repo/apps/web',
+            `Config    ${hostPath('/repo/apps/web/posthog.json')}`,
+            'picked',
+        ],
         [
             'nothing names a project',
             '/repo',
             'hog picked this login because nothing sets a project in posthog.json or HOG_PROJECT_ID',
-            'Config    /repo',
+            `Config    ${hostPath('/repo')}`,
         ],
     ])('status tells a person which login it uses when %s', async (_name, cwd, shown, hidden) => {
         const result = await runHog(['auth', 'status'], {
@@ -767,7 +776,11 @@ describe('hog auth login', () => {
             respond: deviceFlow(0, { status: 200, body: { ...APPROVED, scoped_teams: [7] } }),
         })
 
-        expect(result.json()).toMatchObject({ status: 'logged_in', projectId: '7', config: { path, status } })
+        expect(result.json()).toMatchObject({
+            status: 'logged_in',
+            projectId: '7',
+            config: { path: hostPath(path), status },
+        })
         expect(readJson(result.files[path] ?? '{}')).toEqual(config)
         expect(result.keychain[EU_ITEM]).toBe(KEYCHAIN_LOGIN.keychain[EU_ITEM])
         expect(readJson(result.keychain[`${EU}#7`] ?? '{}')).toMatchObject({ accessToken: ACCESS_TOKEN })
@@ -1402,7 +1415,7 @@ describe('hog auth login', () => {
             {},
             200,
             EXIT_SUCCESS,
-            { status: 'nothing_to_migrate', legacyFile: LEGACY_CLI_FILE, next: 'hog auth login' },
+            { status: 'nothing_to_migrate', legacyFile: hostPath(LEGACY_CLI_FILE), next: 'hog auth login' },
         ],
         [
             'a broken file fails with a hint',
