@@ -1,15 +1,16 @@
 import { z } from 'zod'
 
-import { SIGN_UP_NOTE } from '@/core/approval'
-import { defineCommand, type OptionSpec } from '@/core/command'
+import { CODING_AGENT_EXAMPLES, personAtTerminal } from '@/core/agent'
+import { defineCommand, longFlag, type OptionSpec, type OptionValues } from '@/core/command'
+import type { Context } from '@/core/context'
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
 import { tlsVerificationOff } from '@/core/globals'
 import { escapeControls, type Output } from '@/core/output'
 import { parseOrThrow, type ParseFailure } from '@/core/schema'
-import { plural } from '@/core/text'
 import { REGION_IDS } from '@/posthog/host'
 import { PRODUCT_IDS, ProductListSchema } from '@/setup/products'
-import type { NextAction, SetupResult } from '@/setup/result'
+import type { SetupResult } from '@/setup/result'
+import type { WizardSetup } from '@/wizard/run'
 
 const Reason = z
     .string()
@@ -48,143 +49,82 @@ const OPTIONS = {
     },
 } as const satisfies Record<string, OptionSpec>
 
+type SetupOptions = OptionValues<typeof OPTIONS>
+
 const AGENT_LEADING_KEYS = ['step', 'status', 'code', 'next', 'done'] as const
 
-function agentResult(result: SetupResult): unknown {
-    const { skills } = result.context
-    return skills ? { ...result, context: { ...result.context, skills: skills.map((skill) => skill.id) } } : result
+function ranWizard(result: SetupResult | WizardSetup): result is WizardSetup {
+    return 'wizardVersion' in result
 }
 
-function joinBlocks(blocks: readonly (readonly string[])[]): string[] {
-    return blocks.filter((lines) => lines.length > 0).flatMap((lines, index) => (index === 0 ? lines : ['', ...lines]))
-}
-
-function contextLines(out: Output, result: SetupResult): string[][] {
-    const {
-        token,
-        apiHost,
-        events,
-        products = [],
-        skills = [],
-        sources = [],
-        sourcesIndexUrl,
-        agentsMd = [],
-        mcp,
-    } = result.context
-    const finished = result.status === 'connected' && products.length > 0
-
-    return [
-        token && apiHost ? [`Project token: ${escapeControls(token)}`, `Host for the SDK: ${apiHost}`] : [],
-        events?.status === 'found' ? [`${plural(events.count, 'event')} since ${events.since}`] : [],
-        finished && sources.length > 0
-            ? [
-                  out.style('Tools in this app whose data PostHog can import. Open a link to connect one:', 'bold'),
-                  ...(sourcesIndexUrl ? [`  All of them: ${escapeControls(sourcesIndexUrl)}`] : []),
-                  ...sources.map(({ label, url }) => `  ${label}: ${escapeControls(url)}`),
-              ]
-            : [],
-        finished
-            ? [
-                  out.style('What else PostHog can do:', 'bold'),
-                  ...products.map(
-                      ({ label, description, command }) =>
-                          `  ${label}: ${description} ${out.style(escapeControls(command), 'dim')}`
-                  ),
-              ]
-            : [],
-        finished && skills.length > 0
-            ? [
-                  out.style('Skills you can add later with hog skills add <skill...>:', 'bold'),
-                  ...skills.map((skill) => `  ${escapeControls(skill.id)}: ${escapeControls(skill.description)}`),
-              ]
-            : [],
-        finished && mcp && !mcp.configured
-            ? [
-                  mcp.foreign
-                      ? `The posthog MCP server in ${escapeControls(mcp.foreign.path)} points at another server. Run ${out.style(mcp.command, 'bold')} to replace it with PostHog's.`
-                      : `Connect PostHog's MCP server to your agent with ${out.style(mcp.command, 'bold')}`,
-              ]
-            : [],
-        result.status === 'connected'
-            ? agentsMd.map((file) => out.style(`The PostHog section is in ${escapeControls(file.path)}`, 'dim'))
-            : [],
-    ]
-}
-
-function nextLines(out: Output, next: NextAction): [string, ...string[]] {
-    const setupNext = out.style('hog setup', 'bold')
-
-    switch (next.kind) {
-        case 'wait':
-            return [
-                `Open this link and approve the code ${out.style(escapeControls(next.code ?? ''), 'bold')}. ${SIGN_UP_NOTE} Then run ${setupNext}.`,
-                `  ${escapeControls(next.url)}`,
-            ]
-        case 'read':
-            return [escapeControls(next.instructions), ...next.read.map((command) => `  ${out.style(command, 'bold')}`)]
-        case 'run':
-            return [escapeControls(next.instructions), `  ${out.style(next.command, 'bold')}`]
-        case 'done':
-            return [escapeControls(next.instructions)]
+// The steps are for agents and scripts, so `-o text` prints the same JSON. After the Wizard, hog adds
+// nothing to its screens.
+function printSteps({ result, out }: { result: SetupResult | WizardSetup; out: Output }): void {
+    if (!ranWizard(result)) {
+        const { skills } = result.context
+        out.json(
+            skills ? { ...result, context: { ...result.context, skills: skills.map((skill) => skill.id) } } : result,
+            { first: AGENT_LEADING_KEYS }
+        )
     }
 }
 
-function nextBlock(out: Output, result: SetupResult): string[] {
-    const [first, ...rest] =
-        result.step === 'purpose'
-            ? [`Run ${out.style('hog setup', 'bold')} to say what you want to use PostHog for.`]
-            : nextLines(out, result.next)
-    return [`${out.style('Next:', 'bold')} ${first}`, ...rest]
-}
+const isSet = (value: unknown): boolean => value !== undefined && value !== false
 
-// The lines below are for a person at a terminal. The instructions in the result are for an agent.
-function printSetup(out: Output, result: SetupResult, ranSteps: boolean): void {
-    const { context } = result
-    const folder = escapeControls(context.folder)
-    const warnings = [
-        ...(result.status === 'connected' && !context.loggedIn ? ['Not logged in'] : []),
-        ...context.warnings.map(escapeControls),
-        ...(context.events?.status === 'none' ? [`No events since ${context.events.since}`] : []),
-    ]
-    const notes = joinBlocks([...contextLines(out, result), nextBlock(out, result)])
+// Options an agent passes with what it worked out from the conversation. The Wizard asks a person instead.
+const AGENT_OPTIONS = (Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]).filter((name) => name !== 'products')
 
-    if (result.status === 'connected') {
-        const logo = out.logo()
-        if (logo) {
-            out.line(logo.join('\n'))
-            out.line()
-        }
-        out.report({
-            status: context.loggedIn ? 'done' : 'partial',
-            result: `PostHog is set up in ${folder}`,
-            effects: [
-                `Project ${context.projectId ?? 'unknown'} on ${escapeControls(context.host ?? 'an unknown host')}`,
-                ...(context.loggedIn ? ['Logged in'] : []),
-            ],
-            warnings,
-            notes,
-        })
-        return
+// `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run.
+async function setupWithWizard(
+    ctx: Context,
+    next: boolean,
+    words: readonly string[],
+    options: SetupOptions
+): Promise<WizardSetup> {
+    if (!next) {
+        throw new HogError(
+            'setup_status_for_agents',
+            '`hog setup status` shows the step a coding agent is on.',
+            'Run `hog setup` to set up PostHog with the Wizard.',
+            EXIT_USAGE
+        )
     }
-
-    out.report({
-        status: ranSteps ? 'partial' : 'unchanged',
-        result: `PostHog setup in ${folder} isn't finished`,
-        effects: result.done.map((step) => `${out.style('Done', 'green')}  ${escapeControls(step.summary)}`),
-        warnings,
-        notes,
-    })
+    const agentOption = AGENT_OPTIONS.find((name) => isSet(options[name]))
+    if (agentOption !== undefined) {
+        throw new HogError(
+            'setup_option_for_agents',
+            `\`${longFlag(agentOption)}\` is for coding agents.`,
+            'Run `hog setup` without it. The Wizard asks you for what it needs.',
+            EXIT_USAGE
+        )
+    }
+    const products = options.products ?? []
+    if (products.length > 1) {
+        throw new HogError(
+            'wizard_one_product',
+            'The Wizard sets up one product at a time.',
+            `Run \`hog setup --products <id>\` for each one, or ask a coding agent, such as ${CODING_AGENT_EXAMPLES}, to run \`hog setup --products ${products.join(',')}\` in this folder.`,
+            EXIT_USAGE
+        )
+    }
+    const { requireLatestForSetup } = await import('@/updates/check')
+    await requireLatestForSetup(ctx.runtime, 'setup', tlsVerificationOff(ctx.runtime.env, ctx.globals) !== undefined)
+    const { runWizard } = await import('@/wizard/run')
+    return runWizard(ctx, products[0], words)
 }
 
 export default defineCommand({
-    description: 'Set up PostHog in this folder, one step at a time',
+    description: 'Set up PostHog in this folder: the Wizard for a person, one step at a time for a coding agent',
     args: {
-        action: {
-            description: '`status` shows the current step and changes nothing',
+        words: {
+            description:
+                '`status` shows the current step and changes nothing. A person can pass a Wizard command and its options instead, as in `error-tracking --install-dir app`',
             optional: true,
+            variadic: true,
         },
     },
     options: OPTIONS,
+    passesUnknownOptions: true,
     writes: true,
     refusesCI: {
         reason: 'sets up a folder with a person',
@@ -192,6 +132,7 @@ export default defineCommand({
     },
     scopes: ['project:read', 'query:read'],
     notes: [
+        'A person at a terminal gets the Wizard, the setup agent, which hog downloads and runs. `--products` with one product starts the Wizard for that product. `hog wizard`, `hog install` and `hog init` are the same command. The rest of this help is for coding agents and scripts, which get JSON.',
         '`hog setup` guides you through setting up PostHog step by step. It does the current step and keeps going until a step needs you or your agent. Its output names that step and what to do before you run it again.',
         '`hog setup status` shows the current step and changes nothing.',
         "In a folder that is already set up, `--products` adds those products: hog logs in to the project in posthog.json if it needs to, turns them on, and gives their skills. It doesn't install PostHog again.",
@@ -207,19 +148,22 @@ export default defineCommand({
         'hog setup status',
     ],
 
-    async run({ args, options, ctx }): Promise<SetupResult> {
-        if (args.action !== undefined && args.action !== 'status') {
+    async run({ args, options, ctx }): Promise<SetupResult | WizardSetup> {
+        const words = args.words ?? []
+        const next = words[0] !== 'status'
+        if (personAtTerminal(ctx.mode, ctx.runtime)) {
+            return setupWithWizard(ctx, next, words, options)
+        }
+
+        if (words.length > (next ? 0 : 1)) {
             throw new HogError(
                 'invalid_setup_command',
-                `There is no \`hog setup ${escapeControls(args.action)}\`.`,
+                `There is no \`hog setup ${escapeControls(words.join(' '))}\`.`,
                 '`hog setup` guides you through setting up PostHog step by step, and stops whenever it needs you or your agent. Run it to go on, or run `hog setup status` to see where you are.',
                 EXIT_USAGE
             )
         }
-
-        const next = args.action !== 'status'
-        const given = Object.values(options).some((value) => value !== undefined && value !== false)
-        if (!next && given) {
+        if (!next && Object.values(options).some(isSet)) {
             throw new HogError(
                 'setup_status_takes_no_options',
                 '`hog setup status` takes no options.',
@@ -239,23 +183,29 @@ export default defineCommand({
         return { ...(await runSetup(ctx, { next, ...options })), hog }
     },
 
-    human({ args, result, out }) {
-        printSetup(out, result, args.action !== 'status')
-    },
-
-    agent({ result, out }) {
-        out.json(agentResult(result), { first: AGENT_LEADING_KEYS })
-    },
-
-    logo: (result) => result.status === 'connected' && result.context.loggedIn,
+    human: printSteps,
+    agent: printSteps,
 
     // The agent does `run` and `read` itself, so only an approval waits on the person.
-    exitCode: (result) => (result.next.kind === 'wait' ? EXIT_NEEDS_PERSON : EXIT_SUCCESS),
+    exitCode: (result) => {
+        if (ranWizard(result)) {
+            return result.exitCode
+        }
+        return result.next.kind === 'wait' ? EXIT_NEEDS_PERSON : EXIT_SUCCESS
+    },
 
-    telemetry: ({ args, result }) => ({
-        setup_action: args.action ?? 'run',
-        setup_step: result.step,
-        setup_status: result.status,
-        setup_code: result.code,
-    }),
+    telemetry: ({ args, result }) =>
+        ranWizard(result)
+            ? {
+                  setup_action: 'wizard',
+                  wizard_version: result.wizardVersion,
+                  wizard_command: result.wizardCommand ?? 'default',
+                  wizard_exit_code: result.exitCode,
+              }
+            : {
+                  setup_action: args.words?.[0] === 'status' ? 'status' : 'run',
+                  setup_step: result.step,
+                  setup_status: result.status,
+                  setup_code: result.code,
+              },
 })

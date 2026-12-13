@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve, win32 } from 'node:path'
+import { deflateRawSync } from 'node:zlib'
 import { z } from 'zod'
 
 import type {
@@ -39,6 +40,7 @@ export interface FakeRuntimeOptions {
     // What the terminal says its background is. Defaults to not saying.
     background?: Background
     columns?: number
+    rows?: number
     cwd?: string
     files?: Record<string, string>
     stdin?: string
@@ -66,6 +68,9 @@ export interface FakeRuntimeOptions {
     apiTools?: ApiToolLibrary | ((options: ApiToolLibraryOptions) => ApiToolLibrary | Promise<ApiToolLibrary>)
     // Builds the skills library `hog skills read` loads. Without it, loading the skills fails the test.
     skills?: (options: SkillsLibraryOptions) => SkillsLibrary
+    // Answers `importModule`, such as a fake Wizard bundle for the path hog unpacked it to. Without it,
+    // importing a module fails the test.
+    modules?: (path: string) => unknown
     // Items already in the keychain, by name.
     keychain?: Record<string, string>
     // Replaces the keychain, to fake one that is slow, unavailable or denied.
@@ -84,6 +89,7 @@ export interface FakeRuntime extends Runtime {
     asked: AskedPrompt[]
     tls: { verify: boolean }
     keychain: Record<string, string>
+    endProcess: { requested: boolean }
 }
 
 // A question hog asked a person, with the values of the choices it offered.
@@ -222,6 +228,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     const files = Object.fromEntries(Object.entries(options.files ?? {}).map(([path, text]) => [fakePath(path), text]))
     const opened: string[] = []
     const statuses: StatusReport[] = []
+    const endProcess = { requested: false }
     const asked: AskedPrompt[] = []
     const tls = { verify: true }
     const keychain = { ...options.keychain }
@@ -250,6 +257,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         stdoutHasColors: options.stdoutIsTTY ?? false,
         stdoutColorDepth: options.colorDepth ?? (options.stdoutIsTTY ? 24 : 1),
         stdoutColumns: options.columns,
+        stdoutRows: options.rows,
         terminalBackground: async () => options.background,
         writeStdout: (text) => {
             stdout += text
@@ -342,7 +350,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
                 .sort()
         },
         writeFile: async (path, contents) => {
-            files[fakePath(path)] = contents
+            files[fakePath(path)] = typeof contents === 'string' ? contents : new TextDecoder().decode(contents)
         },
         realPath: async (path) => {
             const resolved = fakePath(resolve(path))
@@ -371,6 +379,20 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         },
         removeFile: async (path) => {
             delete files[fakePath(path)]
+        },
+        removeFolder: async (folder) => {
+            for (const path of Object.keys(files).filter((file) => file.startsWith(folderPrefix(folder)))) {
+                delete files[path]
+            }
+        },
+        importModule: async (path) => {
+            if (!options.modules) {
+                throw new Error(`This test imports ${path} without passing modules`)
+            }
+            return options.modules(path)
+        },
+        endProcessWhenDone: () => {
+            endProcess.requested = true
         },
         readStdin: async () => options.stdin ?? '',
         openUrl: async (url) => {
@@ -407,6 +429,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         asked,
         tls,
         keychain,
+        endProcess,
     }
     if (options.secrets) {
         runtime.secrets = options.secrets(runtime)
@@ -436,6 +459,7 @@ export interface HogRun {
     elapsedMs: number
     tls: { verify: boolean }
     keychain: Record<string, string>
+    endProcess: { requested: boolean }
     json(): unknown
     json<S extends z.ZodType>(schema: S): z.output<S>
     error(): ErrorOutput
@@ -494,6 +518,7 @@ export async function runHog(argv: string[], options: FakeRuntimeOptions = {}): 
         elapsedMs: runtime.now() - start,
         tls: runtime.tls,
         keychain: runtime.keychain,
+        endProcess: runtime.endProcess,
         json: jsonReader(() => runtime.stdout()),
         error: () => readJson(runtime.stderr(), ErrorOutputSchema).error,
     }
@@ -510,4 +535,44 @@ export const FAKE_WORKLOAD_PROVIDER: WorkloadProvider = {
     missingTokenHint: 'Turn on OIDC tokens in Fake CI.',
     configPath: '.fake-ci.yml',
     nameFromRemote: (remote) => remote.match(/ci\.example\.com[:/](.+?)(?:\.git)?$/)?.[1],
+}
+
+// A zip archive with each file deflated, in the layout hog's zip reader expects.
+export function zipOf(files: Record<string, Uint8Array>): Uint8Array {
+    const locals: Uint8Array[] = []
+    const centrals: Uint8Array[] = []
+    let offset = 0
+    for (const [name, contents] of Object.entries(files)) {
+        const nameBytes = new TextEncoder().encode(name)
+        const data = deflateRawSync(contents)
+        const crc = Bun.hash.crc32(contents)
+        const local = Buffer.alloc(30 + nameBytes.length)
+        local.writeUInt32LE(0x04034b50, 0)
+        local.writeUInt16LE(8, 8)
+        local.writeUInt32LE(crc, 14)
+        local.writeUInt32LE(data.length, 18)
+        local.writeUInt32LE(contents.length, 22)
+        local.writeUInt16LE(nameBytes.length, 26)
+        local.set(nameBytes, 30)
+        const central = Buffer.alloc(46 + nameBytes.length)
+        central.writeUInt32LE(0x02014b50, 0)
+        central.writeUInt16LE(8, 10)
+        central.writeUInt32LE(crc, 16)
+        central.writeUInt32LE(data.length, 20)
+        central.writeUInt32LE(contents.length, 24)
+        central.writeUInt16LE(nameBytes.length, 28)
+        central.writeUInt32LE(offset, 42)
+        central.set(nameBytes, 46)
+        locals.push(local, data)
+        centrals.push(central)
+        offset += local.length + data.length
+    }
+    const directory = Buffer.concat(centrals)
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    end.writeUInt16LE(centrals.length, 8)
+    end.writeUInt16LE(centrals.length, 10)
+    end.writeUInt32LE(directory.length, 12)
+    end.writeUInt32LE(offset, 16)
+    return new Uint8Array(Buffer.concat([...locals, directory, end]))
 }

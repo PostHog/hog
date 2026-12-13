@@ -103,13 +103,12 @@ async function switchRegion(run: SetupRun, named: boolean): Promise<void> {
 
 const REJECTED_HINT = `Don't install PostHog without the login, and don't write a placeholder token. Tell the user the login was rejected in the browser, so PostHog isn't set up, and that \`${SETUP_COMMAND}\` gives them a new link when they want to try again. Then end your turn.`
 
-// An agent's first call gets the link, and its next call waits for that link. A person at the
-// terminal waits in `runApproval`.
+// An agent's first call gets the link, and its next call waits for that link.
 async function approve(
     ctx: Context,
     flow: ApprovalFlow<PendingLogin, OAuthLogin>
 ): Promise<ApprovalResult<OAuthLogin>> {
-    const pending = ctx.prompts ? undefined : await reusablePending(ctx.runtime, flow, 0)
+    const pending = await reusablePending(ctx.runtime, flow, 0)
     if (!pending) {
         return runApproval(ctx, flow)
     }

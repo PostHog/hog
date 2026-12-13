@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import type { CatalogSkill, SkillReadResult, SkillsLibrary, SkillsResult } from '@posthog/sdk'
 
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { escapeControls } from '@/core/output'
 import { processRuntime } from '@/core/runtime'
 import { LOGIN_SCOPES } from '@/posthog/device-auth'
 import { AGENTS_FILE, writeBlock } from '@/setup/agents-md'
@@ -94,10 +93,7 @@ function fakeSkills(catalog: CatalogSkill[] = CATALOG): SkillsLibrary {
 }
 
 interface World {
-    run(
-        argv: string[],
-        extra?: { cwd?: string; telemetry?: boolean; person?: string[]; env?: Record<string, string> }
-    ): Promise<HogRun>
+    run(argv: string[], extra?: { cwd?: string; telemetry?: boolean; env?: Record<string, string> }): Promise<HogRun>
     files: Record<string, string>
     // When PostHog received each event, as epoch milliseconds.
     events: number[]
@@ -237,9 +233,7 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
                 return { status: 404, body: { detail: 'Not found.' } }
             }
             const result = await runHog(argv, {
-                env: { ...(extra.person ? { NO_COLOR: '1' } : AGENT), ...extra.env },
-                stdoutIsTTY: extra.person !== undefined,
-                answers: extra.person,
+                env: { ...AGENT, ...extra.env },
                 cwd: extra.cwd ?? cwd,
                 files: state.files,
                 keychain,
@@ -552,44 +546,19 @@ describe('hog setup', () => {
         expect(waited.elapsedMs).toBeLessThanOrEqual((waited.json() as any).next.waitSeconds * 1000)
     })
 
-    test('a person sees how to answer at the terminal, not the instructions for an agent', async () => {
-        const result = await world().run(['setup', 'status'], { person: [] })
-
-        expect(result.stdout).toContain('Next: Run hog setup to say what you want to use PostHog for.')
-        expect(result.stdout).not.toContain("Don't ask the user")
-    })
-
-    test('a person answers at the terminal, and options they pass are not asked again', async () => {
+    test('with telemetry off, setup sends PostHog no scan and links each source to the new-source page', async () => {
         const machine = world({ '/work/package.json': JSON.stringify({ dependencies: { stripe: '1' } }) })
-        machine.token = 'phc_custom\u001b]52;c;aGk=\u0007'
+        await reachReview(machine)
 
-        const result = await machine.run(['setup', '--products', 'product-analytics'], {
-            person: ['Track signups', 'us'],
-        })
-
-        expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.stdout).toContain('Done  Picked Product analytics')
-        expect(result.stdout).toContain('Done  Logged in to https://us.posthog.com, project 42')
-        expect(result.stdout).toContain(`Project token: ${escapeControls(machine.token)}`)
-        expect(result.stdout).not.toContain('\u001b')
-        expect(result.stdout).toContain('Next: Run both commands')
-
-        await machine.run(['skills', 'read', 'instrument-integration'])
-        await machine.run(['skills', 'read', 'instrument-integration', '--file', 'references/COMMANDMENTS.md'])
-        const notReviewed = await machine.run(['setup'], { person: ['no'] })
-        expect(notReviewed.stdout).toContain('Next: Read the rules again')
-
-        machine.events.push(START + 60_000)
-        const finished = await machine.run(['setup', '--reviewed'], { person: [] })
+        const finished = await machine.run(['setup', '--reviewed', '-o', 'text'])
 
         expect(finished.exitCode).toBe(EXIT_SUCCESS)
-        expect(finished.stdout).toContain('PostHog is set up')
-        expect(finished.stdout).toContain("Connect PostHog's MCP server to your agent with hog mcp add --agent <name>")
-        // Telemetry is off here, so PostHog gets neither the scan nor the kinds setup found, and the
-        // links go to the new-source page.
-        expect(finished.stdout).toContain(
-            'Tools in this app whose data PostHog can import. Open a link to connect one:\n  Stripe: https://us.posthog.com/project/42/data-warehouse/new-source?kind=Stripe'
-        )
+        expect((finished.json() as any).context.sources).toEqual([
+            expect.objectContaining({
+                kind: 'Stripe',
+                url: 'https://us.posthog.com/project/42/data-warehouse/new-source?kind=Stripe',
+            }),
+        ])
         const urls = finished.requests.map((request) => request.url)
         expect(urls).not.toContainEqual('https://us.posthog.com/api/projects/42/wizard/discovery/')
         expect(urls.filter((url) => url.includes('/connect_link/'))).toEqual([])

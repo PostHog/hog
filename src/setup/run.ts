@@ -182,9 +182,9 @@ function eventsMessage(events: EventsContext | undefined): string {
     }
 }
 
-// Only the call that finishes setup has the lists, and a person at a terminal sees them printed.
-function finishedForAgent(run: SetupRun): boolean {
-    return run.ctx.prompts === undefined && run.done.some(({ step }) => step === 'connected')
+// Only the call that finishes setup has the lists.
+function finishedNow(run: SetupRun): boolean {
+    return run.done.some(({ step }) => step === 'connected')
 }
 
 function doneInstructions(events: EventsContext | undefined): string {
@@ -209,7 +209,7 @@ async function connectedResult(run: SetupRun): Promise<SetupResult> {
         done,
         context,
         next: context.loggedIn
-            ? finishedForAgent(run)
+            ? finishedNow(run)
                 ? {
                       kind: 'done',
                       instructions: [

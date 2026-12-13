@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { COMMANDS } from '@/commands'
 import feedback from '@/commands/feedback'
 import { SHORTCUTS } from '@/commands/shortcuts'
-import { resolveMode, type Mode, type OutputFormat } from '@/core/agent'
+import { personAtTerminal, resolveMode, type Mode, type OutputFormat } from '@/core/agent'
 import { inCIWithoutAPerson } from '@/core/approval'
 import {
     argumentSyntax,
@@ -260,6 +260,9 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
         if (help) {
             command.addHelpText('after', help)
         }
+        if (node.passesUnknownOptions && personAtTerminal(mode, runtime)) {
+            command.allowUnknownOption()
+        }
 
         command.action(async (...params: unknown[]) => {
             const self = params.at(-1) as Commander
@@ -388,12 +391,16 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
     return program
 }
 
-const PRE_PARSE_OPTIONS: ParseArgsOptionsConfig = Object.fromEntries(
-    Object.entries(GLOBAL_OPTIONS).map(([name, spec]) => [
-        kebabCase(name),
-        'short' in spec ? { type: spec.type, short: spec.short } : { type: spec.type },
-    ])
-)
+function parseArgsOptions(specs: Record<string, OptionSpec>): ParseArgsOptionsConfig {
+    return Object.fromEntries(
+        Object.entries(specs).map(([name, spec]) => [
+            kebabCase(name),
+            spec.short === undefined ? { type: spec.type } : { type: spec.type, short: spec.short },
+        ])
+    )
+}
+
+const PRE_PARSE_OPTIONS = parseArgsOptions(GLOBAL_OPTIONS)
 
 type Token = ReturnType<typeof parseArgs>['tokens'] extends (infer T)[] | undefined ? T : never
 
@@ -439,6 +446,29 @@ function expandShortcut(argv: readonly string[]): string[] {
         return [...argv]
     }
     return [...argv.slice(0, index), ...shortcut.use.split(' '), ...argv.slice(index + 1)]
+}
+
+// A command that passes unknown options hands a person's operands to another program, such as the
+// Wizard. `--` before the first operand stops hog from reading that program's options as its own, such
+// as `--help`. Options before that operand are still hog's.
+function endOptionsAtOperands(argv: readonly string[]): string[] {
+    const route = resolveRoute(preParse(argv).tokens)
+    if (route.node?.kind !== 'command' || !route.node.passesUnknownOptions) {
+        return [...argv]
+    }
+    // The command's own options too, so the value of `--products error-tracking` isn't the first operand.
+    const { tokens } = parseArgs({
+        args: [...argv],
+        options: { ...PRE_PARSE_OPTIONS, ...parseArgsOptions(route.node.options ?? {}) },
+        strict: false,
+        allowPositionals: true,
+        tokens: true,
+    })
+    const operand = tokens.filter((token) => token.kind !== 'option')[route.names.length]
+    if (operand?.kind !== 'positional') {
+        return [...argv]
+    }
+    return [...argv.slice(0, operand.index), '--', ...argv.slice(operand.index)]
 }
 
 function resolveRoute(tokens: Token[]): ResolvedRoute {
@@ -674,19 +704,24 @@ function captureFailure(telemetry: Telemetry, command: string | undefined, error
     })
 }
 
-export async function run(argv: readonly string[], baseRuntime: Runtime): Promise<number> {
-    if (argv[0] === COMPLETE_ARG) {
+export async function run(given: readonly string[], baseRuntime: Runtime): Promise<number> {
+    if (given[0] === COMPLETE_ARG) {
         // The word under the cursor stays as typed, so `whoami<Tab>` isn't expanded to `auth status`.
-        const words = [...expandShortcut(argv.slice(1, -1)), ...argv.slice(-1)]
+        const words = [...expandShortcut(given.slice(1, -1)), ...given.slice(-1)]
         baseRuntime.writeStdout(formatCompletions(complete(COMMANDS, SHORTCUTS, words)))
         return EXIT_SUCCESS
     }
     const notices = new Notices(baseRuntime)
     const runtime: Runtime = { ...baseRuntime, fetch: notices.watch(baseRuntime.fetch) }
-    const { format, debug, noFail, noTelemetry, tokens } = preParse(argv)
     const terminal = { isTTY: runtime.stdoutIsTTY, hasColors: runtime.stdoutHasColors, columns: runtime.stdoutColumns }
     const envFormat = GLOBAL_OPTIONS.output.choices.find((choice) => choice === runtime.env.HOG_OUTPUT)
-    const mode = resolveMode(runtime.env, terminal, format ?? envFormat)
+    const mode = resolveMode(runtime.env, terminal, preParse(given).format ?? envFormat)
+    // Ends hog's options before a person's Wizard options, so flags such as --debug after the Wizard
+    // command reach only the Wizard.
+    const argv = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expandShortcut(given)) : given
+    const { debug, noFail, tokens } = preParse(argv)
+    // A telemetry opt-out counts wherever it is, also among a person's Wizard options.
+    const { noTelemetry } = preParse(given)
     const state: RunState = { exitCode: EXIT_SUCCESS }
     const optOuts = await configOptOuts(runtime)
     const telemetry = new Telemetry(

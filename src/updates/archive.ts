@@ -47,7 +47,9 @@ function fromTarGz(archive: Uint8Array, maxBytes: number): Map<string, Uint8Arra
     return files
 }
 
-function fromZip(archive: Uint8Array, maxBytes: number): Map<string, Uint8Array> {
+// With `keepPaths`, entries keep their folders and dot-files, as the Wizard's bundle needs. Without it,
+// each file goes under its own name, as a hog release ships them.
+function fromZip(archive: Uint8Array, maxBytes: number, keepPaths: boolean): Map<string, Uint8Array> {
     const files = new Map<string, Uint8Array>()
     const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength)
     let end = archive.length - 22
@@ -73,7 +75,7 @@ function fromZip(archive: Uint8Array, maxBytes: number): Map<string, Uint8Array>
         const localHeader = view.getUint32(entry + 42, true)
         const entryName = new TextDecoder().decode(archive.subarray(entry + 46, entry + 46 + nameLength))
 
-        if (!entryName.endsWith('/') && isShipped(entryName)) {
+        if (!entryName.endsWith('/') && (keepPaths || isShipped(entryName))) {
             const dataStart =
                 localHeader + 30 + view.getUint16(localHeader + 26, true) + view.getUint16(localHeader + 28, true)
             const data = archive.subarray(dataStart, dataStart + compressedSize)
@@ -90,7 +92,7 @@ function fromZip(archive: Uint8Array, maxBytes: number): Map<string, Uint8Array>
             if (extracted > maxBytes) {
                 throw tooLarge(maxBytes)
             }
-            files.set(basename(entryName), contents)
+            files.set(keepPaths ? entryName : basename(entryName), contents)
         }
         entry += 46 + nameLength + extraLength + commentLength
     }
@@ -100,10 +102,11 @@ function fromZip(archive: Uint8Array, maxBytes: number): Map<string, Uint8Array>
 export function extractAll(
     archive: Uint8Array,
     archiveName: string,
-    maxBytes: number = MAX_EXTRACTED_BYTES
+    maxBytes: number = MAX_EXTRACTED_BYTES,
+    { keepPaths = false }: { keepPaths?: boolean } = {}
 ): Map<string, Uint8Array> {
     try {
-        return archiveName.endsWith('.zip') ? fromZip(archive, maxBytes) : fromTarGz(archive, maxBytes)
+        return archiveName.endsWith('.zip') ? fromZip(archive, maxBytes, keepPaths) : fromTarGz(archive, maxBytes)
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
             throw tooLarge(maxBytes)

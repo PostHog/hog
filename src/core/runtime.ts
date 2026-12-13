@@ -17,6 +17,7 @@ import {
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, win32 } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type {
     ApiToolLibrary,
@@ -84,6 +85,7 @@ export interface Runtime {
     // 24 for millions of colors, 8 for 256, 4 for 16, 1 for none. The PostHog logo needs 24.
     stdoutColorDepth: number
     stdoutColumns: number | undefined
+    stdoutRows: number | undefined
     // Undefined when the terminal doesn't say whether its background is dark or light.
     terminalBackground: () => Promise<Background | undefined>
     writeStdout: (text: string) => void
@@ -108,8 +110,8 @@ export interface Runtime {
     listEntries: (folder: string) => Promise<{ files: string[]; folders: string[] }>
     // The files under `cwd` that match a glob pattern, as paths relative to it, sorted.
     glob: (pattern: string, cwd: string) => Promise<string[]>
-    // Writes a project file, such as a generated SDK, and creates the folders above it.
-    writeFile: (path: string, contents: string) => Promise<void>
+    // Writes a file, such as a generated SDK or a file of the Wizard's bundle, and creates the folders above it.
+    writeFile: (path: string, contents: string | Uint8Array) => Promise<void>
     // Where a write to `path` lands, with every link resolved. A missing file resolves inside its
     // folder's real path. Throws for a link to a missing file, whose write could land anywhere.
     realPath: (path: string) => Promise<string>
@@ -120,6 +122,13 @@ export interface Runtime {
     // Creates a private file unless the path exists, and resolves to false if it does, so it works as a lock.
     createFile: (path: string, contents: string) => Promise<boolean>
     removeFile: (path: string) => Promise<void>
+    // Deletes a folder and everything in it. A missing folder is not an error.
+    removeFolder: (folder: string) => Promise<void>
+    // Loads a JavaScript module from a file, such as the Wizard's bundle, in this process.
+    importModule: (path: string) => Promise<unknown>
+    // Ends the process when the command finishes, even with timers or sockets still open. A program that
+    // hog ran in its own process, such as the Wizard, can leave them behind.
+    endProcessWhenDone: () => void
     readStdin: () => Promise<string>
     // Resolves to false when no browser could be started, for example on a server without one.
     openUrl: (url: string) => Promise<boolean>
@@ -171,8 +180,12 @@ export const FROM_SOURCE = basename(process.execPath).replace(/\.exe$/i, '') ===
 // nobody answers, keeps the process alive, so the entry point ends the process when this is not zero.
 let pendingSecretCalls = 0
 
-export function hasPendingSecretCalls(): boolean {
-    return pendingSecretCalls > 0
+let endProcess = false
+
+// Whether the entry point must end the process itself: a keychain call is still waiting, or a command
+// ran a program that can leave timers and sockets open.
+export function mustEndProcess(): boolean {
+    return endProcess || pendingSecretCalls > 0
 }
 
 async function tracked<T>(call: () => Promise<T>): Promise<T> {
@@ -370,6 +383,7 @@ export function processRuntime(): Runtime {
         stdoutHasColors: process.stdout.isTTY === true && process.stdout.hasColors(),
         stdoutColorDepth: colorDepth,
         stdoutColumns: process.stdout.columns || undefined,
+        stdoutRows: process.stdout.rows || undefined,
         terminalBackground,
         writeStdout: (text) => {
             process.stdout.write(text)
@@ -455,6 +469,11 @@ export function processRuntime(): Runtime {
             }
         },
         removeFile: (path) => rm(path, { force: true }),
+        removeFolder: (folder) => rm(folder, { recursive: true, force: true }),
+        importModule: (path) => import(pathToFileURL(path).href),
+        endProcessWhenDone: () => {
+            endProcess = true
+        },
         readStdin: () => new Response(Bun.stdin.stream()).text(),
         openUrl: async (url) => {
             if (!URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol)) {

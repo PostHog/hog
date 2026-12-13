@@ -4,11 +4,11 @@
 A step is either done, does its work, or stops with the next action: what you or the agent do before the next `hog setup`.
 `hog setup` keeps going until a step stops, and `hog setup status` only describes the current step.
 
-Before any step, `commands/setup.ts` checks that this is the latest hog with `requireLatestForSetup` in `src/updates/check.ts`. A newer release, even one patch newer, stops setup with `hog_outdated`, and the hint names the update command for how hog was installed. For an install that a package manager updates, setup stops only once the release is a day old, because Homebrew and npm get a release after the manifest names it. The check reads the release manifest fresh, accepting an answer up to 10 minutes old. It lets setup go on when the manifest can't be read, and skips runs from source and local builds. The result carries `hog: { version, channel, latest, updateAvailable, command }`.
+Before any step, and before a person's Wizard, `commands/setup.ts` checks that this is the latest hog with `requireLatestForSetup` in `src/updates/check.ts`. A newer release, even one patch newer, stops setup with `hog_outdated`, and the hint names the update command for how hog was installed. For an install that a package manager updates, setup stops only once the release is a day old, because Homebrew and npm get a release after the manifest names it. The check reads the release manifest fresh, accepting an answer up to 10 minutes old. It lets setup go on when the manifest can't be read, and skips runs from source and local builds. The result carries `hog: { version, channel, latest, updateAvailable, command }`.
 
 The sources step is the one place hog looks at the code for what a project uses. It matches PostHog's tool catalog, the same one the Wizard downloads, and only for data warehouse sources. It reads package names, `.env*` key names and the hosts `<script>` tags load from, and never a `.env` value. With telemetry on, it records what it found with `POST /api/projects/:id/wizard/discovery/`, as the Wizard does, and `sources/fingerprint.ts` gives the folder the same workspace hash the Wizard gives it. A failed record changes nothing about setup.
 
-The rule for every step: an option counts as an answer as soon as it is given, and a prompt at a terminal asks only for the answers the options left out.
+The rule for every step: an option counts as an answer as soon as it is given.
 The install step has no option, so it ends only on a `hog setup` that started on it, which means the agent always reads its instructions first.
 
 | File                   | Holds                                                                                         |
@@ -29,53 +29,31 @@ The diagrams show who talks to whom in each step. The numbers match the files in
 
 ## You at a terminal
 
-You run every command, and `hog` asks its questions as prompts.
+A person who runs `hog setup` gets the Wizard, PostHog's setup agent, instead of these steps. `hog wizard`, `hog install` and `hog init` are shortcuts for `hog setup`, so they route the same way. A person can pass a Wizard command and its options, as in `hog wizard error-tracking --install-dir app`: after the first word, hog reads no options of its own, so `--help` goes to the Wizard. An agent's options stay hog's. The code is in `src/wizard/`.
+
+- `--products` with one product starts that product's Wizard command, and product analytics starts the Wizard without one. Two products, `--reason`, `--reviewed`, `--region` and `hog setup status` are for coding agents, and exit with 2.
+- hog reads `posthog-wizard.json` from the Wizard's latest GitHub release. It downloads the archive the manifest names only when the version is new, checks its size and SHA-256 against the manifest, and unpacks it into `~/.posthog/wizard/<version>/`. It keeps the two newest versions. Offline, when the new archive can't be downloaded, or with TLS verification off by a flag or `NODE_TLS_REJECT_UNAUTHORIZED`, the newest one it has runs. With TLS verification off and none downloaded, it stops. `HOG_WIZARD_RELEASES_URL` must be an `https://` address.
+- The manifest's `layout` says how hog loads the bundle. A layout newer than hog knows asks for `hog upgrade`.
+- hog checks that the terminal is at least 80 columns wide and 28 rows tall before it downloads anything.
+- The Wizard runs in hog's process, with `hog wizard` as the command it prints, the run ID of hog's telemetry, and hog's telemetry opt-out. hog keeps its exit code when it is 0, 2 or 130, and exits with 1 for any other code.
 
 ```mermaid
 sequenceDiagram
     actor You
     participant hog as hog CLI
-    participant PH as PostHog
+    participant GH as GitHub releases
+    participant Wizard
 
-    Note over You,PH: 1. purpose
     You->>hog: hog setup
-    hog->>You: What do you want to use PostHog for? Which products? Which region?
-    You->>hog: Your answers
-
-    Note over You,PH: 2. login
-    hog->>PH: Start a device login
-    hog->>You: Open the browser with a code
-    You->>PH: Log in or sign up, then approve
-    PH-->>hog: Token for one project
-
-    Note over You,PH: 3. project, 4. agents-md
-    hog->>PH: Record the products you picked
-    hog->>hog: Write posthog.json and the PostHog section in AGENTS.md
-
-    Note over You,PH: 5. install
-    hog->>You: Read the install skill with two hog skills read commands
-    You->>hog: hog skills read posthog:instrument-integration (and its COMMANDMENTS.md)
-    You->>You: Install PostHog in the app
-    You->>hog: hog setup
-
-    Note over You,PH: 6. review
-    hog->>You: Do your changes follow every install rule?
-    You->>hog: Yes
-
-    Note over You,PH: 7. verify
-    hog->>PH: Any events since setup started? (for up to 30 seconds)
-    PH-->>hog: The event count, or none yet
-
-    Note over You,PH: 8. sources
-    hog->>PH: Get the tool catalog
-    hog->>hog: Look for tools in manifests, .env key names and templates
-    hog->>PH: Record the scan, with telemetry on
-    hog->>PH: Get the connect links for up to 6 sources
-
-    Note over You,PH: 9. products, 10. mcp, 11. connected
-    hog->>hog: Check whether your agent has PostHog's MCP server
-    hog->>hog: Write the final PostHog section in AGENTS.md
-    hog->>You: The event count, a link to connect each data source found, what else PostHog can do, the skills you can add, and hog mcp add
+    hog->>GH: Get posthog-wizard.json from the latest release
+    GH-->>hog: The version, the archive's size and SHA-256, the commands
+    opt A version hog doesn't have
+        hog->>GH: Download the archive
+        hog->>hog: Check it and unpack it into ~/.posthog/wizard/<version>/
+    end
+    hog->>Wizard: Run it in this process
+    Wizard->>You: Log in, set up PostHog in the app
+    Wizard-->>hog: The exit code
 ```
 
 ## You with a coding agent

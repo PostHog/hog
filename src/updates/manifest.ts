@@ -9,7 +9,9 @@ import { NoticeList } from './notices'
 import { manifestUrl } from './release-urls'
 import { parseVersion } from './version'
 
-const VersionText = z.string().refine((text) => parseVersion(text) !== undefined, { error: 'Not a semver version' })
+export const VersionText = z
+    .string()
+    .refine((text) => parseVersion(text) !== undefined, { error: 'Not a semver version' })
 
 export const ArtifactSchema = z.object({
     file: z.string().regex(/^[\w.-]+$/),
