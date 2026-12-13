@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { z } from 'zod'
 
 import { run } from '@/cli'
@@ -150,7 +150,7 @@ function snapshot(folder: string): Record<string, string> {
             if (entry.isDirectory() && entry.name !== '.git') {
                 visit(entryPath)
             } else if (entry.isFile()) {
-                files[relative(folder, entryPath)] = encodeFile(readFileSync(entryPath))
+                files[relative(folder, entryPath).replaceAll(sep, '/')] = encodeFile(readFileSync(entryPath))
             }
         }
     }

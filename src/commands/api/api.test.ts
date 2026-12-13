@@ -945,10 +945,13 @@ describe('hog api feature flags', () => {
     const flagsOn = (on: boolean): FlagsAnswer => ({ status: 200, body: { flags: { 'gated-flag': { enabled: on } } } })
 
     const ME_URL = 'https://us.posthog.com/api/users/@me/'
+    const PROJECT_URL = 'https://us.posthog.com/api/projects/7/'
+    const PROJECT_FOUND: FlagsAnswer = { status: 200, body: { organization: 'org-1', uuid: 'project-1' } }
     const posthog =
         (
             flags: FlagsAnswer,
-            me: FlagsAnswer = { status: 200, body: { distinct_id: 'user-1', organization: { id: 'org-1' } } }
+            me: FlagsAnswer = { status: 200, body: { distinct_id: 'user-1', organization: { id: 'org-1' } } },
+            project: FlagsAnswer = PROJECT_FOUND
         ) =>
         (url: string): FlagsAnswer => {
             if (url === FLAGS_URL) {
@@ -957,8 +960,8 @@ describe('hog api feature flags', () => {
             if (url === ME_URL) {
                 return me
             }
-            if (url === 'https://us.posthog.com/api/projects/7/') {
-                return { status: 200, body: { organization: 'org-1', uuid: 'project-1' } }
+            if (url === PROJECT_URL) {
+                return project
             }
             return { status: 404, body: {} }
         }
@@ -1015,6 +1018,11 @@ describe('hog api feature flags', () => {
                     token: 'phc_test',
                     distinct_id: 'user-1',
                     groups: { organization: 'org-1', project: 'project-1' },
+                    person_properties: {},
+                    group_properties: {
+                        organization: { $group_key: 'org-1', id: 'org-1' },
+                        project: { $group_key: 'project-1', id: '7' },
+                    },
                     flag_keys_to_evaluate: ['gated-flag'],
                     evaluation_runtime: 'server',
                     geoip_disable: true,
@@ -1022,6 +1030,19 @@ describe('hog api feature flags', () => {
             ])
         }
     )
+
+    test('without the project, the flag check still sends the organization from the user', async () => {
+        const result = await info(flagsOn(true), {
+            respond: posthog(flagsOn(true), undefined, { status: 403, body: {} }),
+        })
+
+        expect(flagsRequests(result)).toEqual([
+            expect.objectContaining({
+                groups: { organization: 'org-1' },
+                group_properties: { organization: { $group_key: 'org-1', id: 'org-1' } },
+            }),
+        ])
+    })
 
     test('keeps the flags for an hour, then asks again', async () => {
         const first = await info(flagsOn(true))

@@ -176,7 +176,7 @@ export default defineCommand({
         const hog = await requireLatestForSetup(
             ctx.runtime,
             next ? 'setup' : 'setup status',
-            ctx.globals.skipSslVerification === true
+            tlsVerificationOff(ctx.runtime.env, ctx.globals) !== undefined
         )
 
         const { runSetup } = await import('@/setup/run')

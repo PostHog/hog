@@ -1,5 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, posix, relative, sep } from 'node:path'
 
 // Fixture files written into a fresh folder per run, outside any git repository unless a scenario
 // builds one, so neither CLI picks up the machine's own git or CI state.
@@ -44,7 +44,8 @@ export const GIT_REPO: Record<string, string> = {
         '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://x-access-token:secret@github.com/PostHog/example-app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
 }
 
-// Every file under a checked-in fixture folder except its README, keyed by relative path.
+// Every file under a checked-in fixture folder except its README, keyed by relative path with forward
+// slashes, as the goldens name files on every platform.
 export function readTree(root: string, prefix = ''): Record<string, Uint8Array> {
     const files: Record<string, Uint8Array> = {}
     const visit = (folder: string): void => {
@@ -53,7 +54,7 @@ export function readTree(root: string, prefix = ''): Record<string, Uint8Array> 
             if (entry.isDirectory()) {
                 visit(path)
             } else if (entry.name !== 'README.md') {
-                files[join(prefix, relative(root, path))] = readFileSync(path)
+                files[posix.join(prefix, relative(root, path).replaceAll(sep, '/'))] = readFileSync(path)
             }
         }
     }

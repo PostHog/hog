@@ -181,7 +181,7 @@ export function resolveGlobals(
 
 // Node and Bun skip certificate checks for every request when NODE_TLS_REJECT_UNAUTHORIZED is "0". "false"
 // counts too, because a false alarm only costs the run what it downloads.
-export function tlsVerificationOff(env: Env, globals: GlobalOptions): string | undefined {
+export function tlsVerificationOff(env: Env, globals: Pick<GlobalOptions, 'skipSslVerification'>): string | undefined {
     if (globals.skipSslVerification) {
         return 'TLS verification is off'
     }

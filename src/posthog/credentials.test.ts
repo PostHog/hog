@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { HogError } from '@/core/errors'
-import { fakeRuntime } from '@/testing'
+import { fakePath, fakeRuntime, HOG_FOLDER } from '@/testing'
 
 import { DEFAULT_HOST, resolveCredentials } from './credentials'
 import { parseHost, type Host } from './host'
@@ -207,7 +207,7 @@ describe('resolveCredentials', () => {
                 key: { apiKey: 'phx_file' },
                 source: 'store',
                 store: 'file',
-                path: '/home/test/.config/hog/credentials.json',
+                path: `${HOG_FOLDER}/credentials.json`,
             },
         ],
         [
@@ -231,7 +231,7 @@ describe('resolveCredentials', () => {
     test('fails on a dotenv file it cannot read, instead of falling back', async () => {
         const runtime = fakeRuntime({ files: { '/home/test/.posthog/credentials.json': STORED } })
         runtime.readFile = async (path) => {
-            if (path === '/x/.env') {
+            if (fakePath(path) === '/x/.env') {
                 throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
             }
             return STORED

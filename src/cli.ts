@@ -33,7 +33,15 @@ import {
     HogError,
     NO_FAIL_CODES,
 } from '@/core/errors'
-import { DRY_RUN_ENV, envFlag, GLOBAL_OPTIONS, networkRuntime, optOutFlag, resolveGlobals } from '@/core/globals'
+import {
+    DRY_RUN_ENV,
+    envFlag,
+    GLOBAL_OPTIONS,
+    networkRuntime,
+    optOutFlag,
+    resolveGlobals,
+    tlsVerificationOff,
+} from '@/core/globals'
 import { parseJsonOrUndefined } from '@/core/json'
 import { Output } from '@/core/output'
 import { keptPath, type Runtime } from '@/core/runtime'
@@ -606,10 +614,10 @@ async function configOptOuts(runtime: Runtime): Promise<{ telemetry: boolean; up
 }
 
 function tlsOff(tokens: Token[], runtime: Runtime): boolean {
-    return (
+    const skipSslVerification =
         tokens.some((token) => token.kind === 'option' && token.name === 'skip-ssl-verification') ||
         safeEnvFlag(runtime.env, GLOBAL_OPTIONS.skipSslVerification.env)
-    )
+    return tlsVerificationOff(runtime.env, { skipSslVerification }) !== undefined
 }
 
 // Windows can't replace a running exe, so `hog upgrade` renamed the ones it replaced. They aren't

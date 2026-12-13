@@ -5,7 +5,7 @@ import type { Secrets } from '@/core/runtime'
 import { parseHost } from '@/posthog/host'
 import { parseProjectId } from '@/posthog/ids'
 import { parseOAuthAccessToken, parseOAuthRefreshToken, parsePersonalApiKey } from '@/posthog/tokens'
-import { fakeRuntime, type FakeRuntime } from '@/testing'
+import { fakeRuntime, HOG_FOLDER, type FakeRuntime } from '@/testing'
 
 import { FileStore } from './file'
 import { itemName } from './item-name'
@@ -86,7 +86,7 @@ describe('credential stores', () => {
 
         await new FileStore(runtime).write(EU, secret('phx_file'))
 
-        expect(privateFiles).toEqual(['/home/test/.config/hog/credentials.json'])
+        expect(privateFiles).toEqual([`${HOG_FOLDER}/credentials.json`])
     })
 
     test.each([

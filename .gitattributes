@@ -1,0 +1,3 @@
+# Parity goldens hash checked-out bytes and shell scripts stop on a carriage return, so every platform
+# checks out text files with LF line endings, whatever core.autocrlf says.
+* text=auto eol=lf

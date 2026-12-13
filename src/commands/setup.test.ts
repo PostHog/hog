@@ -22,7 +22,7 @@ import { LOGIN_SCOPES } from '@/posthog/device-auth'
 import { AGENTS_FILE, writeBlock } from '@/setup/agents-md'
 import { FIXTURE_CATALOG } from '@/setup/sources/fixture-catalog'
 import { STEP_IDS } from '@/setup/state'
-import { fakeRuntime, readJson, runHog, type HogRun } from '@/testing'
+import { fakeRuntime, hostPath, readJson, runHog, type HogRun } from '@/testing'
 import { VERSION } from '@/version'
 
 const EU = 'https://eu.posthog.com'
@@ -39,7 +39,7 @@ function mcpJson(url: string): string {
 }
 
 function statePath(folder: string): string {
-    return `/home/test/.posthog/setup/${createHash('sha256').update(folder).digest('hex')}.json`
+    return `/home/test/.posthog/setup/${createHash('sha256').update(hostPath(folder)).digest('hex')}.json`
 }
 
 function ok<T>(value: T): SkillsResult<T> {
@@ -287,7 +287,7 @@ describe('hog setup', () => {
                 command: 'hog setup --reason "<what the project uses PostHog for>" --products <id,id>',
                 instructions: expect.stringContaining("Don't ask the user what PostHog is for."),
             },
-            context: { folder: '/work', configPath: null },
+            context: { folder: hostPath('/work'), configPath: null },
         })
         expect((fresh.json() as any).context.products.map((product: { id: string }) => product.id)).toContain(
             'mcp-analytics'
@@ -681,7 +681,7 @@ describe('hog setup', () => {
                         session_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
                         program: 'hog-setup',
                         wizard_version: VERSION,
-                        workspace_fingerprint: createHash('sha256').update('42:/work').digest('hex'),
+                        workspace_fingerprint: createHash('sha256').update(`42:${hostPath('/work')}`).digest('hex'),
                         scanned_at: expect.any(String),
                         complete: true,
                         tools: reported,
@@ -744,7 +744,7 @@ describe('hog setup', () => {
             'pointing at another server',
             { '/work/.mcp.json': mcpJson('https://mcp.example.com/mcp') },
             false,
-            { path: '/work/.mcp.json' },
+            { path: hostPath('/work/.mcp.json') },
         ],
     ])(
         'the agent learns whether Claude Code has the MCP server %s, and nothing is written',
@@ -762,7 +762,7 @@ describe('hog setup', () => {
             expect(message.includes("- Connect PostHog's MCP server")).toBe(!configured && foreign === null)
             expect(
                 message.includes(
-                    '- Replace the `posthog` MCP server in `/work/.mcp.json`, which points at another server'
+                    `- Replace the \`posthog\` MCP server in \`${hostPath('/work/.mcp.json')}\`, which points at another server`
                 )
             ).toBe(foreign !== null)
             expect(message).not.toContain('hog ')
@@ -1063,8 +1063,8 @@ describe('hog setup', () => {
         const web = await machine.run(['setup', ...ONE_PRODUCT], { cwd: '/repo/apps/web/src' })
         const api = await machine.run(['setup', 'status'], { cwd: '/repo/apps/api' })
 
-        expect(web.json()).toMatchObject({ step: 'login', context: { folder: '/repo/apps/web' } })
-        expect(api.json()).toMatchObject({ step: 'purpose', context: { folder: '/repo/apps/api' } })
+        expect(web.json()).toMatchObject({ step: 'login', context: { folder: hostPath('/repo/apps/web') } })
+        expect(api.json()).toMatchObject({ step: 'purpose', context: { folder: hostPath('/repo/apps/api') } })
         expect(machine.files[statePath('/repo/apps/web')]).toBeDefined()
     })
 
@@ -1309,20 +1309,24 @@ describe('the AGENTS.md block', () => {
         expect(readFileSync(join(folder, '.git', 'config'), 'utf8')).toBe('[core]\n')
     })
 
-    test('a group-writable AGENTS.md stays group-writable whatever the umask', async () => {
-        const { folder } = linkedFolder()
-        writeFileSync(join(folder, AGENTS_FILE), '# App\n')
-        chmodSync(join(folder, AGENTS_FILE), 0o664)
-        const umask = process.umask(0o022)
+    // Windows keeps no group permission bits, so there is no group write access to keep.
+    test.skipIf(process.platform === 'win32')(
+        'a group-writable AGENTS.md stays group-writable whatever the umask',
+        async () => {
+            const { folder } = linkedFolder()
+            writeFileSync(join(folder, AGENTS_FILE), '# App\n')
+            chmodSync(join(folder, AGENTS_FILE), 0o664)
+            const umask = process.umask(0o022)
 
-        try {
-            await writeBlock(processRuntime(), folder, 'new')
-        } finally {
-            process.umask(umask)
+            try {
+                await writeBlock(processRuntime(), folder, 'new')
+            } finally {
+                process.umask(umask)
+            }
+
+            expect(statSync(join(folder, AGENTS_FILE)).mode & 0o777).toBe(0o664)
         }
-
-        expect(statSync(join(folder, AGENTS_FILE)).mode & 0o777).toBe(0o664)
-    })
+    )
 
     test('a file with only one marker fails instead of growing a second block', async () => {
         const runtime = fakeRuntime({ files: { [`/app/${AGENTS_FILE}`]: '<!-- posthog:setup:start -->\nleft over\n' } })
