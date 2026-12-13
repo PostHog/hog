@@ -1,0 +1,87 @@
+{
+    $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+    // The shared preset holds every update for 7 days after its release, opens a PR for each OSV advisory,
+    // and leaves major updates to a person on the Dependency Dashboard.
+    extends: ['github>PostHog/renovate-config', ':semanticCommitTypeAll(chore)', ':semanticCommitScope(deps)'],
+    schedule: ['before 9am on monday'],
+    reviewers: ['team:team-growth'],
+    labels: ['dependencies'],
+    // The preset's defaults, plus the eval fixtures, which stand in for customer projects at fixed versions.
+    ignorePaths: [
+        '**/node_modules/**',
+        '**/bower_components/**',
+        '**/vendor/**',
+        '**/examples/**',
+        '**/__tests__/**',
+        '**/test/**',
+        '**/tests/**',
+        '**/__fixtures__/**',
+        'evals/fixtures/**',
+    ],
+    // Security fixes only move direct dependencies. Refreshing the lockfiles is what moves transitive ones.
+    lockFileMaintenance: {
+        enabled: true,
+        schedule: ['before 9am on monday'],
+    },
+    customManagers: [
+        {
+            customType: 'regex',
+            description: 'Update the bun that CI tests with and the release builds hog with',
+            managerFilePatterns: ['/^\\.github/workflows/(ci|release)\\.yml$/'],
+            matchStrings: ['BUN_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)'],
+            depNameTemplate: 'bun',
+            packageNameTemplate: 'oven-sh/bun',
+            datasourceTemplate: 'github-releases',
+            extractVersionTemplate: '^bun-v(?<version>.+)$',
+        },
+        {
+            customType: 'regex',
+            description: 'Update the Node that the release publishes the npm package with',
+            managerFilePatterns: ['/^\\.github/workflows/release\\.yml$/'],
+            matchStrings: ['NODE_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)'],
+            depNameTemplate: 'node',
+            datasourceTemplate: 'node-version',
+        },
+    ],
+    packageRules: [
+        {
+            // Renovate reads package.json with its bun manager, because the repository has a bun.lock.
+            matchManagers: ['bun'],
+            matchUpdateTypes: ['minor', 'patch'],
+            groupName: 'npm non-major',
+        },
+        {
+            matchManagers: ['cargo'],
+            matchUpdateTypes: ['minor', 'patch'],
+            groupName: 'cargo non-major',
+        },
+        {
+            matchManagers: ['github-actions'],
+            groupName: 'github actions',
+        },
+        {
+            // The workflows and the cross-build image must build hog with the same bun.
+            matchPackageNames: ['bun', 'oven/bun'],
+            groupName: 'bun',
+        },
+        {
+            // The toolchain file and the cross-build image must build hog-worker with the same Rust.
+            matchDepNames: ['rust'],
+            matchManagers: ['rust-toolchain', 'dockerfile'],
+            groupName: 'rust',
+        },
+        {
+            // The tools that cross-compile hog-worker for Windows and Linux.
+            matchManagers: ['pip_requirements'],
+            matchFileNames: ['release/**'],
+            groupName: 'worker cross build tools',
+        },
+        {
+            // A crate pinned with `=` decides bytes hog uploads, and test/parity/worker-pins.test.ts holds it to
+            // posthog-cli's version. Raising one needs team-error-tracking's and team-growth's agreement first.
+            matchManagers: ['cargo'],
+            matchCurrentValue: '/^=/',
+            enabled: false,
+        },
+    ],
+}
