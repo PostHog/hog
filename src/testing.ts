@@ -81,12 +81,20 @@ export interface FakeRuntime extends Runtime {
     files: Record<string, string>
     opened: string[]
     statuses: StatusReport[]
+    asked: AskedPrompt[]
     tls: { verify: boolean }
     keychain: Record<string, string>
 }
 
-function fakePrompts(answers: string[]): Prompts {
-    const next = async (message: string): Promise<string> => {
+// A question hog asked a person, with the values of the choices it offered.
+export interface AskedPrompt {
+    question: string
+    choices?: string[]
+}
+
+function fakePrompts(answers: string[], asked: AskedPrompt[]): Prompts {
+    const next = async (message: string, choices?: readonly { value: string }[]): Promise<string> => {
+        asked.push(choices ? { question: message, choices: choices.map(({ value }) => value) } : { question: message })
         const value = answers.shift()
         if (value === undefined) {
             throw new Error(`No answer for the prompt "${message}"`)
@@ -94,9 +102,10 @@ function fakePrompts(answers: string[]): Prompts {
         return value
     }
     return {
-        select: (message) => next(message) as never,
+        select: (message, choices) => next(message, choices) as never,
         // The answer lists the values picked, separated by commas.
-        multiselect: async (message) => (await next(message)).split(',').filter(Boolean) as never,
+        multiselect: async (message, choices) =>
+            (await next(message, choices)).split(',').filter(Boolean) as never,
         text: (message) => next(message),
         password: (message) => next(message),
         confirm: async (message) => (await next(message)) === 'yes',
@@ -213,6 +222,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
     const files = Object.fromEntries(Object.entries(options.files ?? {}).map(([path, text]) => [fakePath(path), text]))
     const opened: string[] = []
     const statuses: StatusReport[] = []
+    const asked: AskedPrompt[] = []
     const tls = { verify: true }
     const keychain = { ...options.keychain }
     const commands: string[][] = []
@@ -367,7 +377,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
             opened.push(url)
             return true
         },
-        prompts: fakePrompts([...(options.answers ?? [])]),
+        prompts: fakePrompts([...(options.answers ?? [])], asked),
         secrets: memorySecrets(keychain),
         telemetryToken: options.telemetryToken,
         sendTelemetryInBackground: options.sendTelemetryInBackground,
@@ -394,6 +404,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         files,
         opened,
         statuses,
+        asked,
         tls,
         keychain,
     }
@@ -421,6 +432,7 @@ export interface HogRun {
     files: Record<string, string>
     opened: string[]
     statuses: StatusReport[]
+    asked: AskedPrompt[]
     elapsedMs: number
     tls: { verify: boolean }
     keychain: Record<string, string>
@@ -466,6 +478,7 @@ export async function runHog(argv: string[], options: FakeRuntimeOptions = {}): 
         files: runtime.files,
         opened: runtime.opened,
         statuses: runtime.statuses,
+        asked: runtime.asked,
         elapsedMs: runtime.now() - start,
         tls: runtime.tls,
         keychain: runtime.keychain,
