@@ -12,7 +12,7 @@ import {
     writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, normalize, resolve } from 'node:path'
 import { z } from 'zod'
 
 import * as providers from '@/ci/providers/registry'
@@ -193,7 +193,7 @@ describe('hog error-tracking upload', () => {
             meta: null,
             symbolSets: [
                 {
-                    path: 'build/mapping.txt',
+                    path: normalize('build/mapping.txt'),
                     kind: 'proguard',
                     chunkId,
                     contentHash: contentHash(
@@ -232,8 +232,10 @@ describe('hog error-tracking upload', () => {
 
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             const output = result.json(UploadOutput)
-            expect(output.symbolSets.map((set) => set.path)).toEqual(['dist/a.js', 'dist/b.js'])
-            expect(output.skipped).toEqual([{ path: 'dist/no-map.js', reason: 'hog found no sourcemap for it' }])
+            expect(output.symbolSets.map((set) => set.path)).toEqual([normalize('dist/a.js'), normalize('dist/b.js')])
+            expect(output.skipped).toEqual([
+                { path: normalize('dist/no-map.js'), reason: 'hog found no sourcemap for it' },
+            ])
         }
     )
 
@@ -271,8 +273,8 @@ describe('hog error-tracking upload', () => {
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json()).toMatchObject({
             dryRun: true,
-            injected: [{ path: 'dist/a.js', action: 'injected' }],
-            symbolSets: [{ path: 'dist/a.js', kind: 'js', status: 'planned' }],
+            injected: [{ path: normalize('dist/a.js'), action: 'injected' }],
+            symbolSets: [{ path: normalize('dist/a.js'), kind: 'js', status: 'planned' }],
         })
         expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(bundle)
         expect(readFileSync(join(folder, 'dist/a.js.map'), 'utf8')).toBe(map)
@@ -357,7 +359,7 @@ describe('hog error-tracking upload', () => {
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json(UploadOutput).skipped).toEqual([
-            { path: expect.stringMatching(/dist\/a\.js$/), reason: expect.stringContaining(reason) },
+            { path: expect.stringMatching(/dist[/\\]a\.js$/), reason: expect.stringContaining(reason) },
         ])
         expect(readFileSync(join(folder, untouched), 'utf8')).toBe(before)
     })
@@ -427,7 +429,7 @@ describe('hog error-tracking upload', () => {
             })
 
             expect(result.json(UploadOutput).skipped).toEqual([
-                { path: 'dist/a.js', reason: 'its sourcemap is outside the selected paths' },
+                { path: normalize('dist/a.js'), reason: 'its sourcemap is outside the selected paths' },
             ])
             expect(readFileSync(join(folder, 'maps/a.js.map'), 'utf8')).toBe(MAP)
             expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(bundle)
@@ -464,7 +466,7 @@ describe('hog error-tracking upload', () => {
         })
 
         expect(result.json()).toMatchObject({
-            deletedMaps: ['dist/app.js.map', 'dist/kept.css.map'],
+            deletedMaps: [normalize('dist/app.js.map'), normalize('dist/kept.css.map')],
             warnings: [
                 expect.stringContaining("broken.css: its sourcemap reference can't be read"),
                 expect.stringContaining('resolves outside the selected paths'),
@@ -488,7 +490,7 @@ describe('hog error-tracking upload', () => {
             executable: 'compiled/app',
             map: 'compiled/app.map',
             header: compiledBunProgram(),
-            skipped: [{ path: 'compiled/app', reason: expect.stringContaining('compiled/app.map') }],
+            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) }],
         },
         {
             platform: 'Windows (--outfile app.exe)',
@@ -517,7 +519,7 @@ describe('hog error-tracking upload', () => {
             map: 'compiled/app.map',
             header: compiledBunProgram(),
             selected: 'compiled/app',
-            skipped: [{ path: 'compiled/app', reason: expect.stringContaining('compiled/app.map') }],
+            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) }],
         },
         {
             platform: 'Windows (--outfile app), named on its own,',
@@ -525,7 +527,9 @@ describe('hog error-tracking upload', () => {
             map: 'compiled/app.map',
             header: compiledBunWindowsProgram(),
             selected: 'compiled/app.exe',
-            skipped: [{ path: 'compiled/app.exe', reason: expect.stringContaining('compiled/app.map') }],
+            skipped: [
+                { path: normalize('compiled/app.exe'), reason: expect.stringContaining(normalize('compiled/app.map')) },
+            ],
         },
         {
             // The map is the Windows program's, so the native `app` beside it keeps its own upload.
@@ -534,7 +538,7 @@ describe('hog error-tracking upload', () => {
             map: 'compiled/app.map',
             header: compiledBunWindowsProgram(),
             others: { 'compiled/app': ordinaryElfBinary() },
-            skipped: [{ path: 'compiled/app', reason: expect.stringContaining('no debug info') }],
+            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining('no debug info') }],
         },
     ])(
         'upload sends only the map next to a $platform Bun executable, under its debug ID, and --delete-after deletes only that map',
@@ -560,16 +564,16 @@ describe('hog error-tracking upload', () => {
             })
 
             const notice = {
-                path: 'compiled/app.js.map',
-                reason: expect.stringContaining(`only ${map}`),
+                path: normalize('compiled/app.js.map'),
+                reason: expect.stringContaining(`only ${normalize(map)}`),
                 intended: true,
             }
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             expect(result.json()).toMatchObject({
-                symbolSets: [{ path: map, kind: 'js', chunkId: BUN_COMPILED_DEBUG_ID }],
+                symbolSets: [{ path: normalize(map), kind: 'js', chunkId: BUN_COMPILED_DEBUG_ID }],
                 // Only a folder lists the other map.
                 skipped: selected === 'compiled' ? [notice, ...skipped] : skipped,
-                deletedMaps: [map],
+                deletedMaps: [normalize(map)],
             })
             expect(readFileSync(join(folder, executable))).toEqual(Buffer.from(header))
         }
@@ -644,8 +648,8 @@ describe('hog error-tracking upload', () => {
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json()).toMatchObject({
-            symbolSets: [{ path: 'dist/a.js', chunkId: BUN_COMPILED_DEBUG_ID }],
-            deletedMaps: ['dist/a.js.map'],
+            symbolSets: [{ path: normalize('dist/a.js'), chunkId: BUN_COMPILED_DEBUG_ID }],
+            deletedMaps: [normalize('dist/a.js.map')],
         })
         expect(readFileSync(join(folder, 'compiled/app.map'), 'utf8')).toBe(BUN_COMPILED_MAP)
     })
@@ -718,7 +722,7 @@ describe('hog error-tracking upload', () => {
             program: 'a compiled Bun program with no sourcemap beside it',
             binary: compiledBunProgram,
             map: undefined,
-            message: 'compiled/app: it is a compiled Bun program with no sourcemap next to it.',
+            message: `${normalize('compiled/app')}: it is a compiled Bun program with no sourcemap next to it.`,
             hint: 'Build with `bun build --compile --sourcemap`, then upload again.',
         },
         {
@@ -726,7 +730,7 @@ describe('hog error-tracking upload', () => {
             program: 'an ordinary binary with a sourcemap beside it',
             binary: ordinaryElfBinary,
             map: BUN_COMPILED_MAP,
-            message: 'compiled/app: it has no debug info.',
+            message: `${normalize('compiled/app')}: it has no debug info.`,
             hint: 'Build with debug info and a build ID, and upload before stripping.',
         },
         {
@@ -734,7 +738,7 @@ describe('hog error-tracking upload', () => {
             binary: compiledBunProgram,
             map: BUN_COMPILED_MAP,
             kind: 'elf',
-            message: 'compiled/app: it is a compiled Bun program, and `--kind` left out its sourcemap compiled/app.map',
+            message: `${normalize('compiled/app')}: it is a compiled Bun program, and \`--kind\` left out its sourcemap ${normalize('compiled/app.map')}`,
             hint: 'Run the upload without `--kind`, or with `--kind js`.',
         },
     ])('upload says what $program needs', async ({ binary, map, kind, message, hint }) => {
@@ -777,8 +781,10 @@ describe('hog error-tracking upload', () => {
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json()).toMatchObject({
-            injected: [{ path: 'dist/index.js', chunkId: 'F7440A4A8409B52E64756E2164756E21', action: 'unchanged' }],
-            symbolSets: [{ path: 'dist/index.js', kind: 'js', chunkId: 'F7440A4A8409B52E64756E2164756E21' }],
+            injected: [
+                { path: normalize('dist/index.js'), chunkId: 'F7440A4A8409B52E64756E2164756E21', action: 'unchanged' },
+            ],
+            symbolSets: [{ path: normalize('dist/index.js'), kind: 'js', chunkId: 'F7440A4A8409B52E64756E2164756E21' }],
             warnings: expect.arrayContaining([
                 expect.stringContaining('Bun stops running this bundle'),
                 expect.stringContaining('Add --delete-after'),
@@ -903,12 +909,12 @@ describe('hog error-tracking upload', () => {
         expect(readFileSync(join(folder, 'dist/index.js'), 'utf8')).toBe(BUN_CJS_BUNDLE)
         const Injected = z.looseObject({ injected: z.array(z.looseObject({ path: z.string(), chunkId: z.string() })) })
         const chunkOf = (run: HogRun): string =>
-            Injected.parse(run.json()).injected.find(({ path }) => path === 'dist/a.js')!.chunkId
+            Injected.parse(run.json()).injected.find(({ path }) => path === normalize('dist/a.js'))!.chunkId
         expect(server.sets.get('F7440A4A8409B52E64756E2164756E21')).toMatchObject({ releaseId: null })
         expect(server.sets.get(chunkOf(first))).toMatchObject({ releaseId: 'release-1.0' })
         expect(server.sets.get(chunkOf(second))).toMatchObject({ releaseId: 'release-2.0' })
         expect(second.json(UploadOutput).warnings).toContainEqual(
-            expect.stringContaining('dist/index.js: hog uploads this bundle without a release.')
+            expect.stringContaining(`${normalize('dist/index.js')}: hog uploads this bundle without a release.`)
         )
     })
 
@@ -944,7 +950,13 @@ describe('hog error-tracking upload', () => {
 
     const ESCAPED_BUNDLE = 'dist/a\u001b[2J\nb.js'
 
-    test.each<{ lines: string; argv: string[]; files: Record<string, string>; line: string }>([
+    // Windows file names can't hold control characters, so the bundle can't be written there.
+    test.skipIf(process.platform === 'win32').each<{
+        lines: string
+        argv: string[]
+        files: Record<string, string>
+        line: string
+    }>([
         {
             lines: 'the maps it deletes',
             argv: ['upload', 'dist', '--delete-after'],
@@ -1043,7 +1055,7 @@ describe('hog error-tracking upload', () => {
         })
         expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.json(UploadOutput).symbolSets).toEqual([
-            expect.objectContaining({ path: composed, kind: 'hermes' }),
+            expect.objectContaining({ path: normalize(composed), kind: 'hermes' }),
         ])
     })
 
@@ -1076,7 +1088,7 @@ describe('hog error-tracking upload', () => {
         expect(dryRun.exitCode).toBe(EXIT_SUCCESS)
         expect(dryRun.json(UploadOutput)).toMatchObject({
             symbolSets: [],
-            skipped: [{ path: composed, reason: expect.stringContaining('no chunk ID') }],
+            skipped: [{ path: normalize(composed), reason: expect.stringContaining('no chunk ID') }],
             warnings: expect.arrayContaining([NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING]),
         })
         expect([...cloned.requests, ...dryRun.requests]).toEqual([])
@@ -1104,14 +1116,14 @@ describe('hog error-tracking upload', () => {
             readFileSync(join(NATIVE, 'linux/checkout-no-debug')),
             [],
             EXIT_FAILURE,
-            'bin/native: ',
+            `${normalize('bin/native')}: `,
         ],
         [
             'a file that does not parse is skipped',
             TRUNCATED_ELF,
             [],
             EXIT_FAILURE,
-            "bin/native: hog couldn't parse it: ",
+            `${normalize('bin/native')}: hog couldn't parse it: `,
         ],
     ])('upload: %s', async (_name, binary, paths, exitCode, expected) => {
         const folder = project({ 'mapping.txt': SMALL_MAPPING })
@@ -1176,13 +1188,13 @@ describe('hog error-tracking upload', () => {
         if (linkOutside) {
             expect(result.exitCode).toBe(EXIT_SUCCESS)
             expect(result.json(UploadOutput).symbolSets).toEqual([
-                expect.objectContaining({ path: 'apple/Shop.app.dSYM', status: 'planned' }),
+                expect.objectContaining({ path: normalize('apple/Shop.app.dSYM'), status: 'planned' }),
             ])
         } else {
             expect(result.exitCode).toBe(EXIT_FAILURE)
             expect(result.error()).toMatchObject({
                 code: 'no_debug_symbols',
-                message: expect.stringContaining('apple/Shop.app.dSYM: '),
+                message: expect.stringContaining(`${normalize('apple/Shop.app.dSYM')}: `),
             })
         }
     })
@@ -1192,10 +1204,11 @@ describe('hog error-tracking upload', () => {
         const sources = '/tmp/hog-parity-native'
         rmSync(sources, { recursive: true, force: true })
         cpSync(join(NATIVE, '../src'), sources, { recursive: true })
+        mkdirSync(join(sources, 'bin'))
         cpSync(join(NATIVE, 'linux/checkout'), join(sources, 'bin/checkout'))
         // posthog.json sources must stay inside the project, so the project is the source folder and
         // the link points back at it. Discovery doesn't follow linked folders, so the link is no loop.
-        symlinkSync(sources, join(sources, 'linked'))
+        symlinkSync(sources, join(sources, 'linked'), 'dir')
         const plan = async (ignore: string[], linked = false): Promise<string> => {
             writeFileSync(
                 join(sources, 'posthog.json'),
@@ -1224,6 +1237,40 @@ describe('hog error-tracking upload', () => {
         }
     })
 
+    test('--include-source on Windows skips source paths on another share before reading them', async () => {
+        // The fixture's DWARF names its sources under /tmp/hog-parity-native. This share has as many
+        // bytes, so swapping it in keeps every offset in the DWARF valid. The worker spells the
+        // paths it reads from it with backslashes.
+        const binary = readFileSync(join(NATIVE, 'linux/checkout')).toString('latin1')
+        const folder = project({})
+        writeFileSync(
+            join(folder, 'checkout'),
+            Buffer.from(binary.replaceAll('/tmp/hog-parity-native', '//srv/hog-parity-nativ'), 'latin1')
+        )
+        const sources = [String.raw`\\srv\hog-parity-nativ\checkout.c`, String.raw`\\srv\hog-parity-nativ\pricing.h`]
+        const plan = (platform: NodeJS.Platform): Promise<HogRun> =>
+            runHog(['et', 'upload', 'checkout', '--dry-run', '--include-source'], {
+                env: { CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                platform,
+            })
+
+        const onWindows = await plan('win32')
+        const onLinux = await plan('linux')
+
+        expect(onWindows.exitCode).toBe(EXIT_SUCCESS)
+        expect(onWindows.json(UploadOutput).warnings).toEqual(
+            sources.map(
+                (source) =>
+                    `hog skipped the source file ${source}, so it isn't bundled: it is on a network share or device other than the one checkout is on.`
+            )
+        )
+        expect(onLinux.json(UploadOutput).warnings).toEqual(
+            sources.map((source) => expect.stringContaining(`hog couldn't read the source file ${source}`))
+        )
+    })
+
     test.each([
         ['a file', (folder: string) => join(folder, 'checkout'), 'invalid_source_root', true],
         ['a missing folder', (folder: string) => join(folder, 'lib'), 'invalid_source_root', true],
@@ -1250,9 +1297,10 @@ describe('hog error-tracking upload', () => {
     })
 
     test('--source-root without a readable source inside it warns and uploads the binary without sources', async () => {
-        const sources = '/tmp/hog-parity-native'
+        // On Windows, hog-worker reads the DWARF's drive-less source paths on the drive the tests run from.
+        const sources = resolve('/tmp/hog-parity-native')
         // A string comparison would count the sources as inside this sibling, whose name is a prefix of theirs.
-        const sourceRoot = '/tmp/hog-parity-nat'
+        const sourceRoot = resolve('/tmp/hog-parity-nat')
         rmSync(sources, { recursive: true, force: true })
         cpSync(join(NATIVE, '../src'), sources, { recursive: true })
         mkdirSync(sourceRoot, { recursive: true })
@@ -1611,22 +1659,26 @@ describe('hog error-tracking upload', () => {
         expect(result.error()).toMatchObject({ code: 'invalid_symbol_set', message: expect.stringContaining(message) })
     })
 
-    test('extract escapes control characters in the file names it prints', async () => {
-        const archive = writeZip({ 'evil\u001b]52;c;cGF5\u0007': 'dwarf' })
-        const folder = project({})
-        writeFileSync(join(folder, 'Shop.dSYM'), writeSymbolData(SymbolDataType.AppleDsym, archive))
+    // Windows file names can't hold control characters, so extract can't write this one there.
+    test.skipIf(process.platform === 'win32')(
+        'extract escapes control characters in the file names it prints',
+        async () => {
+            const archive = writeZip({ 'evil\u001b]52;c;cGF5\u0007': 'dwarf' })
+            const folder = project({})
+            writeFileSync(join(folder, 'Shop.dSYM'), writeSymbolData(SymbolDataType.AppleDsym, archive))
 
-        const result = await runHog(['et', 'extract', 'Shop.dSYM'], {
-            env: { NO_COLOR: '1' },
-            stdoutIsTTY: true,
-            cwd: folder,
-            useDisk: true,
-        })
+            const result = await runHog(['et', 'extract', 'Shop.dSYM'], {
+                env: { NO_COLOR: '1' },
+                stdoutIsTTY: true,
+                cwd: folder,
+                useDisk: true,
+            })
 
-        expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.stdout).not.toContain('\u001b')
-        expect(result.stdout).toContain('evil\\x1b]52;c;cGF5\\x07')
-    })
+            expect(result.exitCode).toBe(EXIT_SUCCESS)
+            expect(result.stdout).not.toContain('\u001b')
+            expect(result.stdout).toContain('evil\\x1b]52;c;cGF5\\x07')
+        }
+    )
 
     test.each([
         ['unterminated markup', '<!DOCTYPE plist'],
@@ -1946,5 +1998,124 @@ describe('hog error-tracking upload', () => {
         ['static/chunks/app.js.map', 'linux', 'app'],
     ] as const)('the base name of %s on %s is %s', (reference, platform, expected) => {
         expect(deriveBaseName(reference, platform)).toBe(expected)
+    })
+})
+
+describe('hog error-tracking process on a build folder reached another way', () => {
+    const DEBUG_ID = '11111111-2222-4333-8444-555555555555'
+    const BUILD = {
+        'dist/a.js': `a();\n//# debugId=${DEBUG_ID}\n//# sourceMappingURL=a.js.map\n`,
+        'dist/a.js.map': JSON.stringify({
+            version: 3,
+            sources: ['a.ts'],
+            names: [],
+            mappings: 'AAAA',
+            debugId: DEBUG_ID,
+        }),
+    }
+    const STORAGE = 'https://storage.example.com/symbolsets/a'
+
+    function acceptEveryUpload(url: string): { status: number; body: unknown } {
+        if (url.endsWith('/bulk_check_upload')) {
+            return { status: 200, body: { chunk_ids_to_upload: [DEBUG_ID] } }
+        }
+        if (url.endsWith('/bulk_start_upload')) {
+            return {
+                status: 200,
+                body: { id_map: { [DEBUG_ID]: { presigned_put_url: STORAGE, symbol_set_id: 'set-1' } } },
+            }
+        }
+        if (url === STORAGE) {
+            return { status: 200, body: '' }
+        }
+        if (url.endsWith('/bulk_finish_upload')) {
+            return { status: 200, body: {} }
+        }
+        return { status: 404, body: { detail: 'Not found.' } }
+    }
+
+    function processBuild(cwd: string, path: string): Promise<HogRun> {
+        return runHog(['et', 'process', path, '--delete-after'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd,
+            useDisk: true,
+            respond: acceptEveryUpload,
+        })
+    }
+
+    // What reached PostHog and object storage. The paths hog reports depend on the route, so they are left out.
+    function uploaded(result: HogRun): unknown {
+        return {
+            symbolSets: result
+                .json(UploadOutput)
+                .symbolSets.map(({ chunkId, contentHash, status }) => ({ chunkId, contentHash, status })),
+            deletedMaps: result.json(z.looseObject({ deletedMaps: z.array(z.string()) })).deletedMaps.length,
+            checked: result.requests.find((request) => request.url.endsWith('/bulk_check_upload'))?.body,
+            stored: result.requests.filter((request) => request.url === STORAGE).map((request) => request.body),
+        }
+    }
+
+    // The same build processed through its plain path, which every other route must match.
+    async function expectSameUpload(folder: string, run: () => Promise<HogRun>): Promise<void> {
+        const plainFolder = project(BUILD)
+        const plain = await processBuild(plainFolder, 'dist')
+        expect(plain.exitCode).toBe(EXIT_SUCCESS)
+        expect(uploaded(plain)).toMatchObject({
+            symbolSets: [{ chunkId: DEBUG_ID, status: 'uploaded' }],
+            deletedMaps: 1,
+            checked: { symbol_sets: [{ chunk_id: DEBUG_ID }] },
+            stored: [expect.anything()],
+        })
+
+        const result = await run()
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(uploaded(result)).toEqual(uploaded(plain))
+        expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(
+            readFileSync(join(plainFolder, 'dist/a.js'), 'utf8')
+        )
+        expect(existsSync(join(folder, 'dist/a.js.map'))).toBe(false)
+    }
+
+    test('through a symlinked build folder, it uploads and cleans up what the real folder would', async () => {
+        const folder = project(BUILD)
+        const elsewhere = project({})
+        symlinkSync(join(folder, 'dist'), join(elsewhere, 'dist'), 'dir')
+
+        await expectSameUpload(folder, () => processBuild(elsewhere, 'dist'))
+    })
+
+    // Windows shares every fixed drive as an admin share, such as C$, so a test reaches its own
+    // temporary folder over UNC through localhost. A runner without the share fails here, so the
+    // UNC tests never pass without reaching a UNC path.
+    function adminSharePath(path: string): string {
+        const share = `\\\\localhost\\${path[0]}$${path.slice(2)}`
+        if (!existsSync(share)) {
+            throw new Error(`${share} can't be reached. These tests need the drive's admin share.`)
+        }
+        return share
+    }
+
+    describe.if(process.platform === 'win32')('on Windows', () => {
+        test('through a junction to the build folder, it uploads and cleans up what the real folder would', async () => {
+            const folder = project(BUILD)
+            const elsewhere = project({})
+            symlinkSync(join(folder, 'dist'), join(elsewhere, 'dist'), 'junction')
+
+            await expectSameUpload(folder, () => processBuild(elsewhere, 'dist'))
+        })
+
+        test('from a working folder on an admin share, it uploads and cleans up what the drive path would', async () => {
+            const folder = project(BUILD)
+
+            await expectSameUpload(folder, () => processBuild(adminSharePath(folder), 'dist'))
+        })
+
+        test('given a build folder on an admin share, it uploads and cleans up what the drive path would', async () => {
+            const folder = project(BUILD)
+            const elsewhere = project({})
+
+            await expectSameUpload(folder, () => processBuild(elsewhere, adminSharePath(join(folder, 'dist'))))
+        })
     })
 })

@@ -59,6 +59,7 @@ mod dsym;
 mod guard;
 mod hermes;
 mod jvm;
+mod location;
 mod memory;
 mod native;
 mod node;
@@ -461,8 +462,8 @@ fn display(path: &Path) -> String {
 }
 
 fn state(id: usize, pair: &SourcePair) -> PairState {
-    let map_real_path =
-        dunce::canonicalize(&pair.map_path).unwrap_or_else(|_| pair.map_path.clone());
+    let map_real_path = location::real_path(&pair.map_path, &pair.source_path)
+        .unwrap_or_else(|_| pair.map_path.clone());
 
     PairState {
         id,
@@ -846,9 +847,7 @@ impl Worker {
             .into_iter()
             .map(|candidate| {
                 let candidate = candidate?;
-                let map_real_path = candidate.map_path().map(|path| {
-                    display(&dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
-                });
+                let map_real_path = candidate.map_real_path().as_deref().map(display);
                 Some(CssCandidateAnswer {
                     id: self.stylesheets.hold(candidate),
                     map_real_path,

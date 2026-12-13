@@ -13,7 +13,7 @@ import type {
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { SKILL_COMMANDS } from '@/core/skill-commands'
-import { runHog, type HogRun } from '@/testing'
+import { hostPath, runHog, type HogRun } from '@/testing'
 
 const NETWORK: SkillAssetStatus[] = [
     {
@@ -206,7 +206,7 @@ describe('hog skills read and search', () => {
         expect(result.requests).toEqual([])
         expect(skills.options).toEqual([
             {
-                cacheDir: '/home/test/.posthog/skills',
+                cacheDir: hostPath('/home/test/.posthog/skills'),
                 commands: SKILL_COMMANDS,
                 fetch: expect.any(Function),
                 featureFlags: expect.any(Function),

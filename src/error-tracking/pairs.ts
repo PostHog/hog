@@ -1,9 +1,8 @@
-import { realpathSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
 import type { Context } from '@/core/context'
 import { HogError } from '@/core/errors'
-import { canonical } from '@/core/paths'
+import { canonical, realPath } from '@/core/paths'
 
 import { isHermesBundlePath, isIgnored, isMapOnly, type Artifact } from './discover'
 import type { Release } from './release'
@@ -66,7 +65,7 @@ export async function readPairs(
             continue
         }
 
-        if (isIgnored(artifact.root, realpathSync(resolve(selection.cwd, artifact.root.path)), answer.mapRealPath)) {
+        if (isIgnored(artifact.root, realPath(resolve(selection.cwd, artifact.root.path)), answer.mapRealPath)) {
             skipped.push({
                 path: artifact.display,
                 reason: `its sourcemap matches an ignore pattern in posthog.json`,
@@ -209,7 +208,7 @@ export async function injectPairs(
         await worker.save(ids(injected))
     }
 
-    const cwd = realpathSync(selection.cwd)
+    const cwd = realPath(selection.cwd)
     return {
         release: reported,
         injected: injected.map(({ pair, artifact }) => {

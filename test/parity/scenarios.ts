@@ -1,5 +1,5 @@
 import { mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { LANGUAGES } from '@/commands/schema/shared'
 
@@ -359,8 +359,9 @@ SCENARIOS.push(
     native('only-unusable', 'linux/checkout-no-build-id', linux)
 )
 
-// The native fixtures' DWARF names sources under this folder, which `--include-source` reads.
-const NATIVE_SOURCES = '/tmp/hog-parity-native'
+// The native fixtures' DWARF names sources under this folder, which `--include-source` reads. On Windows,
+// hog-worker reads those drive-less paths on the drive the tests run from, so the folder is resolved there.
+const NATIVE_SOURCES = resolve('/tmp/hog-parity-native')
 const placeSources = (): void => {
     rmSync(NATIVE_SOURCES, { recursive: true, force: true })
     write(NATIVE_SOURCES, readTree(join(import.meta.dir, 'native', 'src')))

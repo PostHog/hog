@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { confinedWritePath, hogDir } from './paths'
+import { confinedWritePath, hogDir, realPath } from './paths'
 import { processRuntime } from './runtime'
 
 describe('hogDir', () => {
@@ -26,7 +26,7 @@ describe('hogDir', () => {
 })
 
 describe('confinedWritePath', () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'hog-paths-')))
+    const base = realPath(mkdtempSync(join(tmpdir(), 'hog-paths-')))
     const project = join(base, 'project')
     mkdirSync(project)
     writeFileSync(join(base, 'outside.txt'), 'keep')

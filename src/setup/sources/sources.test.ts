@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 
-import { fakeRuntime } from '@/testing'
+import { fakeRuntime, hostPath } from '@/testing'
 
 import { envKeyMatcher, toDetectors } from './catalog'
 import { workspaceFingerprint } from './fingerprint'
@@ -201,8 +201,8 @@ describe('warehouse source detection', () => {
     test.each([
         ['a folder below the repository root', '/repo/apps/web', 'github.com/acme/shop:apps/web'],
         ['the repository root', '/repo', 'github.com/acme/shop:.'],
-        ['a worktree whose git folder is outside it', '/wt', '/wt'],
-        ['a folder outside any repository', '/app', '/app'],
+        ['a worktree whose git folder is outside it', '/wt', hostPath('/wt')],
+        ['a folder outside any repository', '/app', hostPath('/app')],
     ])('fingerprints %s like the Wizard', async (_case, folder, workspace) => {
         const expected = createHash('sha256').update(`7:${workspace}`).digest('hex')
 

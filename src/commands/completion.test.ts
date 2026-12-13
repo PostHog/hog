@@ -73,7 +73,8 @@ describe('hog completion', () => {
     ])('the bash script completes %s', async (_name, setup, words, expected) => {
         const folder = mkdtempSync(join(tmpdir(), 'hog-completion-'))
         const hog = join(folder, 'hog')
-        writeFileSync(hog, `#!/bin/sh\nexec ${process.execPath} ${join(import.meta.dir, '../index.ts')} "$@"\n`, {
+        // Quoted, so the backslashes of a Windows path reach exec as they are.
+        writeFileSync(hog, `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, '../index.ts')}' "$@"\n`, {
             mode: 0o755,
         })
         writeFileSync(join(folder, 'a b.txt'), '')

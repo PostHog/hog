@@ -19,6 +19,9 @@ function program(script: string, folder = ''): string {
     return path
 }
 
+// These fake workers are shell scripts, which Windows can't start as programs.
+const withScriptWorker = test.skipIf(process.platform === 'win32')
+
 const detect = (path: string): Promise<unknown> =>
     new Worker(path).detect(
         [{ path: '/build/a.js', bundle: true, composed: false, mapOnly: false, mapping: false, native: false }],
@@ -26,7 +29,7 @@ const detect = (path: string): Promise<unknown> =>
     )
 
 describe('starting hog-worker', () => {
-    test.each([
+    withScriptWorker.each([
         [
             'a worker from another release',
             hello('9.9.9', WORKER_PROTOCOL + 1),
@@ -39,7 +42,7 @@ describe('starting hog-worker', () => {
         expect(failure).toMatchObject({ code: 'worker_mismatch', message: expect.stringContaining(message) })
     })
 
-    test('gives up on a worker that never answers', async () => {
+    withScriptWorker('gives up on a worker that never answers', async () => {
         const failure = await new Worker(program('exec sleep 30')).check(100).catch((error: unknown) => error)
 
         expect(failure).toMatchObject({ code: 'worker_mismatch' })
@@ -53,7 +56,7 @@ describe('starting hog-worker', () => {
         expect(failure).toMatchObject({ code: 'worker_missing', message: expect.stringContaining(path) })
     })
 
-    test.each([
+    withScriptWorker.each([
         ['the same version', RELEASED.version, undefined],
         ['another version', '1.2.2', "isn't from this release of hog, 1.2.3"],
     ])('a released hog checks a worker of %s by its version', async (_name, version, message) => {
@@ -62,7 +65,7 @@ describe('starting hog-worker', () => {
         expect(failure?.message).toEqual(message === undefined ? undefined : expect.stringContaining(message))
     })
 
-    test.each([
+    withScriptWorker.each([
         ['Cellar/hog/1.2.3/bin', 'Run `brew upgrade hog`.'],
         ['lib/node_modules/@posthog/hog-linux-x64/bin', 'Run `npm install -g hog@latest`.'],
         ['bin', 'Run `hog upgrade`.'],

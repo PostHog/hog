@@ -1,11 +1,11 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
 import type { ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
-import { absolutePath, canonical, isInside } from '@/core/paths'
+import { absolutePath, canonical, isInside, realPath } from '@/core/paths'
 
 import {
     compiledBunSkip,
@@ -134,7 +134,7 @@ interface Planned {
 function proguardGit(ctx: Context, artifact: Artifact): GitInfo | undefined {
     try {
         // posthog-cli resolves symlinks first, so a link outside the repository still finds it.
-        return gitInfo(ctx.runtime, dirname(realpathSync(artifact.path)))
+        return gitInfo(ctx.runtime, dirname(realPath(artifact.path)))
     } catch (error) {
         if (error instanceof GitError) {
             throw new HogError(
@@ -657,7 +657,7 @@ async function uploadFrom(
     if (options.deleteAfter && jsUploadable) {
         const rootPaths = selection.roots.map((root) => resolve(selection.cwd, root.path))
         const ignored = (mapRealPath: string): boolean =>
-            selection.roots.some((root, index) => isIgnored(root, realpathSync(rootPaths[index]!), mapRealPath))
+            selection.roots.some((root, index) => isIgnored(root, realPath(rootPaths[index]!), mapRealPath))
         const stylesheets = await worker.cssCandidates(
             listFiles(selection.roots, selection.cwd).filter((path) => path.endsWith(CSS_EXTENSION)),
             options.publicPathPrefix
@@ -680,7 +680,7 @@ async function uploadFrom(
             kept.map(({ id }) => id),
             rootPaths
         )
-        deletedMaps = cleanup.deletedMaps.map((path) => relative(realpathSync(selection.cwd), path))
+        deletedMaps = cleanup.deletedMaps.map((path) => relative(realPath(selection.cwd), path))
         warnings.push(...cleanup.warnings)
     }
     return {

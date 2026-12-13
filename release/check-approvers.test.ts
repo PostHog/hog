@@ -154,7 +154,9 @@ async function check(approver: string, head = 'HEAD'): Promise<{ status: number 
     return { status: run.status, output: await readFile(output, 'utf8') }
 }
 
-describe.skipIf(!BASH)('check-approvers.sh', () => {
+// The release workflow runs the checker only on Linux, and this fake gh is a Bash script on a PATH joined
+// with colons, which Windows can neither start nor split.
+describe.skipIf(!BASH || process.platform === 'win32')('check-approvers.sh', () => {
     test.each([
         ['the author of a changeset', 'alice', 'alice (#2)'],
         ['the author of a change to the code', 'bob', 'bob (#3)'],

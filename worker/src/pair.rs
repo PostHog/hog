@@ -11,10 +11,9 @@ use serde_json::Value;
 use sourcemap::SourceMap;
 use std::{
     collections::BTreeMap,
-    ffi::OsStr,
     fs,
     io::{self, Read},
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::{
@@ -23,6 +22,7 @@ use crate::{
         CHUNKID_COMMENT_PREFIX, CHUNKID_PLACEHOLDER, CHUNK_ID_NAMESPACE, CODE_SNIPPET_TEMPLATE,
         CODE_SNIPPET_WITH_RELEASE_TEMPLATE, QUOTED_CHUNKID_PLACEHOLDER, RELEASE_ID_PLACEHOLDER,
     },
+    location::{self, LinkError},
     node, sources,
 };
 
@@ -235,10 +235,17 @@ pub fn read_pair(
     // Only hog: a bundle can name any file as its map, such as a file elsewhere on the machine or a
     // device like /dev/zero that never ends, and hog reads, rewrites and can delete that map. So a
     // map is opened only when it resolves inside a selected folder.
-    match dunce::canonicalize(&map_path) {
+    match location::real_path(&map_path, &source_path) {
         Ok(real_map_path) if is_within_roots(roots, &real_map_path) => {}
         Ok(real_map_path) => return Err(Unreadable::Outside(real_map_path)),
-        Err(_) => return Err(Unreadable::Outside(map_path)),
+        Err(LinkError::Elsewhere(target)) => {
+            return Err(skipped(format!(
+                "its sourcemap {} goes through a link to {}, which is on a network share or device other than the bundle's, so hog doesn't follow it. Keep the map next to the bundle.",
+                map_path.display(),
+                target.display()
+            )))
+        }
+        Err(LinkError::Unreadable) => return Err(Unreadable::Outside(map_path)),
     }
 
     let map: SourceMapContent = node::read(&map_path)
@@ -418,15 +425,19 @@ pub enum SourcemapStatus {
     Unknown,
 }
 
+// A map behind a link to another share or device counts as found, so reading the pair reports it.
 pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> SourcemapStatus {
     let Ok(source) = node::read_text(path) else {
+        return SourcemapStatus::Unknown;
+    };
+    let Ok(path) = dunce::canonicalize(path) else {
         return SourcemapStatus::Unknown;
     };
 
     if let Some(reference) = sourcemap_reference(&source) {
         // A reference that hog doesn't follow still makes the file a bundle, so reading it reports
         // the skip instead of leaving the file out of the run.
-        return match find_sourcemap(path, Some(reference), public_path_prefix) {
+        return match find_sourcemap(&path, Some(reference), public_path_prefix) {
             Ok(Some(_)) | Err(LookupError::Elsewhere(_)) => SourcemapStatus::Found,
             _ => SourcemapStatus::Unknown,
         };
@@ -434,9 +445,11 @@ pub fn detect_sourcemap(path: &Path, public_path_prefix: Option<&str>) -> Source
 
     let adjacent = path.with_added_extension("map");
     match adjacent.symlink_metadata() {
-        Ok(meta) if !meta.is_symlink() || matches!(adjacent.try_exists(), Ok(true)) => {
-            SourcemapStatus::Found
-        }
+        Ok(meta) if !meta.is_symlink() => SourcemapStatus::Found,
+        Ok(_) => match location::real_path(&adjacent, &path) {
+            Ok(_) | Err(LinkError::Elsewhere(_)) => SourcemapStatus::Found,
+            Err(LinkError::Unreadable) => SourcemapStatus::Unknown,
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => SourcemapStatus::Missing,
         _ => SourcemapStatus::Unknown,
     }
@@ -791,6 +804,8 @@ pub enum LookupError {
     Elsewhere(PathBuf),
 }
 
+// A candidate that is a link to another share or device is found without being opened, so reading
+// it reports the link.
 pub fn find_sourcemap(
     source_path: &Path,
     reference: Option<&str>,
@@ -818,130 +833,37 @@ pub fn find_sourcemap(
     }
     candidates.push(source_path.with_added_extension("map"));
 
-    let bundle_location = location(source_path);
     let mut elsewhere = None;
     for candidate in candidates {
-        if !same_location(location(&candidate), bundle_location) {
+        if !location::same_location(&candidate, source_path) {
             elsewhere.get_or_insert(candidate);
             continue;
         }
-        if candidate.exists() {
+        if matches!(
+            location::real_path(&candidate, source_path),
+            Ok(_) | Err(LinkError::Elsewhere(_))
+        ) {
             return Ok(Some(candidate));
         }
     }
     elsewhere.map_or(Ok(None), |candidate| Err(LookupError::Elsewhere(candidate)))
 }
 
-fn location(path: &Path) -> Option<Prefix<'_>> {
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => Some(prefix.kind()),
-        _ => None,
-    }
-}
-
-// Only hog: a map stays with its bundle. On Windows a reference can name a network share or a
-// device, and hog follows one only when the bundle is on that same share, so reading a build never
-// reaches another machine. A build on a mapped drive or in WSL resolves to a share, and its maps
-// sit on that share too. Drive letters are local.
-fn same_location(candidate: Option<Prefix>, bundle: Option<Prefix>) -> bool {
-    let Some(candidate) = candidate else {
-        return true;
-    };
-    if matches!(candidate, Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
-        return true;
-    }
-    match (share(candidate), bundle.and_then(share)) {
-        (Some((server, name)), Some((bundle_server, bundle_name))) => {
-            server.eq_ignore_ascii_case(bundle_server) && name.eq_ignore_ascii_case(bundle_name)
-        }
-        _ => Some(candidate) == bundle,
-    }
-}
-
-// `\\server\share` and `\\?\UNC\server\share` name the same share.
-fn share(prefix: Prefix<'_>) -> Option<(&OsStr, &OsStr)> {
-    match prefix {
-        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some((server, share)),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod location_tests {
+#[cfg(all(test, windows))]
+mod windows_tests {
     use super::*;
 
     #[test]
-    fn a_map_counts_only_on_the_bundles_share_or_a_local_drive() {
-        let share = |server: &'static str, name: &'static str| {
-            Prefix::UNC(OsStr::new(server), OsStr::new(name))
-        };
-        let verbatim_share = |server: &'static str, name: &'static str| {
-            Prefix::VerbatimUNC(OsStr::new(server), OsStr::new(name))
-        };
-        for (case, candidate, bundle, expected) in [
-            (
-                "a path with no prefix",
-                None,
-                Some(Prefix::Disk(b'C')),
-                true,
-            ),
-            (
-                "another local drive",
-                Some(Prefix::Disk(b'D')),
-                Some(Prefix::Disk(b'C')),
-                true,
-            ),
-            (
-                "a local drive from a share",
-                Some(Prefix::Disk(b'D')),
-                Some(share("build", "app")),
-                true,
-            ),
-            (
-                "the bundle's share",
-                Some(share("build", "app")),
-                Some(share("build", "app")),
-                true,
-            ),
-            (
-                "the bundle's share in other case",
-                Some(share("BUILD", "App")),
-                Some(share("build", "app")),
-                true,
-            ),
-            (
-                "the bundle's share, spelled verbatim",
-                Some(share("build", "app")),
-                Some(verbatim_share("build", "app")),
-                true,
-            ),
-            (
-                "another share on its server",
-                Some(share("build", "other")),
-                Some(share("build", "app")),
-                false,
-            ),
-            (
-                "another server",
-                Some(share("elsewhere", "app")),
-                Some(share("build", "app")),
-                false,
-            ),
-            (
-                "a share from a local drive",
-                Some(share("build", "app")),
-                Some(Prefix::Disk(b'C')),
-                false,
-            ),
-            (
-                "a device",
-                Some(Prefix::DeviceNS(OsStr::new("pipe"))),
-                Some(share("build", "app")),
-                false,
-            ),
-        ] {
-            assert_eq!(same_location(candidate, bundle), expected, "{case}");
-        }
+    fn a_reference_to_another_share_is_reported_without_being_looked_up() {
+        let bundle = Path::new(r"C:\build\dist\a.js");
+        let reference = "//maps.example.com/builds/a.js.map";
+
+        let found = find_sourcemap(bundle, Some(reference), None);
+
+        assert!(
+            matches!(&found, Err(LookupError::Elsewhere(path)) if path == Path::new(reference)),
+            "{reference} was looked up"
+        );
     }
 }
 
@@ -991,6 +913,7 @@ mod tests {
         fs::write(folder.join("outside.js.map"), MAP).unwrap();
         std::os::unix::fs::symlink(folder.join("outside.js.map"), dist.join("link.js.map"))
             .unwrap();
+        std::os::unix::fs::symlink(&folder, dist.join("linked")).unwrap();
         make_fifo(&folder.join("map.fifo"));
         let bundle = dist.join("a.js");
 
@@ -999,6 +922,7 @@ mod tests {
             ("../map.fifo", folder.join("map.fifo")),
             ("../outside.js.map", folder.join("outside.js.map")),
             ("link.js.map", folder.join("outside.js.map")),
+            ("linked/outside.js.map", folder.join("outside.js.map")),
         ];
         for (reference, expected) in cases {
             fs::write(&bundle, format!("a();\n//# sourceMappingURL={reference}\n")).unwrap();

@@ -433,7 +433,7 @@ When you pass JavaScript file paths, hog skips a readable bundle if it has neith
 An unreadable bundle or an unresolved sourcemap reference fails the command. An upload also fails if none of the paths contain an artifact to upload.
 `--kind` skips detection.
 hog skips a bundle whose sourcemap is outside the selected paths and never opens that map, so it never reads, rewrites, uploads or deletes a file elsewhere.
-On Windows, hog follows a sourcemap reference to a network share or device only when the bundle is on that same share, and lists a bundle whose reference it doesn't follow as skipped.
+On Windows, hog follows a sourcemap reference, or a link on the way to the map, to a network share or device only when the bundle is on that same share, and lists a bundle whose map it doesn't follow as skipped.
 `inject` and `process` leave a Bun bundle whose first line is `// @bun @bun-cjs` or carries `@bytecode` as it is, because Bun stops running it when code goes above that line. It uploads under the debug ID Bun wrote, which posthog-node reads from the file. Bun gives the same code the same debug ID in every release, so in symbol-set mode such a bundle uploads without a release. `upload` warns when a `// @bun` bundle keeps its map beside it without `--delete-after`, because Bun applies that map when the bundle runs.
 
 JavaScript releases work in two modes, as in posthog-cli:
@@ -612,7 +612,7 @@ How a release goes:
 1. Each push to main resets `chore/release` to main, runs `sampo release` on it, and commits the bump to `package.json`, `CHANGELOG.md` and the consumed changesets as the hog releaser App. It opens or updates one pull request, `chore(release): hog v<version>`, with the new changelog section as its body. With no changeset left on main, it closes that pull request. Run the `Release pull request` workflow by hand to refresh it.
 2. The `Check the release pull request` check fails unless the App made and signed every commit on it and it changes only the release files and the version in `package.json`. `.github/CODEOWNERS` makes team-growth the reviewers of `CHANGELOG.md`, `.sampo/config.toml`, `release/` and `.github/`. The release pull request always changes the changelog, so a team-growth member approves and merges it. Pull requests that only add a changeset need no team-growth review.
 3. The merge starts the `Release` workflow. It checks the merged pull request the same way, posts an approval request in the hog releases Slack channel, and waits for approval in the `hog-release` environment.
-4. Any `hog-release` reviewer can approve, including someone who worked on a pull request the release ships. `release/check-approvers.sh` holds the owner check that used to refuse those approvers, and the workflow doesn't run it.
+4. Nobody who opened, merged or pushed commits to a pull request merged since the last release tag can approve, because everything in this repository ships in the release. Merging the release pull request itself doesn't count. `release/check-approvers.sh` runs the check as the last release tag has it, so a change to the rule applies from the release after the one that ships it.
 5. While the approval waits, it compiles hog for every target, with the version and the merged commit's date as the build date, and cross-compiles `hog-worker`, the Rust program in `worker/`, in the Docker image `release/worker-cross.Dockerfile` pins.
 6. After the approval, it signs and notarizes the macOS builds in the `hog-publish` environment, which has no reviewers, admits only main, and is the only environment the release bucket trusts. It packs both binaries into each archive and npm platform package, and uploads the archives to `releases.posthog.com/hog/v<version>/`.
 7. It runs the signed Apple silicon build in a job without secrets, to check that hog starts and runs `error-tracking inject` with its `hog-worker`.
@@ -620,8 +620,8 @@ How a release goes:
 
 When publishing stops:
 
-- A rejected approval or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. A re-run keeps the workflow its run started with, so when a fix to `release.yml` is what the release needs, run the `Release` workflow by hand on main with the merged release commit instead. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
-- To abandon the version instead, leave the run. The version stays in `package.json` and `CHANGELOG.md` without a tag, and the next release pull request bumps past it.
+- A rejected approval, an approver the owner check refuses, or a failed job leaves the version unpublished. Re-run the failed jobs of that `Release` run to ask for approval again or finish the release. A re-run keeps the workflow its run started with, so when a fix to `release.yml` is what the release needs, run the `Release` workflow by hand on main with the merged release commit instead. Files under a version never change: once a version's upload is complete, a rerun reuses them instead of signing again. GitHub, npm and the formula skip what they already have.
+- To abandon the version instead, leave the run. The version stays in `package.json` and `CHANGELOG.md` without a tag, and the next release pull request bumps past it. The owner check compares with the newest `v*` tag, so it still covers everything since the last published release.
 
 Other things to know:
 

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { configSchema } from '@/core/config'
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
-import { readJson, runHog } from '@/testing'
+import { hostPath, readJson, runHog } from '@/testing'
 
 const VALID = JSON.stringify({ errorTracking: { sources: [{ path: 'dist', kind: 'js' }] } })
 
@@ -19,13 +19,13 @@ describe('hog config', () => {
             'a valid file in the working folder',
             { '/work/posthog.json': VALID },
             EXIT_SUCCESS,
-            { status: 'valid', path: '/work/posthog.json' },
+            { status: 'valid', path: hostPath('/work/posthog.json') },
         ],
         [
             'a file in a parent folder',
             { '/posthog.json': VALID },
             EXIT_SUCCESS,
-            { status: 'valid', path: '/posthog.json' },
+            { status: 'valid', path: hostPath('/posthog.json') },
         ],
         [
             'no file up to the git root',
