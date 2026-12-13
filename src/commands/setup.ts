@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { SIGN_UP_NOTE } from '@/core/approval'
 import { defineCommand, type OptionSpec } from '@/core/command'
 import { EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
+import { tlsVerificationOff } from '@/core/globals'
 import { escapeControls, type Output } from '@/core/output'
 import { parseOrThrow, type ParseFailure } from '@/core/schema'
 import { plural } from '@/core/text'
@@ -231,7 +232,7 @@ export default defineCommand({
         const hog = await requireLatestForSetup(
             ctx.runtime,
             next ? 'setup' : 'setup status',
-            ctx.globals.skipSslVerification === true
+            tlsVerificationOff(ctx.runtime.env, ctx.globals) !== undefined
         )
 
         const { runSetup } = await import('@/setup/run')
