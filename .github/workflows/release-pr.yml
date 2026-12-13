@@ -49,7 +49,7 @@ jobs:
             pull-requests: read
         steps:
             - name: Checkout repository
-              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: main
                   # sampo reads the history to credit each changeset's commit and pull request.
@@ -116,7 +116,7 @@ jobs:
 
             - name: Install Rust
               if: steps.changesets.outputs.pending == 'true'
-              uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
+              uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
               with:
                   toolchain: ${{ steps.rust.outputs.version }}
 
@@ -226,7 +226,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
