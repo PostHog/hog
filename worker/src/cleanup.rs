@@ -11,6 +11,7 @@ use std::{
 };
 
 use crate::{
+    location::{self, LinkError},
     node,
     pair::{self, SourceMapContent, SourcePair},
     upload::content_hash,
@@ -65,8 +66,12 @@ struct CssFound {
 }
 
 impl CssCandidate {
-    pub fn map_path(&self) -> Option<&Path> {
-        self.found.as_ref().map(|found| found.map_path.as_path())
+    // The map's own path when a link stops the walk, which `css_target` then reports.
+    pub fn map_real_path(&self) -> Option<PathBuf> {
+        self.found.as_ref().map(|found| {
+            location::real_path(&found.map_path, &found.source_path)
+                .unwrap_or_else(|_| found.map_path.clone())
+        })
     }
 }
 
@@ -109,8 +114,17 @@ pub fn css_target(candidate: &CssCandidate, roots: &[PathBuf]) -> Result<Option<
 
     // Checked before the map is opened, so a reference to a file elsewhere, or to a device like
     // /dev/zero that never ends, is never read.
-    let canonical_map =
-        dunce::canonicalize(&found.map_path).unwrap_or_else(|_| found.map_path.clone());
+    let canonical_map = match location::real_path(&found.map_path, &found.source_path) {
+        Ok(path) => path,
+        Err(LinkError::Elsewhere(target)) => {
+            return Err(format!(
+                "Skipping CSS sourcemap cleanup for {} because it goes through a link to {}, which is on a network share or device other than the stylesheet's.",
+                found.map_path.display(),
+                target.display()
+            ))
+        }
+        Err(LinkError::Unreadable) => found.map_path.clone(),
+    };
     if !roots.iter().any(|root| is_inside(root, &canonical_map)) {
         return Err(format!(
             "Skipping CSS sourcemap cleanup for {} because it resolves outside the selected paths.",
