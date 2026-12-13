@@ -278,7 +278,7 @@ describe('the Wizard', () => {
         })
 
         expect(result.stderr).toContain('hog downloads the Wizard only over HTTPS')
-        expect(result.requests.filter((request) => request.url.includes('mirror.example.com'))).toEqual([])
+        expect(result.requests.map((request) => new URL(request.url).host)).not.toContain('mirror.example.com')
         expect(result.calls).toEqual([])
     })
 
