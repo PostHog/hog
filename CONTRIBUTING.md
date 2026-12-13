@@ -82,7 +82,7 @@ Other things to know:
 - To release prereleases, run `sampo pre enter beta --package npm/hog` and merge that change. Each release is then a prerelease, such as `1.2.0-beta` and then `1.2.0-beta.1`, and sampo moves the changesets it uses to `.sampo/prerelease/`.
 - To go back to stable releases, run `sampo pre exit --package npm/hog`, then set `version` in `package.json` to the last stable release before you merge. Without that edit, sampo applies the prerelease changes again on top of it and releases a later version.
 - To retire a broken release, set `minimumVersion` in `release/minimum-version.json`. The next release carries it in its manifest.
-- To send a message to installed hogs, such as an end of support, add a notice to `CLI_NOTICES` in `posthog/cli_notices.py` in the PostHog repository, as [Notices](#notices) describes.
+- To send a message to installed hogs, such as an end of support, add a notice to `release/notices.json`, as [Notices](#notices) describes. It goes out with the next release.
 - Releases up to 1.2.1 were published from the PostHog repository, with `hog/v<version>` tags. `hog upgrade` still trusts the GitHub mirror their manifests name.
 - Don't run `sampo publish`, push `v*` tags or push to `chore/release` by hand.
 
@@ -162,10 +162,12 @@ hog reads the latest release from `https://releases.posthog.com/hog/latest/manif
 #### Notices
 
 A notice is a message the team sends to hogs that are already installed, such as "hog 1 gets no more fixes after June 1, 2027".
-`CLI_NOTICES` in `posthog/cli_notices.py` is the only list of notices, and it reaches hogs two ways. A notice that comes both ways shows once.
+`release/notices.json` is the only list of notices. Each release publishes it, and it reaches hogs two ways. A notice that comes both ways shows once.
 
-- **The PostHog API** adds an `X-PostHog-CLI-Notice` header to its answers for the hog versions a notice names. hog reads it on every command that talks to PostHog, also with update checks off, as in CI with `PostHog/setup-hog`. A notice goes out once the change deploys to PostHog Cloud, and once a self-hosted instance updates.
-- **The release manifest.** `hogli build:projections` writes the list to `release/notices.generated.json`, and every hog release copies that file into its manifest. hog reads the manifest only when update checks are on.
+- **The release manifest.** Every release copies the list into its manifest. Every hog reads the `latest` or `beta` manifest whatever its own version, so a release reaches older hogs too. hog reads the manifest only when update checks are on.
+- **The PostHog API.** The release that moves the `beta` manifest, the newest release of any kind, also writes the list to `releases.posthog.com/hog/notices.json`. PostHog downloads that file when it builds its image, and adds an `X-PostHog-CLI-Notice` header to its answers for the hog versions a notice names. hog reads it on every command that talks to PostHog, also with update checks off. A notice reaches this route once PostHog Cloud deploys after the release, and once a self-hosted instance updates.
+
+A notice goes out with the next release, so the release that carries it is the one that has to merge before the date that matters.
 
 | Who runs hog                | What they see, on stderr after the output                                                                                               |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -179,39 +181,41 @@ Warning: hog 1 gets no more fixes after June 1, 2027. Move to hog 2. Run `brew u
 ```
 
 - A `warning` shows on every command. An `info` notice shows at most once a day, because hog keeps the time it showed one in `~/.posthog/notices-shown.json`. A CI job starts without that file, so it sees an info notice on every run.
-- With `upgrade=True`, the line adds the update command for that install, the same one `hog upgrade` names.
+- With `"upgrade": true`, the line adds the update command for that install, the same one `hog upgrade` names.
 - hog turns control, bidirectional and zero-width characters into spaces, takes links only to `https://` pages on `posthog.com` written in printable ASCII, and skips a notice it can't read, such as one with a level a newer hog adds. A notice can't hold `##[`, which GitHub Actions reads as a command.
 - hog reads the header only from PostHog API answers, never from object storage, GitHub or an answer redirected to another origin.
 - hog sends `cli notice shown` with the notice ID each time it shows one.
 
-To send a notice, add it to `CLI_NOTICES` and run `hogli build:projections`:
+To send a notice, add it to `release/notices.json`:
 
-```python
-CLI_NOTICES: tuple[CliNotice, ...] = (
-    CliNotice(
-        id="hog-1-retiring",
-        level="warning",
-        message="hog 1 gets no more fixes after June 1, 2027. Move to hog 2.",
-        url="https://posthog.com/docs/cli/migrating",
-        below="2.0.0",
-        until=datetime(2027, 6, 1, tzinfo=UTC),
-        upgrade=True,
-    ),
-)
+```json
+{
+    "notices": [
+        {
+            "id": "hog-1-retiring",
+            "level": "warning",
+            "message": "hog 1 gets no more fixes after June 1, 2027. Move to hog 2.",
+            "url": "https://posthog.com/docs/cli/migrating",
+            "below": "2.0.0",
+            "until": "2027-06-01T00:00:00Z",
+            "upgrade": true
+        }
+    ]
+}
 ```
 
-| Field                   | Means                                                                     |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `id`                    | Lowercase letters, digits and dashes, unique in the list                  |
-| `level`                 | `"warning"` for every command, `"info"` for once a day                    |
-| `message`               | Up to 300 printable characters                                            |
-| `url`                   | Optional. An `https://` page on `posthog.com`                             |
-| `from_version`, `below` | Optional. The versions it's for: `from_version` and up, and below `below` |
-| `until`                 | Optional. A time with a timezone, when the notice stops showing           |
-| `installs`              | Optional. Only these install kinds, such as `("homebrew", "npm-global")`  |
-| `upgrade`               | Optional. Adds the update command for the install                         |
+| Field           | Means                                                                    |
+| --------------- | ------------------------------------------------------------------------ |
+| `id`            | Lowercase letters, digits and dashes, unique in the list                 |
+| `level`         | `"warning"` for every command, `"info"` for once a day                   |
+| `message`       | Up to 300 printable characters                                           |
+| `url`           | Optional. An `https://` page on `posthog.com`                            |
+| `from`, `below` | Optional. The versions it's for: `from` and up, and below `below`        |
+| `until`         | Optional. A time with a timezone, when the notice stops showing          |
+| `installs`      | Optional. Only these install kinds, such as `["homebrew", "npm-global"]` |
+| `upgrade`       | Optional. Adds the update command for the install                        |
 
-A notice hog would skip fails at import, so its pull request fails CI, and so does a stale `release/notices.generated.json`. `release/release.test.ts` checks the generated file with hog's own rules, and the release stops on a notice hog would skip. To remove a notice, delete it from `CLI_NOTICES`, or let `until` pass.
+`release/release.test.ts` checks the file with hog's own rules, so a notice hog would skip, or two notices with one `id`, fails CI. To remove a notice, delete it from the file and release, or let `until` pass.
 
 ### Commands
 

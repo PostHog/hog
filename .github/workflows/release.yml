@@ -1095,7 +1095,9 @@ jobs:
                       --paths /hog/latest/manifest.json /hog/install.sh /hog/install.ps1 \
                       --query 'Invalidation.Id' --output text
 
-            # Only the manifest: the install scripts and the formula follow stable releases.
+            # Only the manifest: the install scripts and the formula follow stable releases. The newest release
+            # of any kind also carries the newest notices, so hog/notices.json moves with the beta manifest.
+            # PostHog reads that file when it builds its image, to send the same notices in its API header.
             - name: Point beta at this release
               if: steps.latest.outputs.beta == 'true'
               env:
@@ -1104,10 +1106,14 @@ jobs:
                   AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
               run: |
                   set -euo pipefail
-                  aws s3 cp dist/release/out/assets/manifest.json "s3://$BUCKET/hog/beta/manifest.json" \
+                  manifest=dist/release/out/assets/manifest.json
+                  aws s3 cp "$manifest" "s3://$BUCKET/hog/beta/manifest.json" \
                       --cache-control "public, max-age=60" --content-type application/json --only-show-errors
+                  jq '{notices: (.notices // [])}' "$manifest" \
+                      | aws s3 cp - "s3://$BUCKET/hog/notices.json" \
+                          --cache-control "public, max-age=60" --content-type application/json --only-show-errors
                   aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" \
-                      --paths /hog/beta/manifest.json --query 'Invalidation.Id' --output text
+                      --paths /hog/beta/manifest.json /hog/notices.json --query 'Invalidation.Id' --output text
 
             - name: Get the hog releaser token for the Homebrew tap
               id: tap-token
