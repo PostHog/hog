@@ -1,0 +1,122 @@
+version: 2
+updates:
+    - package-ecosystem: bun
+      directory: /
+      # Daily, so a new @posthog/sdk reaches hog the day it publishes. The other packages still wait for
+      # the cooldown below, so the extra runs only refresh the same grouped PR.
+      schedule:
+          interval: daily
+          time: '09:00'
+          timezone: UTC
+      # A registry can pull a malicious release within days of publishing it.
+      cooldown:
+          default-days: 7
+          # PostHog publishes @posthog/sdk, and hog takes its generated API commands from it.
+          exclude:
+              - '@posthog/sdk'
+      commit-message:
+          prefix: chore(deps)
+      labels:
+          - dependencies
+      groups:
+          # Its own group, listed first, so an SDK update never waits behind the other packages.
+          posthog-sdk:
+              patterns: ['@posthog/sdk']
+          npm-non-major:
+              update-types: [minor, patch]
+
+    - package-ecosystem: cargo
+      directory: /worker
+      schedule:
+          interval: weekly
+          day: monday
+          time: '09:00'
+          timezone: UTC
+      cooldown:
+          default-days: 7
+      commit-message:
+          prefix: chore(deps)
+      labels:
+          - dependencies
+      groups:
+          cargo-non-major:
+              update-types: [minor, patch]
+      ignore:
+          # These crates are pinned with `=` because they decide the bytes hog uploads, and
+          # test/parity/worker-pins.test.ts holds them to posthog-cli's versions. Raising one needs
+          # team-error-tracking's and team-growth's agreement first.
+          - dependency-name: libz-sys
+          - dependency-name: magic_string
+          - dependency-name: posthog-symbol-data
+          - dependency-name: proguard
+          - dependency-name: serde
+          - dependency-name: serde_json
+          - dependency-name: sha2
+          - dependency-name: sourcemap
+          - dependency-name: symbolic
+          - dependency-name: urlencoding
+          - dependency-name: zstd
+          - dependency-name: uuid
+          - dependency-name: zip
+
+    - package-ecosystem: rust-toolchain
+      directory: /worker
+      schedule:
+          interval: weekly
+          day: monday
+          time: '09:00'
+          timezone: UTC
+      cooldown:
+          default-days: 7
+      commit-message:
+          prefix: chore(deps)
+      labels:
+          - dependencies
+
+    - package-ecosystem: docker
+      directory: /release
+      schedule:
+          interval: weekly
+          day: monday
+          time: '09:00'
+          timezone: UTC
+      cooldown:
+          default-days: 7
+      commit-message:
+          prefix: chore(deps)
+      labels:
+          - dependencies
+
+    - package-ecosystem: pip
+      directory: /release
+      schedule:
+          interval: weekly
+          day: monday
+          time: '09:00'
+          timezone: UTC
+      cooldown:
+          default-days: 7
+      commit-message:
+          prefix: chore(deps)
+      labels:
+          - dependencies
+      groups:
+          worker-cross-build-tools:
+              patterns: ['*']
+
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+          interval: weekly
+          day: monday
+          time: '09:00'
+          timezone: UTC
+      cooldown:
+          default-days: 7
+      commit-message:
+          prefix: chore(deps)
+      labels:
+          - dependencies
+      groups:
+          github-actions:
+              patterns: ['*']
