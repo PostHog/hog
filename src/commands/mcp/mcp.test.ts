@@ -3,7 +3,7 @@ import { parse } from 'jsonc-parser'
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import type { Env } from '@/core/runtime'
-import { runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
+import { hostPath, runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
 
 const URL = 'https://mcp.posthog.com/mcp'
 const WIZARD_URL = 'https://mcp.posthog.com/mcp?features=flags,insights'
@@ -81,7 +81,7 @@ describe('hog mcp add', () => {
             const result = await mcp(['--agent', agent], {}, { platform, files: { [path]: before } })
 
             expect(result.exitCode).toBe(EXIT_SUCCESS)
-            expect(result.json()).toEqual({ added: [{ agent, path, status: 'added' }] })
+            expect(result.json()).toEqual({ added: [{ agent, path: hostPath(path), status: 'added' }] })
             expect(json(result.files[path])).toMatchObject({ [key]: { other: OTHER, posthog: entry } })
             for (const comment of before.match(/\/\/.*$/gm) ?? []) {
                 expect(result.files[path]).toContain(comment)
@@ -98,7 +98,7 @@ describe('hog mcp add', () => {
         const result = await mcp(['--agent', 'codex'], env, { files: { [path]: before } })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.json()).toEqual({ added: [{ agent: 'codex', path, status: 'added' }] })
+        expect(result.json()).toEqual({ added: [{ agent: 'codex', path: hostPath(path), status: 'added' }] })
         expect(result.files[path]).toBe(`${before}\n[mcp_servers.posthog]\nurl = "${URL}"\nstartup_timeout_sec = 30\n`)
     })
 
@@ -202,7 +202,7 @@ describe('hog mcp add', () => {
         const result = await mcp(argv, {}, { files })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.json()).toMatchObject({ added: [{ path, status }] })
+        expect(result.json()).toMatchObject({ added: [{ path: hostPath(path), status }] })
         expect(result.files[path]?.match(/https:\/\/[^"]+/g)).toEqual([url])
     })
 
@@ -303,7 +303,7 @@ describe('hog mcp add', () => {
             expect(result.exitCode).toBe(EXIT_FAILURE)
             expect(result.error()).toMatchObject({
                 code: 'mcp_foreign_server',
-                message: expect.stringContaining(path),
+                message: expect.stringContaining(hostPath(path)),
                 hint: expect.stringContaining('--force'),
             })
             if (url !== null) {
@@ -372,7 +372,7 @@ describe('hog mcp add', () => {
         const result = await mcp(['--agent', 'codex', '--force'], {}, { files: { [path]: before } })
 
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.json()).toEqual({ added: [{ agent: 'codex', path, status: 'replaced' }] })
+        expect(result.json()).toEqual({ added: [{ agent: 'codex', path: hostPath(path), status: 'replaced' }] })
         expect(result.files[path]).toBe(after)
     })
 
@@ -488,7 +488,7 @@ describe('hog mcp add', () => {
         expect(result.stdout).toBe(
             [
                 '✓ Added the PostHog MCP server to Claude Code',
-                '  Saved in /work/.mcp.json',
+                `  Saved in ${hostPath('/work/.mcp.json')}`,
                 '',
                 'Claude Code asks you to approve the server in this repository. Then run `claude mcp login posthog` to log in to PostHog.',
                 '',

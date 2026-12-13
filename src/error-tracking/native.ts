@@ -1,8 +1,8 @@
-import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import type { Context } from '@/core/context'
-import { canonical, isInside } from '@/core/paths'
+import { canonical, isInside, realPath } from '@/core/paths'
 
 import { isDsymBundle, isIgnored, type Artifact, type Root } from './discover'
 import { sameWindowsLocation } from './location'
@@ -53,7 +53,7 @@ function insideSourceRoot(root: string): (path: string) => boolean {
     const realRoot = canonical(root)
     return (path) => {
         try {
-            return isInside(realRoot, realpathSync(path))
+            return isInside(realRoot, realPath(path))
         } catch {
             return false
         }
