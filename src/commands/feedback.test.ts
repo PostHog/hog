@@ -204,6 +204,7 @@ describe('hog feedback', () => {
             1,
         ],
         ['drops the event', (_url: string, body: unknown) => telemetryReply(body, 'drop'), REFUSED, 1],
+        ['is over quota', () => ({ status: 402, body: {} }), REFUSED, 1],
         [
             'asks for the event again after a resend',
             (_url: string, body: unknown) => telemetryReply(body, 'retry'),
