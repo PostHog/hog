@@ -1,6 +1,6 @@
 # hog
 
-`hog` is the PostHog command line. Read [README.md](README.md) for what it does and how to run it.
+`hog` is the PostHog command line. Read [README.md](README.md) for what it does and how to run it, and [CONTRIBUTING.md](CONTRIBUTING.md) for how each part works and how hog is built and released.
 
 Load the skill for your task before you start. Each one lives in `.agents/skills/` (`.claude/skills/` links there):
 
@@ -39,7 +39,7 @@ From `worker/`: `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- 
 | `src/updates/`        | `hog upgrade` and the update check: the release manifest, how hog was installed, version rules, the daily cache and the setup gate                                                      |
 | `src/brand/`          | PostHog's colors for people at a terminal: the strip and spinner frames (`draw.ts`), the logomark (`logo.ts`, cells in `logo-art.ts`), and asking the terminal for its background       |
 | `worker/`             | hog-worker, the Rust program that reads, rewrites and writes build output for `hog error-tracking`. The comment at the top of `src/main.rs` describes every request                     |
-| `release/`            | The release scripts the `Release` workflow runs (compile, build-worker, package), `install.sh`, `install.ps1` and the npm launcher. README.md, "Releases", has the flow                 |
+| `release/`            | The release scripts the `Release` workflow runs (compile, build-worker, package), `install.sh`, `install.ps1` and the npm launcher. CONTRIBUTING.md, "Releases", has the flow                 |
 | `test/parity/`        | Goldens recorded from posthog-cli and the tests that hold hog to them. Read its README before changing anything that reaches an upload                                                  |
 | `evals/`              | Agent evals that run `hog setup` and `hog skills` in StuntHog against a fake PostHog. Read its README to run them after changing setup output or skills                                 |
 | `src/cli.ts`          | Turns the command tree into a commander program, runs it, and maps errors to exit codes                                                                                                 |
@@ -123,7 +123,7 @@ export default defineCommand({
 ## Pull requests
 
 - Commit messages and PR titles are [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <description>`, with `feat`, `fix` or `chore`, lowercase, no period, under 72 characters, such as `fix(error-tracking): keep the release name on re-upload`.
-- A user-visible change carries a named sampo changeset. `/developing-hog` and the README's "Releases" section have the rules. Only the release workflows push to `chore/release`, push `v*` tags or publish.
+- A user-visible change carries a named sampo changeset. `/developing-hog` and the "Releases" section of CONTRIBUTING.md have the rules. Only the release workflows push to `chore/release`, push `v*` tags or publish.
 - Fill `.github/pull_request_template.md`. A change to what hog prints, asks or exits with shows the terminal for each changed case.
 - main takes squash merges of signed commits, after one approval and the required checks. Never bypass a hook with `--no-verify`.
 - Agents open PRs as drafts, and never approve or merge one without the person directing the work asking for it.

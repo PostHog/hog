@@ -3,14 +3,14 @@ name: Release pull request
 # Keeps one pull request from chore/release open while changesets wait on main. Each push to main resets
 # the branch to main, runs `sampo release` on it and commits the bump as the hog releaser App, so the pull
 # request always holds the next version and its changelog. Merging it is the release: the Release workflow
-# publishes the version once someone approves it in hog-release. See README.md, "Releases".
+# publishes the version once someone approves it in hog-release. See CONTRIBUTING.md, "Releases".
 #
 # The check job runs on that pull request and fails unless the App made every commit and only the release
 # files changed. With the code owner review on main's ruleset, that makes the bump the only way to change the
 # version, and team-growth the ones who merge it.
 #
-# The update job runs in the hog-release-pr environment, which holds the App key. README.md, "Setting up
-# releases", lists what has to exist first.
+# The update job runs in the hog-release-pr environment, which holds the App key. CONTRIBUTING.md, "Setting
+# up releases", lists what has to exist first.
 on:
     push:
         branches: [main]
