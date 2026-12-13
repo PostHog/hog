@@ -124,6 +124,13 @@ describe('the Wizard', () => {
         ],
         ['hog wizard takes a command alias', ['wizard', 'upload-sourcemaps'], {}, ['upload-sourcemaps'], false],
         ['--no-telemetry turns the Wizard analytics off', ['setup', '--no-telemetry'], {}, [], true],
+        [
+            '--no-telemetry after the Wizard command turns analytics off too',
+            ['wizard', 'error-tracking', '--no-telemetry'],
+            {},
+            ['error-tracking', '--no-telemetry'],
+            true,
+        ],
         ['DO_NOT_TRACK turns the Wizard analytics off', ['wizard'], { DO_NOT_TRACK: '1' }, [], true],
     ])('%s', async (_case, argv, env, args, noTelemetry) => {
         const result = await wizard(argv, { env })
@@ -250,14 +257,29 @@ describe('the Wizard', () => {
         expect(Object.keys(result.files).filter((path) => !path.startsWith('/home/test/.posthog/hog-'))).toEqual([])
     })
 
-    test('a downloaded Wizard runs again without a download, and runs offline', async () => {
+    test('a downloaded Wizard runs again without a download, offline, and when a new archive is out of reach', async () => {
         const first = await wizard(['wizard'])
+        const unreachable = { ...release('3.5.0'), manifest: { ...release('3.5.0').manifest, archive: 'gone.zip' } }
+
         const again = await wizard(['wizard'], { files: first.files })
         const offline = await wizard(['wizard'], { files: first.files, latest: null })
+        const newer = await wizard(['wizard'], { files: first.files, latest: unreachable })
 
         expect(releaseRequests(again)).toEqual([MANIFEST_URL])
-        expect(offline.exitCode).toBe(EXIT_SUCCESS)
-        expect(offline.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
+        for (const result of [offline, newer]) {
+            expect(result.exitCode).toBe(EXIT_SUCCESS)
+            expect(result.calls.map((call) => call.path)).toEqual([`${WIZARDS}/3.4.1/wizard.js`])
+        }
+    })
+
+    test('a release mirror without HTTPS is refused before any download', async () => {
+        const result = await wizard(['wizard'], {
+            env: { HOG_WIZARD_RELEASES_URL: 'http://mirror.example.com/wizard' },
+        })
+
+        expect(result.stderr).toContain('hog downloads the Wizard only over HTTPS')
+        expect(result.requests.filter((request) => request.url.includes('mirror.example.com'))).toEqual([])
+        expect(result.calls).toEqual([])
     })
 
     test('offline with no Wizard downloaded before', async () => {

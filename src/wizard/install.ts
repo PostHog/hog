@@ -80,8 +80,10 @@ async function newestInstalled(runtime: Runtime, home: string): Promise<Installe
 async function download(runtime: Runtime, manifest: WizardManifest): Promise<Uint8Array> {
     const url = archiveUrl(runtime, manifest)
     let response: Response
+    let archive: Uint8Array
     try {
         response = await runtime.fetch(url, { timeoutMs: ARCHIVE_TIMEOUT_MS, skipRateLimit: true })
+        archive = await readAtMost(response, manifest.size)
     } catch {
         throw new HogError(
             'wizard_unreachable',
@@ -93,7 +95,6 @@ async function download(runtime: Runtime, manifest: WizardManifest): Promise<Uin
         throw new HogError('wizard_unreachable', `${url} answered with HTTP ${response.status}.`, RETRY_HINT)
     }
 
-    const archive = await readAtMost(response, manifest.size)
     if (archive.byteLength !== manifest.size || sha256(archive) !== manifest.sha256) {
         throw new HogError(
             'wizard_archive_mismatch',
@@ -176,7 +177,17 @@ export async function installWizard(
         await runtime.replaceFile(join(folder, MANIFEST_FILE), JSON.stringify(latest))
     } catch (error) {
         spinner?.error(`Couldn't download the Wizard ${latest.version}`)
-        throw error
+        // A Wizard that downloaded before still runs when only the new archive is out of reach. An archive
+        // that doesn't match its release still fails, so a changed download is never hidden.
+        const newest =
+            error instanceof HogError && error.code === 'wizard_unreachable'
+                ? await newestInstalled(runtime, home)
+                : undefined
+        if (newest === undefined) {
+            throw error
+        }
+        assertLayout(newest.manifest)
+        return newest
     }
     spinner?.stop(`Downloaded the Wizard ${latest.version}`)
 

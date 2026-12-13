@@ -711,7 +711,9 @@ export async function run(given: readonly string[], baseRuntime: Runtime): Promi
     // Ends hog's options before a person's Wizard options, so flags such as --debug after the Wizard
     // command reach only the Wizard.
     const argv = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expandShortcut(given)) : given
-    const { debug, noFail, noTelemetry, tokens } = preParse(argv)
+    const { debug, noFail, tokens } = preParse(argv)
+    // A telemetry opt-out counts wherever it is, also among a person's Wizard options.
+    const { noTelemetry } = preParse(given)
     const state: RunState = { exitCode: EXIT_SUCCESS }
     const optOuts = await configOptOuts(runtime)
     const telemetry = new Telemetry(
