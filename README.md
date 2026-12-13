@@ -52,7 +52,7 @@ hog follows stable releases. `hog upgrade --channel beta` follows prereleases to
 - Going back to stable never installs an older version. hog stays on the prerelease until a newer stable release is out, or until you run `hog upgrade --version <version>`.
 - Homebrew gets only stable releases, so a Homebrew copy follows stable whatever the channel is.
 - On beta, npm, pnpm and bun install the exact version the beta manifest names, because npm's `beta` tag stays on the last prerelease when a newer stable release comes out.
-  `hog upgrade` refuses to run with `--skip-ssl-verification` or `HOG_SKIP_SSL_VERIFICATION`, because the manifest is the only check on what it installs.
+  `hog upgrade` refuses to run with `--skip-ssl-verification`, `HOG_SKIP_SSL_VERIFICATION`, or `NODE_TLS_REJECT_UNAUTHORIZED` set to `0`, because the manifest is the only check on what it installs.
   It downloads only over HTTPS, from `releases.posthog.com/hog/` (or the folder `HOG_RELEASES_URL` names) and PostHog's GitHub releases, and checks the size and checksum of each file against the manifest.
   On Windows, the running `hog.exe` can't be replaced, so hog renames it to `hog.old.exe` and the next run deletes it.
 

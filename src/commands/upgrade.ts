@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { defineCommand } from '@/core/command'
 import { HogError } from '@/core/errors'
+import { tlsVerificationOff } from '@/core/globals'
 import { escapeControls, type Output } from '@/core/output'
 import type { Runtime } from '@/core/runtime'
 import { parseOrThrow, type ParseFailure } from '@/core/schema'
@@ -210,11 +211,12 @@ export default defineCommand({
 
     async run({ options, ctx }): Promise<UpgradeResult> {
         const { runtime } = ctx
-        if (ctx.globals.skipSslVerification) {
+        const tlsOff = tlsVerificationOff(runtime.env, ctx.globals)
+        if (tlsOff !== undefined) {
             throw new HogError(
                 'upgrade_needs_tls',
-                "hog upgrade doesn't run with TLS verification off, because it couldn't trust what it downloads.",
-                'Run it without --skip-ssl-verification and HOG_SKIP_SSL_VERIFICATION.'
+                `hog upgrade doesn't run because ${tlsOff}, so it couldn't trust what it downloads.`,
+                'Run it without --skip-ssl-verification, HOG_SKIP_SSL_VERIFICATION and NODE_TLS_REJECT_UNAUTHORIZED.'
             )
         }
         const method = await detectInstallMethod(runtime)
