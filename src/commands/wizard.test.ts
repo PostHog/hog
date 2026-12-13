@@ -228,7 +228,7 @@ describe('the Wizard', () => {
         const result = await wizard(['setup'], { columns: 120, rows: 20 })
 
         expect(result.stderr).toStartWith(
-            'Error: The Wizard needs a terminal at least 80 columns wide and 28 rows tall.\nMake the window bigger and run the command again. Or ask a coding agent, such as Claude Code (in the terminal, the desktop app or on the web), Codex, Cursor or Grok Build, to run `hog setup` in this folder.\n'
+            'Error: The Wizard needs a bigger terminal.\nMake the window bigger, at least 80×28 for the best experience, and run the command again.\n'
         )
         expect(releaseRequests(result)).toEqual([])
     })
