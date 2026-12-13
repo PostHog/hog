@@ -50,7 +50,7 @@ After changing what `hog setup` prints or which skills it offers, run the agent 
 
 ## Ship a change
 
-Every user-visible change needs a sampo changeset. The "Releases" section of `README.md` has the whole flow.
+Every user-visible change needs a sampo changeset. The "Releases" section of `CONTRIBUTING.md` has the whole flow.
 
 ```sh
 sampo add --package npm/hog --bump patch --message "Describe the change for users"

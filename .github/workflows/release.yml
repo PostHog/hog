@@ -4,7 +4,7 @@ name: Release
 # pull request open while changesets wait on main, and team-growth reviews and merges it. The merge starts
 # this workflow: it checks the merged commit, asks for approval in Slack and in the hog-release environment,
 # then builds, signs and publishes the version in the hog-publish environment, which has no reviewers and
-# admits only main. See README.md, "Releases".
+# admits only main. See CONTRIBUTING.md, "Releases".
 #
 # A push that isn't a release merge ends after the first job. A rejected or failed run is finished by
 # re-running its failed jobs. A re-run keeps the workflow its run started with, so a release whose run
@@ -174,7 +174,7 @@ jobs:
                   # The newest release tag before this commit, rather than the tag of the version it bumps
                   # from: that version may have been abandoned without a tag.
                   if ! last_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$RELEASE_COMMIT^1" 2>/dev/null); then
-                      echo "::error::No v* release tag comes before $RELEASE_COMMIT, so the approver check has no first commit. README.md, \"Setting up releases\", says which commit to tag."
+                      echo "::error::No v* release tag comes before $RELEASE_COMMIT, so the approver check has no first commit. CONTRIBUTING.md, \"Setting up releases\", says which commit to tag."
                       exit 1
                   fi
 
