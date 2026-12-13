@@ -134,6 +134,21 @@ describe('update notice', () => {
         expect(result.error()).toMatchObject({ code: 'hog_outdated' })
     })
 
+    test.each(['setup', 'wizard', 'install', 'init'])(
+        'hog %s stops a person on an old hog before it downloads the Wizard',
+        async (name) => {
+            const result = await runHog([name], {
+                ...PERSON,
+                respond: release(manifest('1.1.0-alpha.6', '2025-12-21T00:00:00Z')),
+            })
+
+            expect(result.stderr).toStartWith(
+                'Error: Setup needs the latest hog, 1.1.0-alpha.6, and this is 1.1.0-alpha.5.\n'
+            )
+            expect(result.requests.map((request) => new URL(request.url).host)).not.toContain('github.com')
+        }
+    )
+
     test('auth status without a home folder still reports the release, from one manifest request', async () => {
         const result = await runHog(['auth', 'status'], {
             env: { ...AGENT, HOG_PERSONAL_API_KEY: 'phx_test', HOG_PROJECT_ID: '42' },

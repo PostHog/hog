@@ -106,6 +106,8 @@ async function setupWithWizard(
             EXIT_USAGE
         )
     }
+    const { requireLatestForSetup } = await import('@/updates/check')
+    await requireLatestForSetup(ctx.runtime, 'setup', ctx.globals.skipSslVerification === true)
     const { runWizard } = await import('@/wizard/run')
     return runWizard(ctx, products[0], words)
 }
