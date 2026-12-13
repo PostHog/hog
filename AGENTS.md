@@ -34,7 +34,7 @@ From `worker/`: `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- 
 | `src/ci/`             | CI setup. `providers/registry.ts` lists the providers whose OIDC tokens hog exchanges, and each provider has its own folder                                                             |
 | `src/error-tracking/` | Symbol upload: discovery, releases, git, the upload protocol, `worker.ts`, which starts hog-worker and sends its requests, and `run.ts`, the inject and upload steps the commands share |
 | `src/setup/`          | `hog setup`: the steps, the state file each folder keeps in `~/.posthog/setup/`, the AGENTS.md note and the product table                                                               |
-| `src/wizard/` | `hog wizard` and `hog setup` for a person: the Wizard's release manifest, the download into `~/.posthog/wizard/`, and running it |
+| `src/wizard/` | `hog setup` for a person: the Wizard's release manifest, the download into `~/.posthog/wizard/`, and running it |
 | `src/endpoints/`      | The endpoint YAML files, how they compare with PostHog, and the push and pull plans                                                                                                     |
 | `src/updates/`        | `hog upgrade` and the update check: the release manifest, how hog was installed, version rules, the daily cache and the setup gate                                                      |
 | `src/brand/`          | PostHog's colors for people at a terminal: the strip and spinner frames (`draw.ts`), the logomark (`logo.ts`, cells in `logo-art.ts`), and asking the terminal for its background       |

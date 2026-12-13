@@ -172,18 +172,30 @@ describe('the Wizard', () => {
         expect(result.calls).toEqual([])
     })
 
-    test.each<[string, FakeRuntimeOptions]>([
-        ['an agent', { env: AGENT }],
-        ['a script', { stdoutIsTTY: false }],
-    ])('%s that runs hog wizard is sent to hog setup', async (_case, options) => {
-        const result = await wizard(['wizard'], options)
+    test.each(['setup', 'wizard', 'install', 'init'])(
+        'hog %s starts the Wizard for a person and the steps for an agent or a script',
+        async (name) => {
+            const person = await wizard([name])
+            const agent = await wizard([name], { env: AGENT })
+            const script = await wizard([name], { stdoutIsTTY: false })
 
-        expect(result.error()).toMatchObject({
-            code: 'wizard_needs_person',
-            hint: 'Run `hog setup` to set up PostHog step by step.',
-        })
+            expect(person.calls.map((call) => call.args)).toEqual([[]])
+            for (const result of [agent, script]) {
+                expect(result.calls).toEqual([])
+                expect(result.json()).toMatchObject({ step: 'purpose', status: 'in_progress' })
+            }
+        }
+    )
+
+    test.each([
+        ['an unknown option', ['setup', '--install-dir', 'app'], "Unknown option '--install-dir'."],
+        ['a Wizard command', ['wizard', 'error-tracking'], 'There is no `hog setup error-tracking`.'],
+    ])('an agent that passes %s gets a usage error, not the Wizard', async (_case, argv, message) => {
+        const result = await wizard(argv, { env: AGENT })
+
+        expect(result.error().message).toBe(message)
         expect(result.exitCode).toBe(EXIT_USAGE)
-        expect(result.requests).toEqual([])
+        expect(result.calls).toEqual([])
     })
 
     test('a terminal too small for the Wizard downloads nothing', async () => {

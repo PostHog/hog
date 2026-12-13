@@ -29,7 +29,7 @@ The diagrams show who talks to whom in each step. The numbers match the files in
 
 ## You at a terminal
 
-A person who runs `hog setup` gets the Wizard, PostHog's setup agent, instead of these steps. `hog wizard` starts it too, and passes a Wizard command and its options on, as in `hog wizard error-tracking --install-dir app`. The code is in `src/wizard/`.
+A person who runs `hog setup` gets the Wizard, PostHog's setup agent, instead of these steps. `hog wizard`, `hog install` and `hog init` are shortcuts for `hog setup`, so they route the same way. A person can pass a Wizard command and its options, as in `hog wizard error-tracking --install-dir app`: after the first word, hog reads no options of its own, so `--help` goes to the Wizard. An agent's options stay hog's. The code is in `src/wizard/`.
 
 - `--products` with one product starts that product's Wizard command, and product analytics starts the Wizard without one. Two products, `--reason`, `--reviewed`, `--region` and `hog setup status` are for coding agents, and exit with 2.
 - hog reads `posthog-wizard.json` from the Wizard's latest GitHub release. It downloads the archive the manifest names only when the version is new, checks its size and SHA-256 against the manifest, and unpacks it into `~/.posthog/wizard/<version>/`. It keeps the two newest versions. Offline, the newest one it has runs.

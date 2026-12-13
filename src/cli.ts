@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { COMMANDS } from '@/commands'
 import feedback from '@/commands/feedback'
 import { SHORTCUTS } from '@/commands/shortcuts'
-import { resolveMode, type Mode, type OutputFormat } from '@/core/agent'
+import { personAtTerminal, resolveMode, type Mode, type OutputFormat } from '@/core/agent'
 import { inCIWithoutAPerson } from '@/core/approval'
 import {
     argumentSyntax,
@@ -383,12 +383,16 @@ function createProgram(runtime: Runtime, mode: Mode, state: RunState, telemetry:
     return program
 }
 
-const PRE_PARSE_OPTIONS: ParseArgsOptionsConfig = Object.fromEntries(
-    Object.entries(GLOBAL_OPTIONS).map(([name, spec]) => [
-        kebabCase(name),
-        'short' in spec ? { type: spec.type, short: spec.short } : { type: spec.type },
-    ])
-)
+function parseArgsOptions(specs: Record<string, OptionSpec>): ParseArgsOptionsConfig {
+    return Object.fromEntries(
+        Object.entries(specs).map(([name, spec]) => [
+            kebabCase(name),
+            spec.short === undefined ? { type: spec.type } : { type: spec.type, short: spec.short },
+        ])
+    )
+}
+
+const PRE_PARSE_OPTIONS = parseArgsOptions(GLOBAL_OPTIONS)
 
 type Token = ReturnType<typeof parseArgs>['tokens'] extends (infer T)[] | undefined ? T : never
 
@@ -436,15 +440,23 @@ function expandShortcut(argv: readonly string[]): string[] {
     return [...argv.slice(0, index), ...shortcut.use.split(' '), ...argv.slice(index + 1)]
 }
 
-// A command that passes unknown options hands its operands to another program, such as the Wizard.
-// `--` before the first operand stops hog from reading the program's options as its own, such as
-// `--help` or `--debug`. Options before that operand are still hog's.
+// A command that passes unknown options hands a person's operands to another program, such as the
+// Wizard. `--` before the first operand stops hog from reading that program's options as its own, such
+// as `--help`. Options before that operand are still hog's. An agent's options stay hog's everywhere,
+// so `hog setup status -o json` works for it.
 function endOptionsAtOperands(argv: readonly string[]): string[] {
-    const { tokens } = preParse(argv)
-    const route = resolveRoute(tokens)
+    const route = resolveRoute(preParse(argv).tokens)
     if (route.node?.kind !== 'command' || !route.node.passesUnknownOptions) {
         return [...argv]
     }
+    // The command's own options too, so the value of `--products error-tracking` isn't the first operand.
+    const { tokens } = parseArgs({
+        args: [...argv],
+        options: { ...PRE_PARSE_OPTIONS, ...parseArgsOptions(route.node.options ?? {}) },
+        strict: false,
+        allowPositionals: true,
+        tokens: true,
+    })
     const operand = tokens.filter((token) => token.kind !== 'option')[route.names.length]
     if (operand?.kind !== 'positional') {
         return [...argv]
@@ -685,14 +697,13 @@ function captureFailure(telemetry: Telemetry, command: string | undefined, error
     })
 }
 
-export async function run(given: readonly string[], baseRuntime: Runtime): Promise<number> {
-    if (given[0] === COMPLETE_ARG) {
+export async function run(argv: readonly string[], baseRuntime: Runtime): Promise<number> {
+    if (argv[0] === COMPLETE_ARG) {
         // The word under the cursor stays as typed, so `whoami<Tab>` isn't expanded to `auth status`.
-        const words = [...expandShortcut(given.slice(1, -1)), ...given.slice(-1)]
+        const words = [...expandShortcut(argv.slice(1, -1)), ...argv.slice(-1)]
         baseRuntime.writeStdout(formatCompletions(complete(COMMANDS, SHORTCUTS, words)))
         return EXIT_SUCCESS
     }
-    const argv = endOptionsAtOperands(given)
     const notices = new Notices(baseRuntime)
     const runtime: Runtime = { ...baseRuntime, fetch: notices.watch(baseRuntime.fetch) }
     const { format, debug, noFail, noTelemetry, tokens } = preParse(argv)
@@ -740,9 +751,10 @@ export async function run(given: readonly string[], baseRuntime: Runtime): Promi
         return EXIT_SUCCESS
     }
     const isHelp = commandIndex !== undefined && argv[commandIndex] === 'help'
-    const args = expandShortcut(
+    const expanded = expandShortcut(
         isHelp ? [...argv.slice(0, commandIndex), ...argv.slice(commandIndex + 1), '--help'] : argv
     )
+    const args = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expanded) : expanded
     // Help and --version answer at once, so they don't wait for a request to finish.
     const answersAtOnce =
         isHelp || tokens.some((token) => token.kind === 'option' && ['help', 'h', 'version', 'V'].includes(token.name))

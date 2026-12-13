@@ -16,11 +16,9 @@ import schema from './schema'
 import setup from './setup'
 import skills from './skills'
 import upgrade from './upgrade'
-import wizard from './wizard'
 
 export const COMMANDS: CommandTree = {
     setup,
-    wizard,
     auth,
     ci,
     query,

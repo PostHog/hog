@@ -129,8 +129,7 @@ The commands `posthog-cli` keeps under `exp` (`query`, `endpoints`, `logs`, `tas
 
 | Command                                   | Status                                                                                                                                      |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hog setup`, `hog setup status`           | Takes this folder from nothing to PostHog installed and events arriving, one step at a time. See [Setup](#setup).                           |
-| `hog wizard [command]`                    | Starts the Wizard, PostHog's setup agent, for a person at a terminal. `hog setup` starts it too. See [Setup](#setup).                         |
+| `hog setup`, `hog setup status`           | Takes this folder from nothing to PostHog installed and events arriving: the Wizard for a person, one step at a time for an agent. `hog wizard`, `hog install` and `hog init` are the same command. See [Setup](#setup). |
 | `hog auth login`                          | Logs in through the browser to one project, and names it in `posthog.json`. Agents finish with `hog auth login --wait`.                     |
 | `hog auth add <scope...>`                 | Adds scopes to your login, approved in the browser. Agents finish with `hog auth add --wait`.                                               |
 | `hog auth status`, `hog whoami`           | Shows whether hog is logged in, whose key it is, which login it picked and why. Exits with code 1 without a working key.                    |
@@ -188,7 +187,7 @@ A person at a terminal with color also sees PostHog's colors:
 
 - `hog --version` starts with the logo's four colors. Scripts and pipes still get the version alone.
 - The spinners use them too: the colors rotate while hog waits for an approval, and a tiny bar chart moves while a query runs.
-- `hog` alone and the end of `hog setup` draw the logomark, 5 lines tall. It needs a terminal with millions of colors (`COLORTERM=truecolor`), and hog asks the terminal whether its background is dark or light (OSC 11, or `COLORFGBG` when it's set). A light terminal gets the full-color logomark, a dark one a cream version. A terminal that doesn't answer gets no logo.
+- `hog` alone draws the logomark, 5 lines tall. It needs a terminal with millions of colors (`COLORTERM=truecolor`), and hog asks the terminal whether its background is dark or light (OSC 11, or `COLORFGBG` when it's set). A light terminal gets the full-color logomark, a dark one a cream version. A terminal that doesn't answer gets no logo.
 - `NO_COLOR` turns all of it off.
 
 A terminal that shows what its programs are doing, such as [Rex](https://www.superlogical.com/rex/docs/build/program-status), sees `hog <command>` wait for an answer, wait for a browser approval, and end done or failed. hog reports it with OSC 7501, only while it asks a person something, so agents, pipes and quick commands report nothing. A command that is cancelled, declined at a confirm, or left waiting on a person or a `--wait` leaves no record.
@@ -224,7 +223,7 @@ The exit code says what happened, so a script or an agent can branch without rea
 `hog setup` does the current step, keeps going through every step that needs nobody, and stops at the first one that needs the person or the agent.
 `hog setup status` shows where the setup of this folder is, and changes nothing.
 The setup is built for a coding agent: it works out what the project uses PostHog for, and runs `hog setup` itself after each step.
-A person at a terminal gets the Wizard, PostHog's setup agent, instead. `hog wizard` starts it too, and passes a Wizard command and its options on, as in `hog wizard error-tracking`. hog downloads the latest Wizard from its GitHub releases, checks it against the release's SHA-256, and keeps it in `~/.posthog/wizard/`, so it runs offline too. [src/setup/README.md](src/setup/README.md#you-at-a-terminal) has the details.
+A person at a terminal gets the Wizard, PostHog's setup agent, instead. `hog wizard`, `hog install` and `hog init` are other names for `hog setup`, so each one does the same. A person can pass a Wizard command and its options, as in `hog wizard error-tracking`. Agents and scripts get the steps as JSON, also with `-o text`. hog downloads the latest Wizard from its GitHub releases, checks it against the release's SHA-256, and keeps it in `~/.posthog/wizard/`, so it runs offline too. [src/setup/README.md](src/setup/README.md#you-at-a-terminal) has the details.
 Agents get JSON: `{ step, status, code, next: { kind, command, read, instructions }, done, context }`, where `next.kind` is `run`, `read`, `wait` or `done`. The outcome comes before `context`, so an agent that sees only the start of the output still knows where setup stands. `context.skills` lists skill names only, as `hog skills list` does, and `hog skills search` describes them.
 [src/setup/README.md](src/setup/README.md) draws the steps for a person with an agent.
 Setup runs only on the latest hog: it stops with `hog_outdated` and the update command when a newer release exists. See [Updates](#updates).

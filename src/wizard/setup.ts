@@ -1,10 +1,11 @@
 import { longFlag } from '@/core/command'
 import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
+import { escapeControls } from '@/core/output'
 import { productLabel, type ProductId } from '@/setup/products'
 
 import { findWizardCommand } from './manifest'
-import { runWizard, type WizardRun } from './run'
+import { AGENT_HINT, runWizard, type WizardRun } from './run'
 
 export interface WizardSetup extends WizardRun {
     // The Wizard command the run started, or undefined for the Wizard's own pick.
@@ -26,13 +27,21 @@ function wizardCommandFor(product: ProductId | undefined): string | undefined {
     return product === 'product-analytics' ? undefined : product
 }
 
-// `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run.
+// The Wizard command in a command line, or undefined when it starts with an option, such as
+// `--install-dir app`, and the Wizard picks what to set up.
+function commandWord(args: readonly string[]): string | undefined {
+    const [first] = args
+    return first === undefined || first.startsWith('-') ? undefined : first
+}
+
+// `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run. `words` are the
+// Wizard's command and its options, as in `hog setup error-tracking --install-dir app`.
 export async function setupWithWizard(
     ctx: Context,
-    action: 'status' | undefined,
+    words: readonly string[],
     options: PersonSetupOptions
 ): Promise<WizardSetup> {
-    if (action === 'status') {
+    if (words[0] === 'status') {
         throw new HogError(
             'setup_status_for_agents',
             '`hog setup status` shows the step a coding agent is on.',
@@ -62,20 +71,26 @@ export async function setupWithWizard(
     }
 
     const [product] = products
-    const wizardCommand = wizardCommandFor(product)
-    const run = await runWizard(ctx, wizardCommand === undefined ? [] : [wizardCommand], (manifest) => {
-        if (
-            product !== undefined &&
-            wizardCommand !== undefined &&
-            findWizardCommand(manifest, wizardCommand) === undefined
-        ) {
-            throw new HogError(
-                'wizard_has_no_product',
-                `The Wizard can't set up ${productLabel(product)} yet.`,
-                `Ask your coding agent to run \`hog setup --products ${product}\`.`,
-                EXIT_USAGE
-            )
+    const productCommand = wizardCommandFor(product)
+    const args = productCommand === undefined ? [...words] : [productCommand, ...words]
+    const command = commandWord(args)
+    const run = await runWizard(ctx, args, (manifest) => {
+        if (command === undefined || findWizardCommand(manifest, command) !== undefined) {
+            return
         }
+        throw product === undefined
+            ? new HogError(
+                  'unknown_wizard_command',
+                  `The Wizard has no \`${escapeControls(command)}\` command.`,
+                  `Run \`hog setup\` to pick what to set up. ${AGENT_HINT}`,
+                  EXIT_USAGE
+              )
+            : new HogError(
+                  'wizard_has_no_product',
+                  `The Wizard can't set up ${productLabel(product)} yet.`,
+                  `Ask your coding agent to run \`hog setup --products ${product}\`.`,
+                  EXIT_USAGE
+              )
     })
-    return { ...run, wizardCommand }
+    return { ...run, wizardCommand: command }
 }

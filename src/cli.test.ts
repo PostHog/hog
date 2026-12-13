@@ -160,10 +160,9 @@ describe('hog', () => {
         })
         expect(
             manifest.commands.filter((command) => command.refusesCI === true).map((command) => command.name)
-        ).toEqual(['setup', 'wizard', 'auth migrate', 'ci setup'])
+        ).toEqual(['setup', 'auth migrate', 'ci setup'])
         expect(manifest.commands.map((command: { name: string }) => command.name)).toEqual([
             'setup',
-            'wizard',
             'auth login',
             'auth add',
             'auth logout',
