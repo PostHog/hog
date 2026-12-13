@@ -12,7 +12,7 @@ import type { Artifact } from '../src/updates/manifest'
 import { NoticeSchema } from '../src/updates/notices'
 import { archiveName, rustTarget, shippedBinaries, TARGETS } from '../src/updates/targets'
 import { buildManifest, platformPackageJson, sha256Sums, wrapperPackageJson } from './artifacts'
-import noticesFile from './notices.generated.json' with { type: 'json' }
+import noticesFile from './notices.json' with { type: 'json' }
 
 const launcher = createRequire(import.meta.url)('./npm/hog.cjs') as {
     targetId: (platform: string, arch: string, musl: boolean) => string | undefined
@@ -451,8 +451,13 @@ test.skipIf(!Bun.which('zip') || !Bun.which('unzip'))(
 )
 
 describe('release notices', () => {
-    test('every notice CLI_NOTICES generates reaches hogs as written', () => {
+    test('every notice in release/notices.json reaches hogs as written', () => {
         expect(z.array(NoticeSchema).parse(noticesFile.notices)).toEqual(noticesFile.notices)
+    })
+
+    test('every notice in release/notices.json has its own id', () => {
+        const ids = noticesFile.notices.map((notice: { id: string }) => notice.id)
+        expect(new Set(ids).size).toBe(ids.length)
     })
 })
 
