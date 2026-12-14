@@ -6,7 +6,7 @@
       "name": "hog",
       "dependencies": {
         "@clack/prompts": "1.9.0",
-        "@posthog/sdk": "^1.0.0",
+        "@posthog/sdk": "^1.0.1",
         "cli-table3": "0.6.5",
         "commander": "15.1.0",
         "diff": "9.0.0",
@@ -27,7 +27,7 @@
 
     "@colors/colors": ["@colors/colors@1.5.0", "", {}, "sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ=="],
 
-    "@posthog/sdk": ["@posthog/sdk@1.0.0", "", {}, "sha512-FmpIoS7o0OqmaHbAXuqjGwh9sLfg2AqMYe66Bm8qqviMeMBe4hvx3rH3KU4PkBCTw1+GkAjsccV3mGPIxtyMwA=="],
+    "@posthog/sdk": ["@posthog/sdk@1.0.1", "", {}, "sha512-3ceiQj6Cj0YxHLVtL+bMX8hIhhN3cbGTHyfJpxFQPpx0W4kBRc3uJplHXPz+ZGYJ/7DdwUbj2gD3EL1kSE1lXA=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
