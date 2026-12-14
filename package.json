@@ -2,7 +2,7 @@
     "name": "hog",
     "version": "1.3.1",
     "private": true,
-    "description": "hog, the PostHog command line. Successor to posthog-cli",
+    "description": "🦔 PostHog, from the command line. For you and your agent.",
     "bin": {
         "hog": "./src/index.ts"
     },

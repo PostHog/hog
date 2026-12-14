@@ -77,8 +77,7 @@ export function wrapperPackageJson(version: string): PackageJson {
     return {
         name: 'hog',
         version,
-        description:
-            'The PostHog command line: add PostHog to your app, query your data, call the PostHog API and upload source maps, for people and coding agents',
+        description: '🦔 PostHog, from the command line. For you and your agent.',
         ...NPM_COMMON,
         keywords: [
             'posthog',
