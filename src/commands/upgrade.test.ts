@@ -483,21 +483,40 @@ describe('hog upgrade', () => {
         expect(result.executables).toEqual({})
     })
 
-    const elsewhere = (baseUrl: string): Partial<Manifest> => ({ baseUrl })
+    test.each([
+        ['linux', 'linux-x64', 'hog-linux-x64.tar.gz', 'curl -fsSL https://releases.posthog.com/hog/install.sh | sh'],
+        ['win32', 'windows-x64', 'hog-windows-x64.zip', 'irm https://releases.posthog.com/hog/install.ps1 | iex'],
+    ] as const)('on %s, a broken download names the install command for it', async (platform, id, file, command) => {
+        const latest = manifest(NEWER.version, NEWER.publishedAt, {
+            artifacts: { [id]: { file, sha256: ARCHIVE_SHA, size: ARCHIVE.length } },
+        })
+
+        const result = await runHog(['upgrade'], {
+            env: AGENT,
+            build: RUNNING,
+            platform,
+            respond: (url) =>
+                url === LATEST
+                    ? { status: 200, body: latest }
+                    : url.endsWith(file)
+                      ? { status: 200, body: TAMPERED }
+                      : { status: 500, body: {} },
+        })
+
+        expect(result.error()).toMatchObject({
+            code: 'checksum_mismatch',
+            hint: `Run \`hog upgrade\` again. If it fails again, reinstall hog with \`${command}\`.`,
+        })
+    })
+
+    const onlyAt = (url: string): Partial<Manifest> => ({ baseUrl: url, mirrorUrl: url })
+    const archivesRequested = (result: Awaited<ReturnType<typeof runHog>>) =>
+        result.requests.map((request) => request.url).filter((url) => url.endsWith('.tar.gz'))
 
     test.each([
-        ['another host', elsewhere('https://releases.example.com/hog/v1.1.0-alpha.8/'), 'untrusted_release_url'],
-        ['a look-alike host', elsewhere('https://releases.posthog.com.example.com/hog/'), 'untrusted_release_url'],
-        [
-            'a path out of the release folder',
-            elsewhere('https://releases.posthog.com/hog/../x/'),
-            'untrusted_release_url',
-        ],
-        [
-            'another GitHub repository',
-            { mirrorUrl: 'https://github.com/example/posthog/releases/download/hog/v1.1.0-alpha.8/' },
-            'untrusted_release_url',
-        ],
+        ['another host', onlyAt('https://releases.example.com/hog/v1.1.0-alpha.8/'), 'untrusted_release_url'],
+        ['a look-alike host', onlyAt('https://releases.posthog.com.example.com/hog/'), 'untrusted_release_url'],
+        ['a path out of the release folder', onlyAt('https://releases.posthog.com/hog/../x/'), 'untrusted_release_url'],
         [
             'an archive larger than any build',
             { artifacts: { 'linux-x64': { file: 'hog-linux-x64.tar.gz', sha256: ARCHIVE_SHA, size: 2 ** 40 } } },
@@ -509,7 +528,46 @@ describe('hog upgrade', () => {
         const result = await runHog(['upgrade'], { env: AGENT, build: RUNNING, respond: release(latest) })
 
         expect(result.error()).toMatchObject({ code })
-        expect(result.requests.filter((request) => request.url.endsWith('.tar.gz'))).toEqual([])
+        expect(archivesRequested(result)).toEqual([])
+        expect(result.executables).toEqual({})
+    })
+
+    const UNTRUSTED = 'https://github.com/example/posthog/releases/download/hog/v1.1.0-alpha.8/'
+    const BASE = 'https://releases.posthog.com/hog/v1.1.0-alpha.8/'
+    const MIRROR = 'https://github.com/PostHog/hog/releases/download/v1.1.0-alpha.8/'
+
+    test.each([
+        ['an untrusted mirror', { baseUrl: BASE, mirrorUrl: UNTRUSTED }, BASE],
+        ['an untrusted base', { baseUrl: UNTRUSTED, mirrorUrl: MIRROR }, MIRROR],
+    ])('skips %s and upgrades from the other location', async (_name, urls, used) => {
+        const latest = manifest('1.1.0-alpha.8', '2025-12-30T00:00:00Z', urls)
+
+        const result = await runHog(['upgrade'], {
+            env: AGENT,
+            build: RUNNING,
+            respond: (url) =>
+                url === LATEST
+                    ? { status: 200, body: latest }
+                    : url.endsWith('.tar.gz')
+                      ? { status: 200, body: ARCHIVE }
+                      : { status: 500, body: {} },
+        })
+
+        expect(result.json()).toMatchObject({ action: 'upgraded' })
+        expect(archivesRequested(result)).toEqual([`${used}hog-linux-x64.tar.gz`])
+    })
+
+    test('never falls back to an untrusted mirror when the release location fails', async () => {
+        const latest = manifest('1.1.0-alpha.8', '2025-12-30T00:00:00Z', { mirrorUrl: UNTRUSTED })
+
+        const result = await runHog(['upgrade'], {
+            env: AGENT,
+            build: RUNNING,
+            respond: (url) => (url === LATEST ? { status: 200, body: latest } : { status: 500, body: {} }),
+        })
+
+        expect(result.error()).toMatchObject({ code: 'download_failed' })
+        expect(archivesRequested(result)).toEqual([`${BASE}hog-linux-x64.tar.gz`])
         expect(result.executables).toEqual({})
     })
 
@@ -534,7 +592,7 @@ describe('hog upgrade', () => {
             false,
         ],
     ])('HOG_RELEASES_URL: %s', async (_name, mirror, expected, replaced) => {
-        const latest = manifest('1.1.0-alpha.8', '2025-12-30T00:00:00Z', elsewhere(`${mirror}/v1.1.0-alpha.8/`))
+        const latest = manifest('1.1.0-alpha.8', '2025-12-30T00:00:00Z', onlyAt(`${mirror}/v1.1.0-alpha.8/`))
 
         const result = await runHog(['upgrade'], {
             env: { ...AGENT, HOG_RELEASES_URL: mirror },
@@ -605,7 +663,10 @@ describe('hog upgrade', () => {
     test('refuses a version pin for Homebrew, which installs only the latest', async () => {
         const result = await runHog(['upgrade', '--version', '1.1.0-alpha.2'], { ...BREW, env: AGENT })
 
-        expect(result.error()).toMatchObject({ code: 'version_pin_unsupported' })
+        expect(result.error()).toMatchObject({
+            code: 'version_pin_unsupported',
+            hint: 'Run `brew upgrade hog` for the latest version, or install hog 1.1.0-alpha.2 with `curl -fsSL https://releases.posthog.com/hog/install.sh | sh -s -- --version 1.1.0-alpha.2`.',
+        })
         expect(result.requests.filter((request) => request.url.includes('releases.posthog.com'))).toEqual([])
     })
 
