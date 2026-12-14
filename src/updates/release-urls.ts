@@ -8,6 +8,15 @@ export const GITHUB_REPOSITORY = 'PostHog/hog'
 // GitHub releases as the mirror, so `hog upgrade` keeps trusting that location for them.
 export const LEGACY_GITHUB_REPOSITORY = 'PostHog/posthog'
 
+// The command README.md gives to install hog. It names PostHog's bucket even under HOG_RELEASES_URL,
+// because a mirror holds releases and may not serve the install scripts.
+export function installCommand(platform: NodeJS.Platform, version?: string): string {
+    if (platform === 'win32') {
+        return `${version ? `$env:HOG_VERSION='${version}'; ` : ''}irm ${RELEASES_URL}/install.ps1 | iex`
+    }
+    return `curl -fsSL ${RELEASES_URL}/install.sh | sh${version ? ` -s -- --version ${version}` : ''}`
+}
+
 export function releasesUrl(runtime: Pick<Runtime, 'env'>): string {
     return (runtime.env.HOG_RELEASES_URL ?? RELEASES_URL).replace(/\/+$/, '')
 }

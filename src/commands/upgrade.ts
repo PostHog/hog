@@ -20,7 +20,13 @@ import {
     upgradeCommand,
 } from '@/updates/install-method'
 import { type Artifact, fetchManifest, type Manifest } from '@/updates/manifest'
-import { GITHUB_REPOSITORY, LEGACY_GITHUB_REPOSITORY, releasesUrl } from '@/updates/release-urls'
+import {
+    GITHUB_REPOSITORY,
+    installCommand,
+    LEGACY_GITHUB_REPOSITORY,
+    RELEASES_URL,
+    releasesUrl,
+} from '@/updates/release-urls'
 import { binaryName, targetFor } from '@/updates/targets'
 import { isNewer, parseVersion } from '@/updates/version'
 
@@ -77,10 +83,14 @@ function trustedDownloadUrls(runtime: Runtime, manifest: Manifest, artifact: Art
         throw new HogError(
             'untrusted_release_url',
             `The release manifest points at ${escapeControls(manifest.baseUrl)}, which isn't a PostHog release location, so hog left your install as it was.`,
-            'Run `hog upgrade` again in a few minutes. If it fails again, reinstall with the install script.'
+            `Run \`hog upgrade\` again in a few minutes. ${reinstall(runtime)}`
         )
     }
     return urls
+}
+
+function reinstall(runtime: Pick<Runtime, 'platform'>): string {
+    return `If it fails again, reinstall hog with \`${installCommand(runtime.platform)}\`.`
 }
 
 async function download(runtime: Runtime, urls: string[], size: number): Promise<Uint8Array> {
@@ -115,7 +125,7 @@ async function replaceSelf(runtime: Runtime, method: InstallMethod, manifest: Ma
         throw new HogError(
             'invalid_release_manifest',
             `The release manifest says ${artifact.file} is ${artifact.size} bytes, more than any hog build, so hog left your install as it was.`,
-            'Run `hog upgrade` again in a few minutes. If it fails again, reinstall with the install script.'
+            `Run \`hog upgrade\` again in a few minutes. ${reinstall(runtime)}`
         )
     }
     const archive = await download(runtime, urls, artifact.size)
@@ -123,7 +133,7 @@ async function replaceSelf(runtime: Runtime, method: InstallMethod, manifest: Ma
         throw new HogError(
             'checksum_mismatch',
             `${artifact.file} doesn't match the size or checksum in the release manifest, so hog left your install as it was.`,
-            'Run `hog upgrade` again. If it fails again, reinstall with the install script.'
+            `Run \`hog upgrade\` again. ${reinstall(runtime)}`
         )
     }
 
@@ -146,7 +156,7 @@ async function replaceSelf(runtime: Runtime, method: InstallMethod, manifest: Ma
             throw new HogError(
                 'upgrade_not_permitted',
                 `hog can't replace ${method.path}: you don't have permission to write there.`,
-                'Run `hog upgrade` as the user who installed hog, or reinstall hog in a folder you own with the install script.'
+                `Run \`hog upgrade\` as the user who installed hog, or install a copy in your home folder with \`${installCommand(runtime.platform)}\`.`
             )
         }
         throw error
@@ -186,7 +196,7 @@ export default defineCommand({
     },
     writes: true,
     notes: [
-        'hog never updates itself on its own. It replaces its own binary and hog-worker, the program next to it, only when the install script put them there or you downloaded them yourself.',
+        `hog never updates itself on its own. It replaces its own binary and hog-worker, the program next to it, only when the install script (${RELEASES_URL}/install.sh, or install.ps1 on Windows) put them there or you downloaded them yourself.`,
         'A copy that Homebrew, npm, pnpm or bun installed updates through that package manager: at a terminal hog asks, then runs its command. Agents get the command to run.',
         'hog follows stable releases unless you pass --channel beta, which it remembers for every later upgrade and update check. Homebrew gets only stable releases.',
     ].join('\n'),
@@ -207,14 +217,14 @@ export default defineCommand({
             throw new HogError(
                 'version_pin_unsupported',
                 'Homebrew installs only the latest hog, so --version does nothing for this copy.',
-                'Run `brew upgrade hog` for the latest version, or install with the install script to pick a version.'
+                `Run \`brew upgrade hog\` for the latest version, or install hog ${options.version} with \`${installCommand(runtime.platform, options.version)}\`.`
             )
         }
         if (options.channel === 'beta' && method.kind === 'homebrew') {
             throw new HogError(
                 'channel_unsupported',
                 "Homebrew gets only stable releases of hog, so this copy can't follow beta.",
-                'Install hog with the install script or npm to follow beta.'
+                `Install hog with \`${installCommand(runtime.platform)}\` or npm, then run \`hog upgrade --channel beta\`.`
             )
         }
         const chosen = await readChannel(runtime)

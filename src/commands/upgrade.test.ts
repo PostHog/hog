@@ -483,6 +483,32 @@ describe('hog upgrade', () => {
         expect(result.executables).toEqual({})
     })
 
+    test.each([
+        ['linux', 'linux-x64', 'hog-linux-x64.tar.gz', 'curl -fsSL https://releases.posthog.com/hog/install.sh | sh'],
+        ['win32', 'windows-x64', 'hog-windows-x64.zip', 'irm https://releases.posthog.com/hog/install.ps1 | iex'],
+    ] as const)('on %s, a broken download names the install command for it', async (platform, id, file, command) => {
+        const latest = manifest(NEWER.version, NEWER.publishedAt, {
+            artifacts: { [id]: { file, sha256: ARCHIVE_SHA, size: ARCHIVE.length } },
+        })
+
+        const result = await runHog(['upgrade'], {
+            env: AGENT,
+            build: RUNNING,
+            platform,
+            respond: (url) =>
+                url === LATEST
+                    ? { status: 200, body: latest }
+                    : url.endsWith(file)
+                      ? { status: 200, body: TAMPERED }
+                      : { status: 500, body: {} },
+        })
+
+        expect(result.error()).toMatchObject({
+            code: 'checksum_mismatch',
+            hint: `Run \`hog upgrade\` again. If it fails again, reinstall hog with \`${command}\`.`,
+        })
+    })
+
     const onlyAt = (url: string): Partial<Manifest> => ({ baseUrl: url, mirrorUrl: url })
     const archivesRequested = (result: Awaited<ReturnType<typeof runHog>>) =>
         result.requests.map((request) => request.url).filter((url) => url.endsWith('.tar.gz'))
@@ -637,7 +663,10 @@ describe('hog upgrade', () => {
     test('refuses a version pin for Homebrew, which installs only the latest', async () => {
         const result = await runHog(['upgrade', '--version', '1.1.0-alpha.2'], { ...BREW, env: AGENT })
 
-        expect(result.error()).toMatchObject({ code: 'version_pin_unsupported' })
+        expect(result.error()).toMatchObject({
+            code: 'version_pin_unsupported',
+            hint: 'Run `brew upgrade hog` for the latest version, or install hog 1.1.0-alpha.2 with `curl -fsSL https://releases.posthog.com/hog/install.sh | sh -s -- --version 1.1.0-alpha.2`.',
+        })
         expect(result.requests.filter((request) => request.url.includes('releases.posthog.com'))).toEqual([])
     })
 
