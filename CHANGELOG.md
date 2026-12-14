@@ -1,5 +1,12 @@
 # hog
 
+## 1.3.1 — 2026-12-14
+
+### Patch changes
+
+- [4a750a6](https://github.com/PostHog/hog/commit/4a750a6a0e50a443f2bf5ec59b9982ecd98240ed0765b3d53b78fb5a7ed29011) When `hog upgrade` fails, its hint gives the command to reinstall hog for your platform, such as `curl -fsSL https://releases.posthog.com/hog/install.sh | sh`, instead of mentioning "the install script". — Thanks @rafaeelaudibert!
+- [4a750a6](https://github.com/PostHog/hog/commit/4a750a6a0e50a443f2bf5ec59b9982ecd98240ed0765b3d53b78fb5a7ed29011) `hog upgrade` no longer stops when a release names a download location it doesn't recognize. It downloads from the location it trusts and skips the other one. — Thanks @rafaeelaudibert!
+
 ## 1.3.0 — 2026-12-13
 
 ### Minor changes
