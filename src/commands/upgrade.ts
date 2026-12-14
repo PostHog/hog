@@ -57,8 +57,10 @@ const MANAGER_NAMES: Partial<Record<InstallKind, string>> = {
     'bun-global': 'bun',
 }
 
-// The checksum comes from the same manifest as the URLs, so the URLs must point at a PostHog release
-// location, or whoever wrote the manifest could serve any binary with a matching checksum.
+// The checksum comes from the same manifest as the URLs, so hog downloads only from a PostHog release
+// location, or whoever wrote the manifest could serve any binary with a matching checksum. hog skips
+// a location it doesn't know instead of failing, because a later release can move its mirror, and a
+// hog that is already installed can't learn the new location.
 function trustedDownloadUrls(runtime: Runtime, manifest: Manifest, artifact: Artifact): string[] {
     const trusted = [
         `${releasesUrl(runtime)}/`,
@@ -67,17 +69,18 @@ function trustedDownloadUrls(runtime: Runtime, manifest: Manifest, artifact: Art
     ]
         .map((prefix) => URL.parse(prefix)?.href)
         .filter((prefix) => prefix !== undefined)
-    return [manifest.baseUrl, manifest.mirrorUrl].map((base) => {
+    const urls = [manifest.baseUrl, manifest.mirrorUrl].flatMap((base) => {
         const url = URL.parse(`${base}${artifact.file}`)
-        if (url?.protocol !== 'https:' || !trusted.some((prefix) => url.href.startsWith(prefix))) {
-            throw new HogError(
-                'untrusted_release_url',
-                `The release manifest points at ${escapeControls(base)}, which isn't a PostHog release location, so hog left your install as it was.`,
-                'Run `hog upgrade` again in a few minutes. If it fails again, reinstall with the install script.'
-            )
-        }
-        return url.href
+        return url?.protocol === 'https:' && trusted.some((prefix) => url.href.startsWith(prefix)) ? [url.href] : []
     })
+    if (urls.length === 0) {
+        throw new HogError(
+            'untrusted_release_url',
+            `The release manifest points at ${escapeControls(manifest.baseUrl)}, which isn't a PostHog release location, so hog left your install as it was.`,
+            'Run `hog upgrade` again in a few minutes. If it fails again, reinstall with the install script.'
+        )
+    }
+    return urls
 }
 
 async function download(runtime: Runtime, urls: string[], size: number): Promise<Uint8Array> {
