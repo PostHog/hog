@@ -199,8 +199,11 @@ export function withoutNulls(value: unknown): unknown {
     return value
 }
 
-// `types` maps a variable's code name to its type in the project. Without it, the type comes from the default value.
-export function fileFromEndpoint(endpoint: Endpoint, types: ReadonlyMap<string, string> = new Map()): EndpointFile {
+// Each variable's type in the project, by code name. A variable hog couldn't read is missing.
+export type VariableTypes = ReadonlyMap<string, string>
+
+// A variable missing from `types` takes its type from its default value.
+export function fileFromEndpoint(endpoint: Endpoint, types: VariableTypes = new Map()): EndpointFile {
     const file: EndpointFile = { name: endpoint.name }
     if (endpoint.description) {
         file.description = endpoint.description

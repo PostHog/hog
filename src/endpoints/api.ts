@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { ApiError, type PostHogApi } from '@/posthog/api'
 import { findNamed, getPage, listTooLong, MAX_LIMIT, readAll, type Page } from '@/posthog/pagination'
 
-import { Endpoint, InsightVariable } from './model'
+import { Endpoint, InsightVariable, type VariableTypes } from './model'
 
 // Lookups can read many pages, so they ask for the largest page PostHog sends.
 const ENDPOINT_PAGES = `endpoints/?limit=${MAX_LIMIT}`
@@ -63,6 +63,40 @@ export async function findInsightVariables(
 
 export function getInsightVariable(api: PostHogApi, id: string): Promise<InsightVariable> {
     return api.get(`insight_variables/${encodeURIComponent(id)}/`, InsightVariable)
+}
+
+// `ids` maps each code name to the variable ID the endpoint's query holds. A variable past the
+// lookup's page cap is fetched by that ID.
+// posthog-cli reads endpoints with only endpoint:read. A key that can't read the project's
+// variables gets no types, so nothing compares them and a pull takes each type from the value.
+export async function findVariableTypes(api: PostHogApi, ids: ReadonlyMap<string, string>): Promise<VariableTypes> {
+    try {
+        const { found, complete } = await findInsightVariables(api, [...ids.keys()])
+        const types = new Map([...found].map(([name, variable]) => [name, variable.type]))
+        if (!complete) {
+            for (const [name, id] of ids) {
+                if (!types.has(name)) {
+                    const variable = await getInsightVariable(api, id).catch(missingAsUndefined)
+                    if (variable) {
+                        types.set(name, variable.type)
+                    }
+                }
+            }
+        }
+        return types
+    } catch (error) {
+        if (error instanceof ApiError && error.status === 403) {
+            return new Map()
+        }
+        throw error
+    }
+}
+
+function missingAsUndefined(error: unknown): undefined {
+    if (error instanceof ApiError && error.status === 404) {
+        return undefined
+    }
+    throw error
 }
 
 export function createInsightVariable(

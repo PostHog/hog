@@ -1,15 +1,16 @@
 import { defineCommand } from '@/core/command'
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
-import { findEndpoints } from '@/endpoints/api'
+import { findEndpoints, findVariableTypes } from '@/endpoints/api'
 import { readEndpointFiles } from '@/endpoints/files'
-import type { Endpoint } from '@/endpoints/model'
-import { planPush } from '@/endpoints/plan'
+import { remoteVariableIds, type Endpoint } from '@/endpoints/model'
+import { planPush, type PushItem } from '@/endpoints/plan'
 
 import { pushPlanLines } from './push'
 import { endpointPaths, problemWarnings, SCOPES_READ, type Styler } from './shared'
 
-const inSync = (item: { action: string; reason?: string }): boolean =>
-    item.action === 'skip' && item.reason === 'No changes'
+type DiffItem = Pick<PushItem, 'action' | 'invalid' | 'variables'>
+
+const inSync = (item: DiffItem): boolean => item.action === 'skip' && !item.invalid && item.variables.length === 0
 
 export default defineCommand({
     description: 'Show how local endpoint files differ from PostHog',
@@ -30,9 +31,11 @@ export default defineCommand({
     async run({ args, ctx }) {
         const { endpoints, problems } = await readEndpointFiles(ctx.runtime, await endpointPaths(ctx, args.paths))
         const names = endpoints.map((local) => local.file.name)
-        const remotes = names.length > 0 ? await findEndpoints(await ctx.posthog(), names) : new Map<string, Endpoint>()
-        // Variable types live on the project, so a diff only compares which variables each query uses.
-        const plan = planPush(endpoints, [...remotes.values()], []).map(({ file: _file, ...item }) => item)
+        const api = names.length > 0 ? await ctx.posthog() : undefined
+        const remotes = api ? await findEndpoints(api, names) : new Map<string, Endpoint>()
+        const ids = new Map([...remotes.values()].flatMap(remoteVariableIds))
+        const types = api ? await findVariableTypes(api.withoutStepUp(), ids) : new Map<string, string>()
+        const plan = planPush(endpoints, [...remotes.values()], types).map(({ file: _file, ...item }) => item)
         return { plan, problems }
     },
 
@@ -43,9 +46,9 @@ export default defineCommand({
         const count = (test: (item: (typeof result.plan)[number]) => boolean): number => result.plan.filter(test).length
         const parts = [
             `${count((item) => item.action === 'create')} new`,
-            `${count((item) => item.action === 'update')} changed`,
+            `${count((item) => !item.invalid && item.action !== 'create' && !inSync(item))} changed`,
             `${count(inSync)} unchanged`,
-            `${count((item) => item.action === 'skip' && !inSync(item)) + result.problems.length} invalid`,
+            `${count((item) => item.invalid === true) + result.problems.length} invalid`,
         ]
         out.line(out.style(parts.join(', '), 'dim'))
         out.notes({ warnings: problemWarnings(result.problems) })

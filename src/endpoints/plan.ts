@@ -2,7 +2,7 @@ import { failureText, HogError } from '@/core/errors'
 import type { PostHogApi } from '@/posthog/api'
 
 import { createEndpoint, createInsightVariable, updateEndpoint } from './api'
-import { compare, type Change } from './changes'
+import { compare, typeChange, type Change } from './changes'
 import type { LocalEndpoint } from './files'
 import {
     apiVariableType,
@@ -14,6 +14,7 @@ import {
     type EndpointFile,
     type InsightVariable,
     type ResolvedVariables,
+    type VariableTypes,
 } from './model'
 
 export interface VariableChange {
@@ -38,15 +39,15 @@ export interface PushItem {
 function variableChanges(
     file: EndpointFile,
     remoteNames: string[],
-    existing: Map<string, InsightVariable>
+    types: VariableTypes
 ): VariableChange[] {
     const changes: VariableChange[] = []
     for (const variable of file.variables ?? []) {
-        const known = existing.get(variable.name)
+        const known = types.get(variable.name)
         if (!remoteNames.includes(variable.name)) {
             changes.push({ name: variable.name, change: 'add', type: variable.type })
-        } else if (known && known.type !== apiVariableType(variable.type)) {
-            changes.push({ name: variable.name, change: 'retype', type: variable.type, from: known.type })
+        } else if (known !== undefined && known !== apiVariableType(variable.type)) {
+            changes.push({ name: variable.name, change: 'retype', type: variable.type, from: known })
         }
     }
     const localNames = new Set((file.variables ?? []).map((variable) => variable.name))
@@ -71,9 +72,8 @@ function rejection(file: EndpointFile, remoteNames: string[]): string | undefine
     return undefined
 }
 
-export function planPush(locals: LocalEndpoint[], remotes: Endpoint[], variables: InsightVariable[]): PushItem[] {
+export function planPush(locals: LocalEndpoint[], remotes: Endpoint[], types: VariableTypes): PushItem[] {
     const remoteByName = new Map(remotes.map((endpoint) => [endpoint.name, endpoint]))
-    const existing = new Map(variables.map((variable) => [variable.code_name, variable]))
     const seen = new Map<string, string>()
     return locals.map(({ path, file }): PushItem => {
         const remote = remoteByName.get(file.name)
@@ -88,20 +88,27 @@ export function planPush(locals: LocalEndpoint[], remotes: Endpoint[], variables
         if (reason) {
             return { ...base, action: 'skip', invalid: true, reason }
         }
-        const variableDiff = variableChanges(file, remoteNames, existing)
+        const variableDiff = variableChanges(file, remoteNames, types)
         if (!remote) {
             return { ...base, action: 'create', variables: variableDiff }
         }
         const changes = compare(file, remote)
         // PostHog keeps a variable's type when an endpoint changes, so a type change alone is nothing to push.
         const retyped = variableDiff.filter((change) => change.change === 'retype')
+        const fileTypes = retyped.map((change) => `${change.name} to ${change.from}`).join(', ')
+        const pronoun = retyped.length === 1 ? 'its type' : 'their types'
+        const retypeHint = `Set ${fileTypes} in the file, or change ${pronoun} in PostHog`
         if (changes.length === 0 && variableDiff.length === retyped.length) {
-            const reason = retyped.length
-                ? `No changes hog can push. Change the type of ${retyped.map((change) => change.name).join(', ')} in PostHog`
-                : 'No changes'
+            const reason = retyped.length ? `No changes hog can push. ${retypeHint}` : 'No changes'
             return { ...base, action: 'skip', reason, variables: retyped }
         }
-        return { ...base, action: 'update', changes, variables: variableDiff }
+        return {
+            ...base,
+            action: 'update',
+            ...(retyped.length ? { reason: `hog doesn't change variable types. ${retypeHint}` } : {}),
+            changes,
+            variables: variableDiff,
+        }
     })
 }
 
@@ -188,14 +195,20 @@ export interface PullItem {
 
 // An endpoint a local file already defines updates that file in place. Any other goes to
 // `<folder>/<name>.yaml`, or to `file` when the target is a single YAML file.
-export function planPull(remotes: Endpoint[], locals: LocalEndpoint[], pathFor: (name: string) => string): PullItem[] {
+export function planPull(
+    remotes: Endpoint[],
+    locals: LocalEndpoint[],
+    pathFor: (name: string) => string,
+    types: VariableTypes
+): PullItem[] {
     const localByName = new Map(locals.map((local) => [local.file.name, local]))
     return remotes.map((endpoint): PullItem => {
         const local = localByName.get(endpoint.name)
         if (!local) {
             return { name: endpoint.name, path: pathFor(endpoint.name), action: 'create', changes: [], endpoint }
         }
-        const changes = compare(local.file, endpoint)
+        const retyped = typeChange(local.file, endpoint, types)
+        const changes = [...compare(local.file, endpoint), ...(retyped ? [retyped] : [])]
         return changes.length === 0
             ? { name: endpoint.name, path: local.path, action: 'skip', reason: 'No changes', changes, endpoint }
             : { name: endpoint.name, path: local.path, action: 'update', changes, endpoint }

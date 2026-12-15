@@ -1,4 +1,5 @@
 import {
+    apiVariableType,
     isPlainHogql,
     remoteVariableNames,
     remoteVariableValues,
@@ -6,9 +7,10 @@ import {
     withoutNulls,
     type Endpoint,
     type EndpointFile,
+    type VariableTypes,
 } from './model'
 
-export type ChangeField = 'description' | 'query' | 'materialization' | 'schedule' | 'variables' | 'defaults'
+export type ChangeField = 'description' | 'query' | 'materialization' | 'schedule' | 'variables' | 'defaults' | 'types'
 
 // One field that differs between a local file and PostHog. Push reads it from remote to local,
 // pull from local to remote.
@@ -97,4 +99,22 @@ export function compare(file: EndpointFile, endpoint: Endpoint): Change[] {
         })
     }
     return changes
+}
+
+// A variable missing from `types` is not compared, so a key that can't read the project's
+// variables never changes the types in a file.
+export function typeChange(file: EndpointFile, endpoint: Endpoint, types: VariableTypes): Change | undefined {
+    const used = new Set(remoteVariableNames(endpoint))
+    const changed = (file.variables ?? []).filter((variable) => {
+        const remote = types.get(variable.name)
+        return used.has(variable.name) && remote !== undefined && remote !== apiVariableType(variable.type)
+    })
+    if (changed.length === 0) {
+        return undefined
+    }
+    return {
+        field: 'types',
+        local: changed.map((variable) => `${variable.name}=${variable.type}`).join(', '),
+        remote: changed.map((variable) => `${variable.name}=${types.get(variable.name)}`).join(', '),
+    }
 }
