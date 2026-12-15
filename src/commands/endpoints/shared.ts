@@ -90,6 +90,7 @@ const LABELS: Record<Change['field'], string> = {
     schedule: 'Schedule',
     variables: 'Variables',
     defaults: 'Defaults',
+    types: 'Variable types',
 }
 
 // `from` is the side that changes: PostHog for a push, the file for a pull. Anyone in the project

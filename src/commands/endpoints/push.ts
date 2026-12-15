@@ -32,7 +32,7 @@ export function pushPlanLines(plan: PlannedItem[], style: Styler): string[] {
     return plan.flatMap((item) => [
         `${actionLabel(item.action, style)}  ${style(item.name, 'bold')}  ${style(item.path, 'dim')}`,
         ...indent(
-            item.reason && item.action === 'skip' && item.reason !== 'No changes'
+            item.reason && item.reason !== 'No changes'
                 ? [style(escapeControls(item.reason), 'yellow')]
                 : []
         ),
@@ -74,7 +74,8 @@ export default defineCommand({
             findInsightVariables(api, variableNames),
         ])
         const variables = [...known.found.values()]
-        const items = planPush(endpoints, [...remotes.values()], variables)
+        const types = new Map(variables.map((variable) => [variable.code_name, variable.type]))
+        const items = planPush(endpoints, [...remotes.values()], types)
         const plan = items.map(({ file: _file, ...item }) => item)
         const pending = plan.filter((item) => item.action !== 'skip')
         if (pending.length === 0) {

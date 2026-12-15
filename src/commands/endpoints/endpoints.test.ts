@@ -271,6 +271,37 @@ describe('hog endpoints', () => {
         expect(result.requests.some((request) => request.url.endsWith('/insight_variables/var-1/'))).toBe(fetchesById)
     })
 
+    const DATE_TYPED = PULLED_BY_TYPE.replace('type: String', 'type: Date')
+    test.each([
+        ['rewrites a file whose only change is a variable type', DATE_TYPED, 200, PULLED_BY_TYPE],
+        [
+            'keeps the lowercase type posthog-cli writes',
+            PULLED_BY_TYPE.replace('type: String', 'type: string'),
+            200,
+            PULLED_BY_TYPE.replace('type: String', 'type: string'),
+        ],
+        ['keeps a type it cannot read', DATE_TYPED, 403, DATE_TYPED],
+        [
+            'keeps a type it cannot read while it updates the query',
+            DATE_TYPED.replace('count()', 'count(*)'),
+            403,
+            DATE_TYPED,
+        ],
+    ])('pull %s', async (_name, local, variablesStatus, expected) => {
+        const result = await runHog(['endpoints', 'pull', 'by-type', '--yes'], {
+            env: AGENT,
+            files: { '/work/by-type.yaml': local },
+            respond: server([HOGQL], (url) =>
+                url === `${BASE}insight_variables/` && variablesStatus !== 200
+                    ? { status: variablesStatus, body: { detail: 'Forbidden' } }
+                    : undefined
+            ),
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.files['/work/by-type.yaml']).toBe(expected)
+    })
+
     test.each([
         [
             'a file that defines another endpoint',
@@ -350,6 +381,41 @@ describe('hog endpoints', () => {
         ).toEqual(changed)
     })
 
+    test.each([
+        [
+            'reports a variable whose type differs from the project',
+            200,
+            EXIT_FAILURE,
+            [
+                'skip    by-type  by-type.yaml',
+                '    No changes hog can push. Set event_type to String in the file, or change its type in PostHog',
+                '    Variables:',
+                '      ~ event_type (String → Date)',
+                '0 new, 1 changed, 0 unchanged, 0 invalid',
+            ],
+        ],
+        [
+            'leaves out variable types when the key cannot read project variables',
+            403,
+            EXIT_SUCCESS,
+            ['0 new, 0 changed, 1 unchanged, 0 invalid'],
+        ],
+    ])('diff %s', async (_name, variablesStatus, exitCode, lines) => {
+        const result = await runHog(['endpoints', 'diff', 'by-type.yaml'], {
+            stdoutIsTTY: true,
+            env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
+            files: { '/work/by-type.yaml': PULLED_BY_TYPE.replace('type: String', 'type: Date') },
+            respond: server([HOGQL], (url) =>
+                url === `${BASE}insight_variables/` && variablesStatus !== 200
+                    ? { status: variablesStatus, body: { detail: 'Forbidden' } }
+                    : undefined
+            ),
+        })
+
+        expect(result.exitCode).toBe(exitCode)
+        expect(result.stdout).toBe(`${lines.join('\n')}\n`)
+    })
+
     test('pull escapes terminal control characters in the PostHog side of a preview', async () => {
         const edited = { ...TRENDS, description: '\u001b]52;c;eA==\u0007Weekly signups' }
 
@@ -382,6 +448,24 @@ describe('hog endpoints', () => {
 
         expect(lines).toContain('\\x1b]52;c;eA==\\x07x')
         expect(lines).not.toContain('\u001b')
+    })
+
+    test('push says a variable keeps its type in PostHog when the rest of the endpoint changes', async () => {
+        const result = await runHog(['endpoints', 'push', 'by-type.yaml', '--dry-run'], {
+            stdoutIsTTY: true,
+            env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
+            files: {
+                '/work/by-type.yaml': PULLED_BY_TYPE.replace('count()', 'count(*)').replace(
+                    'type: String',
+                    'type: Date'
+                ),
+            },
+            respond: server([HOGQL]),
+        })
+
+        expect(result.stdout).toContain(
+            "hog doesn't change variable types. Set event_type to String in the file, or change its type in PostHog"
+        )
     })
 
     test('push asks agents for --yes before it changes anything', async () => {

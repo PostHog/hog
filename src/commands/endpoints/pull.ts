@@ -6,11 +6,10 @@ import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
 import { Output } from '@/core/output'
 import { absolutePath, confinedWritePath, isInside, realWritePath } from '@/core/paths'
 import { plural } from '@/core/text'
-import { findEndpoints, findInsightVariables, getInsightVariable, readAllEndpoints } from '@/endpoints/api'
+import { findEndpoints, findVariableTypes, readAllEndpoints } from '@/endpoints/api'
 import { readEndpointFiles, type FileProblem } from '@/endpoints/files'
-import { fileFromEndpoint, remoteVariableIds, type Endpoint } from '@/endpoints/model'
+import { fileFromEndpoint, remoteVariableIds, type Endpoint, type VariableTypes } from '@/endpoints/model'
 import { planPull, type PullItem } from '@/endpoints/plan'
-import { ApiError, type PostHogApi } from '@/posthog/api'
 
 import {
     actionLabel,
@@ -43,40 +42,7 @@ function pullPlanLines(plan: PlannedItem[], style: Styler): string[] {
         ])
 }
 
-// posthog-cli pulls with only endpoint:read. A key that can't read the project's variables gets
-// each type from the variable's value instead, as posthog-cli does.
-// A variable past the lookup's page cap is fetched by the ID the endpoint's query holds.
-async function variableTypes(api: PostHogApi, ids: ReadonlyMap<string, string>): Promise<Map<string, string>> {
-    try {
-        const { found, complete } = await findInsightVariables(api, [...ids.keys()])
-        const types = new Map([...found].map(([name, variable]) => [name, variable.type]))
-        if (!complete) {
-            for (const [name, id] of ids) {
-                if (!types.has(name)) {
-                    const variable = await getInsightVariable(api, id).catch(missingAsUndefined)
-                    if (variable) {
-                        types.set(name, variable.type)
-                    }
-                }
-            }
-        }
-        return types
-    } catch (error) {
-        if (error instanceof ApiError && error.status === 403) {
-            return new Map()
-        }
-        throw error
-    }
-}
-
-function missingAsUndefined(error: unknown): undefined {
-    if (error instanceof ApiError && error.status === 404) {
-        return undefined
-    }
-    throw error
-}
-
-export function endpointYaml(path: string, item: PullItem, types: ReadonlyMap<string, string>): string {
+export function endpointYaml(path: string, item: PullItem, types: VariableTypes): string {
     const body = stringify(fileFromEndpoint(item.endpoint, types), { lineWidth: 0, blockQuote: 'literal' })
     return `# ${basename(path)}\n${body}`
 }
@@ -173,9 +139,16 @@ export default defineCommand({
         const claimed = new Set(locals.map((local) => absolutePath(cwd, local.path)))
         const broken = new Map(unreadable.map((problem) => [absolutePath(cwd, problem.path), problem.message]))
         const written = new Set<string>()
-        const planned = planPull(selected, locals, (name) => (fileTarget ? target : join(target, `${name}.yaml`))).map(
-            (item) => ({ ...item, path: absolutePath(cwd, item.path) })
+        const types = await findVariableTypes(
+            api.withoutStepUp(),
+            new Map(selected.flatMap((endpoint) => remoteVariableIds(endpoint)))
         )
+        const planned = planPull(
+            selected,
+            locals,
+            (name) => (fileTarget ? target : join(target, `${name}.yaml`)),
+            types
+        ).map((item) => ({ ...item, path: absolutePath(cwd, item.path) }))
         const confinedFolder = relative(cwd, confinement ?? cwd)
         const confinedLabel =
             confinement === loaded?.root
@@ -223,12 +196,18 @@ export default defineCommand({
         if (!(await confirm(ctx, options, pullPlanLines(plan, style), `Write ${plural(pending.length, 'file')}?`))) {
             return { status: 'cancelled', plan, written: [], problems }
         }
-        const types = await variableTypes(
-            api.withoutStepUp(),
-            new Map(pending.flatMap((item) => remoteVariableIds(item.endpoint)))
-        )
+        const localFiles = new Map(locals.map((local) => [local.file.name, local.file]))
         for (const item of pending) {
-            await ctx.runtime.writeFile(writeTargets.get(item.path) ?? item.path, endpointYaml(item.path, item, types))
+            // A variable whose project type hog couldn't read keeps the type the file gives it,
+            // because the type inferred from its value is often wrong, such as `string` for a Date.
+            const fileTypes = (localFiles.get(item.name)?.variables ?? []).map(
+                (variable): [string, string] => [variable.name, variable.type]
+            )
+            const itemTypes = new Map([...fileTypes, ...types])
+            await ctx.runtime.writeFile(
+                writeTargets.get(item.path) ?? item.path,
+                endpointYaml(item.path, item, itemTypes)
+            )
         }
         return { status: 'written', plan, written: pending.map((item) => shown(item.path)), problems }
     },
