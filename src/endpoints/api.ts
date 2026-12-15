@@ -68,7 +68,7 @@ export function getInsightVariable(api: PostHogApi, id: string): Promise<Insight
 // `ids` maps each code name to the variable ID the endpoint's query holds. A variable past the
 // lookup's page cap is fetched by that ID.
 // posthog-cli reads endpoints with only endpoint:read. A key that can't read the project's
-// variables gets no types, so nothing compares them and a pull takes each type from the value.
+// variables gets no types, so nothing compares them.
 export async function findVariableTypes(api: PostHogApi, ids: ReadonlyMap<string, string>): Promise<VariableTypes> {
     try {
         const { found, complete } = await findInsightVariables(api, [...ids.keys()])
