@@ -1,5 +1,11 @@
 # hog
 
+## 1.3.2 — 2026-12-15
+
+### Patch changes
+
+- [73c77f3](https://github.com/PostHog/hog/commit/73c77f3890141ab6f194bcc6979c4a356763fbd138f920d635e357a83560476f) `hog endpoints diff` and `hog endpoints pull` now compare variable types with PostHog when your login or key can read the project's variables. `diff` reports a variable whose type differs, as `push --dry-run` does, so a file from posthog-cli with `type: string` for a Date variable now shows as changed. `pull` updates a file whose only difference is a variable type, and keeps the type a file gives a variable whose type it can't read. When a type differs, `push` now says to set it in the file or change it in PostHog. — Thanks @MattBro!
+
 ## 1.3.1 — 2026-12-14
 
 ### Patch changes
