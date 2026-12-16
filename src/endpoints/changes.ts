@@ -1,5 +1,6 @@
 import {
     apiVariableType,
+    fileFromEndpoint,
     isPlainHogql,
     remoteVariableNames,
     remoteVariableValues,
@@ -68,12 +69,11 @@ export function compare(file: EndpointFile, endpoint: Endpoint): Change[] {
         file.materialization?.enabled ? 'enabled' : 'disabled',
         endpoint.is_materialized ? 'enabled' : 'disabled'
     )
-    // PostHog keeps the refresh interval after materialization is turned off, so it only counts while on.
-    const remoteSchedule = endpoint.is_materialized ? scheduleFor(endpoint.data_freshness_seconds) : undefined
-    const localSchedule = file.materialization?.enabled ? file.materialization.schedule : undefined
+    // The schedule sets how long an endpoint that isn't materialized caches its results, so it counts either way.
     // A push without a schedule keeps the one PostHog has, so a file that names none matches any.
+    const localSchedule = file.materialization?.schedule
     if (localSchedule !== undefined) {
-        add('schedule', localSchedule, remoteSchedule ?? '')
+        add('schedule', localSchedule, scheduleFor(endpoint.data_freshness_seconds) ?? '')
     }
     const localVariables = (file.variables ?? []).map((variable) => variable.name)
     const remoteVariables = remoteVariableNames(endpoint)
@@ -117,4 +117,13 @@ export function typeChange(file: EndpointFile, endpoint: Endpoint, types: Variab
         local: changed.map((variable) => `${variable.name}=${variable.type}`).join(', '),
         remote: changed.map((variable) => `${variable.name}=${types.get(variable.name)}`).join(', '),
     }
+}
+
+// A pull writes the schedule PostHog has, so a file without one changes even though a push would leave it.
+export function pulledScheduleChange(file: EndpointFile, endpoint: Endpoint): Change | undefined {
+    const remote = fileFromEndpoint(endpoint).materialization?.schedule
+    if (file.materialization?.schedule !== undefined || remote === undefined) {
+        return undefined
+    }
+    return { field: 'schedule', local: '', remote }
 }

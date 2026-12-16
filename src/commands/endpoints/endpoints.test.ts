@@ -26,8 +26,8 @@ const endpoint = (
     ...extra,
 })
 
-// A trends endpoint as PostHog returns it: nulls for unset fields, variables keyed by ID, and a
-// refresh interval kept after materialization was turned off.
+// A trends endpoint as PostHog returns it: nulls for unset fields, variables keyed by ID, and the
+// data freshness PostHog gives a new endpoint.
 const TRENDS = endpoint(
     'weekly',
     {
@@ -67,6 +67,8 @@ function server(endpoints: unknown[], extra: (url: string, body: unknown) => unk
 
 const PULLED_WEEKLY =
     'name: weekly\ndescription: Weekly signups\nquery_definition:\n  kind: TrendsQuery\n  interval: week\n  series:\n    - kind: EventsNode\n      event: signed_up\n'
+
+const WEEKLY_EVERY_15MIN = `${PULLED_WEEKLY}materialization:\n  enabled: false\n  schedule: 15min\n`
 
 const PULLED_BY_TYPE = `# by-type.yaml
 name: by-type
@@ -171,6 +173,41 @@ describe('hog endpoints', () => {
         expect(result.files['/work/endpoints/by-type.yaml']).toBe(PULLED_BY_TYPE)
         expect(result.files['/work/endpoints/signups.yaml']).toBe(`# signups.yaml\n${PULLED_WEEKLY}`)
         expect(result.files['/work/endpoints/weekly.yaml']).toBeUndefined()
+    })
+
+    test('pull writes the schedule of an endpoint that is not materialized, and a push of the file changes nothing', async () => {
+        const cached = { ...TRENDS, data_freshness_seconds: 900 }
+        const pulled = await runHog(['endpoints', 'pull', 'weekly', '--yes'], {
+            env: AGENT,
+            files: { '/work/weekly.yaml': PULLED_WEEKLY },
+            respond: server([cached]),
+        })
+        expect(pulled.exitCode).toBe(EXIT_SUCCESS)
+        expect(pulled.files['/work/weekly.yaml']).toBe(`# weekly.yaml\n${WEEKLY_EVERY_15MIN}`)
+
+        const pushed = await runHog(['endpoints', 'push', 'weekly.yaml', '--yes'], {
+            env: AGENT,
+            files: pulled.files,
+            respond: server([cached]),
+        })
+        expect(pushed.exitCode).toBe(EXIT_SUCCESS)
+        expect(pushed.json()).toMatchObject({ plan: [{ name: 'weekly', action: 'skip', reason: 'No changes' }] })
+        expect(pushed.requests.filter((request) => request.method !== 'GET')).toEqual([])
+    })
+
+    test('push sends a changed schedule for an endpoint that is not materialized', async () => {
+        const result = await runHog(['endpoints', 'push', 'weekly.yaml', '--yes'], {
+            env: AGENT,
+            files: { '/work/weekly.yaml': WEEKLY_EVERY_15MIN },
+            respond: server([TRENDS], (url, body) =>
+                url === `${BASE}endpoints/weekly/` && body ? { status: 200, body: TRENDS } : undefined
+            ),
+        })
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.requests.find((request) => request.method === 'PATCH')?.body).toMatchObject({
+            is_materialized: false,
+            data_freshness_seconds: 900,
+        })
     })
 
     const ENDPOINTS_DIR_CONFIG = {
@@ -340,11 +377,10 @@ describe('hog endpoints', () => {
             [],
         ],
         [
-            // PostHog keeps the refresh interval of an endpoint that is no longer materialized.
-            'materialization turned off on both sides',
-            { 'weekly.yaml': `${PULLED_WEEKLY}materialization:\n  enabled: false\n  schedule: 1hour\n` },
-            EXIT_SUCCESS,
-            [],
+            'a changed schedule on an endpoint that is not materialized',
+            { 'weekly.yaml': WEEKLY_EVERY_15MIN },
+            EXIT_FAILURE,
+            [{ name: 'weekly', action: 'update', fields: ['schedule'] }],
         ],
         [
             'a changed default',

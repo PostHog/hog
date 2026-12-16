@@ -2,7 +2,7 @@ import { failureText, HogError } from '@/core/errors'
 import type { PostHogApi } from '@/posthog/api'
 
 import { createEndpoint, createInsightVariable, updateEndpoint } from './api'
-import { compare, typeChange, type Change } from './changes'
+import { compare, pulledScheduleChange, typeChange, type Change } from './changes'
 import type { LocalEndpoint } from './files'
 import {
     apiVariableType,
@@ -207,8 +207,11 @@ export function planPull(
         if (!local) {
             return { name: endpoint.name, path: pathFor(endpoint.name), action: 'create', changes: [], endpoint }
         }
-        const retyped = typeChange(local.file, endpoint, types)
-        const changes = [...compare(local.file, endpoint), ...(retyped ? [retyped] : [])]
+        const changes = [
+            ...compare(local.file, endpoint),
+            pulledScheduleChange(local.file, endpoint),
+            typeChange(local.file, endpoint, types),
+        ].filter((change): change is Change => change !== undefined)
         return changes.length === 0
             ? { name: endpoint.name, path: local.path, action: 'skip', reason: 'No changes', changes, endpoint }
             : { name: endpoint.name, path: local.path, action: 'update', changes, endpoint }
