@@ -1,5 +1,11 @@
 # hog
 
+## 1.3.3 — 2026-12-16
+
+### Patch changes
+
+- [f03efbf](https://github.com/PostHog/hog/commit/f03efbf8ec96b067a562a99603c942f04a51b6d380486fbe934694047b9d3ca8) `hog endpoints push`, `diff` and `pull` now compare the `schedule` of an endpoint that isn't materialized, where it sets how long PostHog caches the results. A file with `enabled: false` and a `schedule` now shows as changed when its schedule differs from PostHog, and `push` sends it. `pull` writes the schedule of an endpoint that isn't materialized when it isn't the default `24hour`, and updates a file that has no schedule. — Thanks @rafaeelaudibert!
+
 ## 1.3.2 — 2026-12-15
 
 ### Patch changes
