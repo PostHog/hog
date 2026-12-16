@@ -23,6 +23,9 @@ export const SCHEDULE_LABELS: Record<Schedule, string> = {
     '7day': 'weekly',
 }
 
+// PostHog gives a new endpoint this data freshness, so a pulled file leaves it out for one that isn't materialized.
+const DEFAULT_SCHEDULE: Schedule = '24hour'
+
 export function scheduleFor(seconds: number | null | undefined): Schedule | undefined {
     return (Object.keys(SCHEDULES) as Schedule[]).find((schedule) => SCHEDULES[schedule] === seconds)
 }
@@ -224,9 +227,11 @@ export function fileFromEndpoint(endpoint: Endpoint, types: VariableTypes = new 
     if (variables.length > 0) {
         file.variables = variables
     }
+    const schedule = scheduleFor(endpoint.data_freshness_seconds)
     if (endpoint.is_materialized) {
-        const schedule = scheduleFor(endpoint.data_freshness_seconds)
         file.materialization = { enabled: true, ...(schedule ? { schedule } : {}) }
+    } else if (schedule && schedule !== DEFAULT_SCHEDULE) {
+        file.materialization = { enabled: false, schedule }
     }
     return file
 }
