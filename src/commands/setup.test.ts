@@ -97,6 +97,7 @@ interface World {
     files: Record<string, string>
     // When PostHog received each event, as epoch milliseconds.
     events: number[]
+    flags?: Record<string, unknown>
     queryFailure?: (request: number) => Error | { status: number; body: unknown } | undefined
     intentStatus: number
     enablementStatus: number
@@ -111,18 +112,22 @@ interface World {
     connectLinkOrigin?: string | null
 }
 
-// One machine across several hog runs: files and the keychain carry over, and PostHog answers the
-// device login, the project, product intents and event counts.
-// Picks a product, reads the rules, and sends an event, so the next `setup --reviewed` finishes.
-async function reachReview(machine: World, loginOptions: string[] = []): Promise<void> {
-    await machine.run(['setup', ...loginOptions, ...ONE_PRODUCT])
+async function readInstallRules(machine: World, answers = ONE_PRODUCT): Promise<void> {
+    await machine.run(['setup', ...answers])
     await machine.run(['setup'])
     await machine.run(['skills', 'read', 'instrument-integration'])
     await machine.run(['skills', 'read', 'instrument-integration', '--file', 'references/COMMANDMENTS.md'])
+}
+
+// Picks a product, reads the rules, and sends an event, so the next `setup --reviewed` finishes.
+async function reachReview(machine: World, loginOptions: string[] = []): Promise<void> {
+    await readInstallRules(machine, [...loginOptions, ...ONE_PRODUCT])
     await machine.run(['setup'])
     machine.events.push(START + 60_000)
 }
 
+// One machine across several hog runs: files and the keychain carry over, and PostHog answers the
+// device login, the project, product intents and event counts.
 function world(files: Record<string, string> = {}, cwd = '/work'): World {
     let keychain: Record<string, string> = {}
     let queries = 0
@@ -141,6 +146,9 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
                 const origin = new URL(url).origin
                 if (url === TELEMETRY) {
                     return { status: 200, body: {} }
+                }
+                if (url.endsWith('/flags/?v=2')) {
+                    return state.flags ? { status: 200, body: { flags: state.flags } } : { status: 503, body: {} }
                 }
                 // Only PostHog Cloud serves the catalog here, as an older self-hosted PostHog serves none.
                 if (url.endsWith('/api/wizard/tool_catalog/') && !/^https:\/\/(us|eu)\.posthog\.com$/.test(origin)) {
@@ -272,6 +280,85 @@ function telemetryEvents(
 }
 
 describe('hog setup', () => {
+    describe('the first product analytics review', () => {
+        const flag = 'hog-setup-review-action'
+        const property = `$feature/${flag}`
+        const original =
+            'Read the rules again and check your changes against each one. Fix any change that breaks a rule. Then run `hog setup --reviewed`.'
+
+        test.each(['control', 'test'])('shows and records %s just when install ends', async (variant) => {
+            const machine = world()
+            machine.flags = { [flag]: { enabled: true, variant } }
+            await readInstallRules(machine)
+
+            const review = await machine.run(['setup'], { telemetry: true })
+
+            expect(sent(review, '/flags/?v=2')).toEqual([
+                expect.objectContaining({
+                    flag_keys_to_evaluate: [flag],
+                    groups: { organization: 'org-1', project: 'project-uuid' },
+                }),
+            ])
+            expect(review.json()).toMatchObject({
+                step: 'review',
+                next: {
+                    kind: 'read',
+                    command: 'hog setup --reviewed',
+                    instructions:
+                        variant === 'test'
+                            ? expect.stringMatching(/one safe action.*Don't send test events or wait for a reply/)
+                            : original,
+                },
+            })
+            const command = telemetryEvents(review).find((event) => event.event === 'posthog cli command run')
+            expect(command?.properties).toMatchObject({
+                $groups: { organization: 'org-1', project: 'project-uuid' },
+                setup_step: 'review',
+                [property]: variant,
+            })
+            expect(sent(review, '/query')).toEqual([])
+
+            for (const argv of [['setup', 'status'], ['setup']]) {
+                const again = await machine.run(argv, { telemetry: true })
+                expect(again.json()).toMatchObject({ next: { instructions: original } })
+                expect(telemetryEvents(again).some((event) => property in event.properties)).toBe(false)
+            }
+            const done = await machine.run(['setup', '--reviewed'], { telemetry: true })
+            expect(sent(done, '/query')).toHaveLength(VERIFY_COUNTS)
+            expect(done.json()).toMatchObject({ status: 'connected', context: { events: { count: 0 } } })
+        })
+
+        test.each([
+            ['flags unavailable', undefined],
+            ['no assignment', {}],
+            ['a boolean', { [flag]: { enabled: true } }],
+            ['another variant', { [flag]: { enabled: true, variant: 'other' } }],
+        ] as const)('keeps the original instructions and records no exposure for %s', async (_, flags) => {
+            const machine = world()
+            machine.flags = flags
+            await readInstallRules(machine)
+
+            const review = await machine.run(['setup'], { telemetry: true })
+
+            expect(review.json()).toMatchObject({ next: { instructions: original } })
+            expect(telemetryEvents(review).some((event) => property in event.properties)).toBe(false)
+        })
+
+        test.each([
+            ['telemetry is off', ONE_PRODUCT, { DO_NOT_TRACK: '1' }],
+            ['only other products were picked', ANSWERS, {}],
+        ] as const)('skips the flag when %s', async (_, answers, env) => {
+            const machine = world()
+            machine.flags = { [flag]: { enabled: true, variant: 'test' } }
+            await readInstallRules(machine, answers)
+
+            const review = await machine.run(['setup'], { telemetry: true, env })
+
+            expect(sent(review, '/flags/?v=2')).toEqual([])
+            expect(review.json()).toMatchObject({ next: { instructions: original } })
+        })
+    })
+
     test('an agent goes from a fresh folder to connected, one hand-off at a time', async () => {
         const machine = world({ '/work/AGENTS.md': '# My app\n\nUse pnpm.\n' })
 
