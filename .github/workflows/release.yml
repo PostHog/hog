@@ -31,7 +31,7 @@ env:
     BUN_VERSION: 1.4.5
     # The Node that npm publishes with. Trusted publishing needs npm 11.5.1 or later, which the publish
     # step installs.
-    NODE_VERSION: 26.15.0
+    NODE_VERSION: 26.15.1
     RELEASE_BRANCH: chore/release
     # The files a release pull request may change, as in release-pr.yml.
     RELEASE_FILES: '^(package\.json|CHANGELOG\.md|\.sampo/(changesets|prerelease)/[^/]+\.md)$'
