@@ -97,6 +97,7 @@ interface World {
     files: Record<string, string>
     // When PostHog received each event, as epoch milliseconds.
     events: number[]
+    flags?: Record<string, unknown>
     queryFailure?: (request: number) => Error | { status: number; body: unknown } | undefined
     intentStatus: number
     enablementStatus: number
@@ -141,6 +142,9 @@ function world(files: Record<string, string> = {}, cwd = '/work'): World {
                 const origin = new URL(url).origin
                 if (url === TELEMETRY) {
                     return { status: 200, body: {} }
+                }
+                if (url.endsWith('/flags/?v=2')) {
+                    return state.flags ? { status: 200, body: { flags: state.flags } } : { status: 503, body: {} }
                 }
                 // Only PostHog Cloud serves the catalog here, as an older self-hosted PostHog serves none.
                 if (url.endsWith('/api/wizard/tool_catalog/') && !/^https:\/\/(us|eu)\.posthog\.com$/.test(origin)) {
@@ -482,24 +486,94 @@ describe('hog setup', () => {
         })
     })
 
-    test.each([
-        [2, 2],
-        [48, 24],
-    ])('setup status after %i hours reports the start of the %i-hour event check', async (age, lookback) => {
-        const machine = world()
-        await reachReview(machine)
-        await machine.run(['setup', '--reviewed'])
-        const hour = 60 * 60 * 1000
-        const state = readJson(machine.files[statePath('/work')] ?? '{}') as object
-        machine.files[statePath('/work')] = JSON.stringify({ ...state, startedAt: START - age * hour })
-        machine.events = [START - (lookback + 1) * hour]
+    describe('the empty event check', () => {
+        const flag = 'hog-setup-empty-event-window'
+        const property = `$feature/${flag}`
+        const original =
+            "PostHog hasn't received any events yet. Run the app and use it, then run `hog setup` to check again."
 
-        const result = await machine.run(['setup', 'status'])
+        test.each([
+            ['control', 2, 2],
+            ['test', 2, 2],
+            ['test', 48, 24],
+        ] as const)('reports %s after %i hours with a %i-hour check', async (variant, age, lookback) => {
+            const machine = world()
+            machine.flags = { [flag]: { enabled: true, variant } }
+            await reachReview(machine)
+            const finished = await machine.run(['setup', '--reviewed'], { telemetry: true })
+            expect(sent(finished, '/flags/?v=2')).toEqual([])
+            expect(telemetryEvents(finished).some((event) => property in event.properties)).toBe(false)
 
-        const since = new Date(START - lookback * hour).toISOString()
-        expect(result.json()).toMatchObject({
-            context: { events: { status: 'none', since, count: 0 } },
-            next: { instructions: expect.stringContaining(`no events in this project since ${since}`) },
+            const hour = 60 * 60 * 1000
+            const state = readJson(machine.files[statePath('/work')] ?? '{}') as object
+            machine.files[statePath('/work')] = JSON.stringify({ ...state, startedAt: START - age * hour })
+            machine.events = [START - (lookback + 1) * hour]
+            const since = new Date(START - lookback * hour).toISOString()
+
+            for (const args of [['setup', 'status'], ['setup']]) {
+                const result = await machine.run(args, { telemetry: true })
+                if (args.includes('status')) {
+                    expect(sent(result, '/flags/?v=2')).toEqual([
+                        expect.objectContaining({
+                            flag_keys_to_evaluate: [flag],
+                            groups: { organization: 'org-1', project: 'project-uuid' },
+                        }),
+                    ])
+                }
+                expect(result.json()).toMatchObject({
+                    context: { events: { status: 'none', since, count: 0 } },
+                    next: {
+                        instructions: expect.stringContaining(
+                            variant === 'test' ? `no events in this project since ${since}` : original
+                        ),
+                    },
+                })
+                const command = telemetryEvents(result).find((event) => event.event === 'posthog cli command run')
+                expect(command?.properties).toMatchObject({
+                    $groups: { organization: 'org-1', project: 'project-uuid' },
+                    setup_step: 'connected',
+                    [property]: variant,
+                })
+            }
+            machine.events.push(START)
+            const found = await machine.run(['setup', 'status'], { telemetry: true })
+            expect(found.json()).toMatchObject({ context: { events: { status: 'found', count: 1 } } })
+            expect(telemetryEvents(found).some((event) => property in event.properties)).toBe(false)
+        })
+
+        test('ignores a cached test assignment when telemetry is off', async () => {
+            const machine = world()
+            machine.flags = { [flag]: { enabled: true, variant: 'test' } }
+            await reachReview(machine)
+            await machine.run(['setup', '--reviewed'])
+            machine.events = []
+            await machine.run(['setup', 'status'], { telemetry: true })
+
+            const result = await machine.run(['setup'], { telemetry: true, env: { DO_NOT_TRACK: '1' } })
+
+            expect(sent(result, '/flags/?v=2')).toEqual([])
+            expect(result.json()).toMatchObject({ next: { instructions: expect.stringContaining(original) } })
+            expect(telemetryEvents(result)).toEqual([])
+        })
+
+        test.each([
+            ['flags unavailable', undefined],
+            ['no assignment', {}],
+            ['a disabled flag', { [flag]: { enabled: false, variant: 'test' } }],
+            ['a failed evaluation', { [flag]: { enabled: true, variant: 'test', failed: true } }],
+            ['a boolean', { [flag]: { enabled: true } }],
+            ['another variant', { [flag]: { enabled: true, variant: 'other' } }],
+        ] as const)('keeps the original instructions without exposure for %s', async (_, flags) => {
+            const machine = world()
+            machine.flags = flags
+            await reachReview(machine)
+            await machine.run(['setup', '--reviewed'])
+            machine.events = []
+
+            const result = await machine.run(['setup', 'status'], { telemetry: true })
+
+            expect(result.json()).toMatchObject({ next: { instructions: expect.stringContaining(original) } })
+            expect(telemetryEvents(result).some((event) => property in event.properties)).toBe(false)
         })
     })
 
