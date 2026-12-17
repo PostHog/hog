@@ -72,7 +72,8 @@ const READ_PROXY = 'hog skills read instrument-reverse-proxy'
 
 const CONNECTED =
     'PostHog is set up in this folder. The PostHog section in `AGENTS.md` lists the commands for later PostHog work.'
-const NO_EVENTS = "PostHog hasn't received any events yet. Run the app and use it, then run `hog setup` to check again."
+const noRecentEvents = (since: string): string =>
+    `The check found no events in this project since ${since}. Run the app and use it, then run \`${SETUP_COMMAND}\` to check again.`
 const eventsCheckFailed = (error: string): string =>
     `hog couldn't check whether PostHog has received events: ${error} This doesn't mean no events arrived. Run \`${SETUP_COMMAND}\` to check again.`
 const SUGGEST_PROXY = `If the app uses posthog-js and its \`api_host\` is still a PostHog host, also tell the user, without commands, that a reverse proxy sends PostHog's browser requests through the app's own domain, so events, feature flags, and surveys keep loading where requests to PostHog's domains are blocked, and that you can set one up. Don't set one up unless they ask: it can need a DNS change and an organization admin. If they ask, run \`${READ_PROXY}\` and follow it.`
@@ -188,9 +189,14 @@ function finishedNow(run: SetupRun): boolean {
 }
 
 function doneInstructions(events: EventsContext | undefined): string {
-    const eventsNote =
-        events?.status === 'none' ? NO_EVENTS : events?.status === 'failed' ? eventsCheckFailed(events.error) : ''
-    return [CONNECTED, eventsNote].filter(Boolean).join(' ')
+    switch (events?.status) {
+        case 'none':
+            return `${CONNECTED} ${noRecentEvents(events.since)}`
+        case 'failed':
+            return `${CONNECTED} ${eventsCheckFailed(events.error)}`
+        default:
+            return CONNECTED
+    }
 }
 
 // Once connected, `hog setup` reports the folder instead of a step.

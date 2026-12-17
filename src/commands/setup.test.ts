@@ -482,6 +482,27 @@ describe('hog setup', () => {
         })
     })
 
+    test.each([
+        [2, 2],
+        [48, 24],
+    ])('setup status after %i hours reports the start of the %i-hour event check', async (age, lookback) => {
+        const machine = world()
+        await reachReview(machine)
+        await machine.run(['setup', '--reviewed'])
+        const hour = 60 * 60 * 1000
+        const state = readJson(machine.files[statePath('/work')] ?? '{}') as object
+        machine.files[statePath('/work')] = JSON.stringify({ ...state, startedAt: START - age * hour })
+        machine.events = [START - (lookback + 1) * hour]
+
+        const result = await machine.run(['setup', 'status'])
+
+        const since = new Date(START - lookback * hour).toISOString()
+        expect(result.json()).toMatchObject({
+            context: { events: { status: 'none', since, count: 0 } },
+            next: { instructions: expect.stringContaining(`no events in this project since ${since}`) },
+        })
+    })
+
     test('a key in --dotenv-file for another project stops setup before it reports a token', async () => {
         const machine = world({ '/work/p.env': `HOG_PERSONAL_API_KEY=phx_test\nHOG_PROJECT_ID=7\nHOG_HOST=${EU}\n` })
         await machine.run(['setup', ...ANSWERS])
