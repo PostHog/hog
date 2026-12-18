@@ -72,6 +72,7 @@ const READ_PROXY = 'hog skills read instrument-reverse-proxy'
 
 const CONNECTED =
     'PostHog is set up in this folder. The PostHog section in `AGENTS.md` lists the commands for later PostHog work.'
+const EMPTY_WINDOW_FLAG = 'hog-setup-empty-event-window'
 const NO_EVENTS = "PostHog hasn't received any events yet. Run the app and use it, then run `hog setup` to check again."
 const eventsCheckFailed = (error: string): string =>
     `hog couldn't check whether PostHog has received events: ${error} This doesn't mean no events arrived. Run \`${SETUP_COMMAND}\` to check again.`
@@ -187,10 +188,28 @@ function finishedNow(run: SetupRun): boolean {
     return run.done.some(({ step }) => step === 'connected')
 }
 
-function doneInstructions(events: EventsContext | undefined): string {
-    const eventsNote =
-        events?.status === 'none' ? NO_EVENTS : events?.status === 'failed' ? eventsCheckFailed(events.error) : ''
-    return [CONNECTED, eventsNote].filter(Boolean).join(' ')
+async function noRecentEvents(run: SetupRun, since: string): Promise<string> {
+    const flags = await run.ctx.featureFlags.values([EMPTY_WINDOW_FLAG]).catch(() => undefined)
+    const variant = flags?.[EMPTY_WINDOW_FLAG]
+    if (variant !== 'control' && variant !== 'test') {
+        return NO_EVENTS
+    }
+
+    run.ctx.telemetry.describeRun({ [`$feature/${EMPTY_WINDOW_FLAG}`]: variant })
+    return variant === 'test'
+        ? `The check found no events in this project since ${since}. Run the app and use it, then run \`${SETUP_COMMAND}\` to check again.`
+        : NO_EVENTS
+}
+
+async function doneInstructions(run: SetupRun, events: EventsContext | undefined): Promise<string> {
+    switch (events?.status) {
+        case 'none':
+            return `${CONNECTED} ${await noRecentEvents(run, events.since)}`
+        case 'failed':
+            return `${CONNECTED} ${eventsCheckFailed(events.error)}`
+        default:
+            return CONNECTED
+    }
 }
 
 // Once connected, `hog setup` reports the folder instead of a step.
@@ -222,7 +241,7 @@ async function connectedResult(run: SetupRun): Promise<SetupResult> {
                           .join(' '),
                       message: doneMessage(run, events),
                   }
-                : { kind: 'done', instructions: doneInstructions(events) }
+                : { kind: 'done', instructions: await doneInstructions(run, events) }
             : {
                   kind: 'run',
                   command: 'hog auth login',
