@@ -1,4 +1,5 @@
 import { defineCommand } from '@/core/command'
+import { escapeControls } from '@/core/output'
 import { withoutPosthogPrefix } from '@/core/text'
 import { findTool, grantedScopes, groupSlug, toolKind } from '@/posthog/api-tools'
 
@@ -33,17 +34,17 @@ export default defineCommand({
     },
 
     human({ result, out }) {
-        out.line(out.style(`${result.name}: ${result.title}`, 'bold'))
-        out.line(result.description)
+        out.line(out.style(escapeControls(`${result.name}: ${result.title}`), 'bold'))
+        out.line(escapeControls(result.description))
         out.line()
-        out.line(`Group: ${result.group}`)
+        out.line(escapeControls(`Group: ${result.group}`))
         out.line(`Kind: ${result.kind}${result.kind === 'destructive' ? ', needs --confirm' : ''}`)
-        out.line(`Scopes: ${result.requiredScopes.join(', ') || 'none'}`)
+        out.line(escapeControls(`Scopes: ${result.requiredScopes.join(', ') || 'none'}`))
         if (result.requiresAiConsent) {
             out.line('Sends data to an AI provider, so the organization must allow AI data processing.')
         }
         if (result.missingScopes?.length) {
-            out.line(out.style(`Missing scopes: ${result.missingScopes.join(', ')}`, 'red'))
+            out.line(out.style(escapeControls(`Missing scopes: ${result.missingScopes.join(', ')}`), 'red'))
         }
         const schema = result.input as InputSchema
         const fields = Object.entries(schema.properties ?? {})
@@ -59,7 +60,14 @@ export default defineCommand({
                 ])
             )
         }
-        out.notes({ notes: [out.style(`Run \`hog api schema ${result.name} <field>\` to see a nested field.`, 'dim')] })
+        out.notes({
+            notes: [
+                out.style(
+                    escapeControls(`Run \`hog api schema ${result.name} <field>\` to see a nested field.`),
+                    'dim'
+                ),
+            ],
+        })
     },
 
     telemetry: ({ args }) => ({ tool: withoutPosthogPrefix(args.tool) }),

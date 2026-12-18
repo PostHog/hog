@@ -30,7 +30,7 @@ interface PushResult {
 
 export function pushPlanLines(plan: PlannedItem[], style: Styler): string[] {
     return plan.flatMap((item) => [
-        `${actionLabel(item.action, style)}  ${style(item.name, 'bold')}  ${style(item.path, 'dim')}`,
+        `${actionLabel(item.action, style)}  ${style(escapeControls(item.name), 'bold')}  ${style(escapeControls(item.path), 'dim')}`,
         ...indent(
             item.reason && item.reason !== 'No changes'
                 ? [style(escapeControls(item.reason), 'yellow')]
@@ -110,8 +110,8 @@ export default defineCommand({
                         : `Pushed ${saved} of ${plural(result.outcomes.length, 'endpoint')}`,
                 effects: result.outcomes.map((outcome) =>
                     outcome.status === 'failed'
-                        ? `${out.style('Failed', 'red', 'bold')}   ${outcome.name}: ${escapeControls(outcome.error ?? '')}`
-                        : `${out.style(outcome.status === 'created' ? 'Created' : 'Updated', 'green', 'bold')}  ${outcome.name}  ${out.style(escapeControls(outcome.uiUrl ?? ''), 'dim')}`
+                        ? `${out.style('Failed', 'red', 'bold')}   ${escapeControls(outcome.name)}: ${escapeControls(outcome.error ?? '')}`
+                        : `${out.style(outcome.status === 'created' ? 'Created' : 'Updated', 'green', 'bold')}  ${escapeControls(outcome.name)}  ${out.style(escapeControls(outcome.uiUrl ?? ''), 'dim')}`
                 ),
                 warnings,
             })

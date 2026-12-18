@@ -4,6 +4,7 @@ import { defineCommand } from '@/core/command'
 import { SCHEMA_SDKS, updateConfig, type SchemaLanguage, type SchemaSdk } from '@/core/config'
 import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
+import { escapeControls } from '@/core/output'
 import { absolutePath, confinedWritePath, findGitRoot, isInside, storedPath } from '@/core/paths'
 import { plural } from '@/core/text'
 
@@ -203,7 +204,7 @@ export default defineCommand({
         const written = result.languages.filter((pulled) => pulled.status === 'written')
         const effects = result.languages.map(({ language, sdk, file, status, eventCount }) => {
             const label = out.style(labels[status], status === 'would_write' ? 'yellow' : 'green', 'bold')
-            return `${label}  ${moduleInfo(language, sdk).name} in ${file} (${plural(eventCount, 'event')})`
+            return `${label}  ${moduleInfo(language, sdk).name} in ${escapeControls(file)} (${plural(eventCount, 'event')})`
         })
         if (result.configUpdated) {
             effects.push(`Saved the settings in ${result.config}`)
@@ -213,7 +214,7 @@ export default defineCommand({
             return [
                 ...(index > 0 ? [''] : []),
                 out.style(written.length > 1 ? `Next steps for ${name}:` : 'Next steps:', 'bold'),
-                ...nextSteps(file).map((step, number) => `  ${number + 1}. ${step}`),
+                ...nextSteps(escapeControls(file)).map((step, number) => `  ${number + 1}. ${step}`),
             ]
         })
 

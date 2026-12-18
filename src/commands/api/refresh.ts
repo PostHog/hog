@@ -1,5 +1,6 @@
 import { defineCommand } from '@/core/command'
 import { HogError } from '@/core/errors'
+import { escapeControls } from '@/core/output'
 
 const LISTED_NAMES = 8
 
@@ -15,7 +16,7 @@ function toolNames(catalog: { tools: unknown[] } | undefined): Set<string> {
 }
 
 function listed(names: string[]): string {
-    const shown = names.slice(0, LISTED_NAMES).join(', ')
+    const shown = escapeControls(names.slice(0, LISTED_NAMES).join(', '))
     return names.length > LISTED_NAMES ? `${shown} and ${names.length - LISTED_NAMES} more` : shown
 }
 
@@ -71,13 +72,13 @@ export default defineCommand({
             ...(kept.length
                 ? [
                       `hog keeps its built-in version of ${count(kept.length, 'tool')}, because it can't run the new one:`,
-                      ...kept.map((tool) => `  ${tool.name}: ${tool.reason}`),
+                      ...kept.map((tool) => escapeControls(`  ${tool.name}: ${tool.reason}`)),
                   ]
                 : []),
             ...(unavailable.length
                 ? [
                       `This hog can't run ${count(unavailable.length, 'new tool')} yet. Update hog to use ${unavailable.length === 1 ? 'it' : 'them'}:`,
-                      ...unavailable.map((tool) => `  ${tool.name}: ${tool.reason}`),
+                      ...unavailable.map((tool) => escapeControls(`  ${tool.name}: ${tool.reason}`)),
                   ]
                 : []),
         ]

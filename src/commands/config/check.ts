@@ -1,6 +1,7 @@
 import { defineCommand } from '@/core/command'
 import { CONFIG_FILE, findConfig, validateConfig, type ConfigProblem } from '@/core/config'
 import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
+import { escapeControls } from '@/core/output'
 
 type CheckResult =
     | { status: 'missing'; next: string }
@@ -29,12 +30,14 @@ export default defineCommand({
             return
         }
         if (result.status === 'valid') {
-            out.line(`${out.style('Valid', 'green', 'bold')}: ${result.path}`)
+            out.line(`${out.style('Valid', 'green', 'bold')}: ${escapeControls(result.path)}`)
             return
         }
-        out.line(`${out.style('Invalid', 'red', 'bold')}: ${result.path}`)
+        out.line(`${out.style('Invalid', 'red', 'bold')}: ${escapeControls(result.path)}`)
         for (const problem of result.problems) {
-            out.line(`  ${out.style(problem.path || '(root)', 'bold')}  ${problem.message}`)
+            out.line(
+                `  ${out.style(escapeControls(problem.path) || '(root)', 'bold')}  ${escapeControls(problem.message)}`
+            )
         }
     },
 

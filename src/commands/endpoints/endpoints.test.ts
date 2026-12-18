@@ -483,6 +483,47 @@ describe('hog endpoints', () => {
         expect(result.stdout).not.toContain('\u001b')
     })
 
+    test.each([
+        ['the preview', '--dry-run'],
+        ['the list of written files', '--yes'],
+    ])('pull escapes terminal control characters in an endpoint name in %s', async (_name, flag) => {
+        const named = { ...TRENDS, name: '\u001b[2Kweekly\u0007' }
+
+        const result = await runHog(['endpoints', 'pull', '--all', flag], {
+            stdoutIsTTY: true,
+            env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
+            respond: server([named]),
+        })
+
+        expect(result.stdout).toContain('\\x1b[2Kweekly\\x07.yaml')
+        expect(result.stdout).not.toMatch(/[\u001b\u0007]/)
+    })
+
+    test('push escapes terminal control characters in a file path', async () => {
+        const result = await runHog(['endpoints', 'push', '.', '--dry-run'], {
+            stdoutIsTTY: true,
+            env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
+            files: { '/work/\u001b[2Kweekly\u0007.yaml': PULLED_WEEKLY.replace('Weekly signups', 'Signups') },
+            respond: server([TRENDS]),
+        })
+
+        expect(result.stdout).toContain('update  weekly  \\x1b[2Kweekly\\x07.yaml')
+        expect(result.stdout).not.toMatch(/[\u001b\u0007]/)
+    })
+
+    test('push skips a file whose name has control characters', async () => {
+        const result = await runHog(['endpoints', 'push', 'weekly.yaml', '--yes'], {
+            stdoutIsTTY: true,
+            env: { ...TEST_CREDENTIALS, NO_COLOR: '1' },
+            files: { '/work/weekly.yaml': PULLED_WEEKLY.replace('name: weekly', 'name: "\\e[2Kweekly\\a"') },
+            respond: server([]),
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.stdout).toBe('! Nothing to push\n\nSkipped weekly.yaml: name: name has control characters\n')
+        expect(result.requests).toEqual([])
+    })
+
     test('push previews escape variable names and rejection reasons from PostHog', () => {
         const name = '\u001b]52;c;eA==\u0007x'
         const item = {
