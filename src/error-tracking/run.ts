@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import type { ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
 import { EXIT_USAGE, HogError } from '@/core/errors'
-import { absolutePath, canonical, isInside, realPath } from '@/core/paths'
+import { absolutePath, canonical, findGitRoot, isInside, realPath } from '@/core/paths'
 
 import {
     compiledBunSkip,
@@ -507,12 +507,16 @@ async function uploadFrom(
     }
     if (nativeArtifacts.length > 0) {
         const before = skipped.length
+        const project = options.includeSource
+            ? ((await ctx.config())?.root ?? (await findGitRoot(ctx.runtime))?.root ?? selection.cwd)
+            : selection.cwd
         const native = await packageNative(
             ctx,
             nativeArtifacts,
             selection.cwd,
             options.includeSource,
             options.sourceRoot,
+            project,
             folder,
             skipped,
             warnings
