@@ -1327,8 +1327,9 @@ describe('hog error-tracking upload', () => {
             expect(output.symbolSets[0]!.contentHash).toBe(bare)
 
             expect(inProject.exitCode).toBe(EXIT_SUCCESS)
+            // The warning names the path as the debug information has it, also on Windows.
             expect(inProject.json(UploadOutput).warnings).toEqual([
-                `hog left out 2 source files outside ${folder}, such as ${join(sources, 'checkout.c')}. Pass --source-root <folder> to bundle the source files inside that folder instead.`,
+                `hog left out 2 source files outside ${folder}, such as /tmp/hog-parity-native/checkout.c. Pass --source-root <folder> to bundle the source files inside that folder instead.`,
             ])
             expect(inProject.json(UploadOutput).symbolSets[0]!.contentHash).toBe(bare)
 
