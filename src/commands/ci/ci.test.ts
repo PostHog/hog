@@ -82,9 +82,21 @@ const ORG_PROVIDERS = {
 }
 
 // The request API: providers, a lookup, a new request, then `pendingPolls` answers of "still pending" before `final`.
-function policyApi(options: { canApprove?: boolean; pendingPolls?: number; final?: string; providers?: unknown } = {}) {
+function policyApi(
+    options: {
+        canApprove?: boolean
+        pendingPolls?: number
+        final?: string
+        providers?: unknown
+        approvalUrl?: string
+    } = {}
+) {
     let polls = 0
-    const created = { ...CREATED, can_approve: options.canApprove ?? false }
+    const created = {
+        ...CREATED,
+        can_approve: options.canApprove ?? false,
+        approval_url: options.approvalUrl ?? CREATED.approval_url,
+    }
     return (url: string): { status: number; body: unknown } => {
         if (url === `${REQUESTS}providers/`) {
             return { status: 200, body: options.providers ?? PROVIDERS }
@@ -243,6 +255,36 @@ describe('hog ci setup', () => {
         expect(run.json(z.looseObject({}))).not.toMatchObject({ canApprove: true })
         expect(run.stdout).not.toContain('they can approve it themselves')
         expect('approver' in run.json(z.looseObject({}))).toBe(lastStatus !== 'approved')
+    })
+
+    test.each([
+        ['on another origin', 'https://other.example.com/project/7/workload-trust-policy-requests/req-1'],
+        ['that is not a URL', '/project/7/workload-trust-policy-requests/req-1'],
+    ])('an approval link %s is refused, and nothing is kept or opened', async (_name, approvalUrl) => {
+        const run = await setup(['--preset', 'branch_push=main', '--scope', 'query:read'], {
+            respond: policyApi({ canApprove: true, approvalUrl }),
+        })
+
+        expect(run.exitCode).not.toBe(EXIT_SUCCESS)
+        expect(run.error()).toMatchObject({ code: 'unexpected_response', hint: expect.stringContaining('HOG_HOST') })
+        expect(run.stdout).not.toContain(approvalUrl)
+        expect(run.opened).toEqual([])
+        expect(PENDING_FILE in run.files).toBe(false)
+    })
+
+    test('running it again starts a new request when the kept link is on another origin', async () => {
+        const args = ['--preset', 'branch_push=main', '--scope', 'query:read']
+        const first = await setup(args, { respond: policyApi() })
+        const pending = readJson(first.files[PENDING_FILE] ?? '{}', z.object({}).loose())
+        const files = {
+            ...first.files,
+            [PENDING_FILE]: JSON.stringify({ ...pending, url: 'https://other.example.com/req-1' }),
+        }
+
+        const run = await setup(args, { files, respond: policyApi() })
+
+        expect(run.requests.filter((request) => request.url === REQUESTS && request.method === 'POST')).toHaveLength(1)
+        expect(run.json()).toMatchObject({ status: 'pending', url: CREATED.approval_url })
     })
 
     test('--wait after the deadline still picks up an approval that came in before it', async () => {

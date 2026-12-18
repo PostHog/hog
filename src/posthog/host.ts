@@ -90,6 +90,12 @@ export function sameHost(a: Host, b: Host): boolean {
     return hostKey(a) === hostKey(b)
 }
 
+// hog opens a link PostHog names, or hands it to a person, only when the link is on the host hog talks
+// to. A server that names another origin could send the person to a look-alike page.
+export function onHost(host: Host, link: string): boolean {
+    return URL.canParse(link) && new URL(link).origin === hostKey(host)
+}
+
 // Keeps the path a self-hosted PostHog can sit under, such as https://example.com/posthog.
 export function hostUrl(host: Host, path: string): URL {
     return new URL(path, `${host}/`)

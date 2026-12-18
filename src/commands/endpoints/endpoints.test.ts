@@ -99,6 +99,23 @@ describe('hog endpoints', () => {
         expect(result.json()).toMatchObject({ endpoints: [{ name: 'by-type' }], count: 3, nextOffset: 2 })
     })
 
+    test.each([
+        ['opens a link on the host', 'https://ph.example.com/project/7/endpoints/weekly', true],
+        ['refuses a link on another origin', 'https://other.example.com/project/7/endpoints/weekly', false],
+        ['refuses a link that is not a URL', '/project/7/endpoints/weekly', false],
+    ])('open %s', async (_name, uiUrl, opens) => {
+        const result = await runHog(['endpoints', 'open', 'weekly'], {
+            env: TEST_CREDENTIALS,
+            respond: () => ({ status: 200, body: { ...TRENDS, ui_url: uiUrl } }),
+        })
+
+        expect(result.opened).toEqual(opens ? [uiUrl] : [])
+        expect(result.stdout.includes(uiUrl)).toBe(opens)
+        if (!opens) {
+            expect(result.error()).toMatchObject({ code: 'unexpected_response' })
+        }
+    })
+
     test('list tells a person the command for the next page', async () => {
         const result = await runHog(['endpoints', 'list', '--limit', '1'], {
             stdoutIsTTY: true,

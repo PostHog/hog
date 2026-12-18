@@ -9,7 +9,7 @@ import {
 } from '@/core/approval'
 import { HogError } from '@/core/errors'
 import { ApiError, type PostHogApi } from '@/posthog/api'
-import { HostSchema, type Host } from '@/posthog/host'
+import { hostKey, HostSchema, onHost, type Host } from '@/posthog/host'
 import { ProjectIdSchema, type ProjectId } from '@/posthog/ids'
 
 import type { ProviderSettings } from './provider-settings'
@@ -106,6 +106,8 @@ export function policyRequestFlow(
     const { settings, subject, conditions, scopes } = input
     const same = (existing: PendingPolicyRequest): boolean =>
         existing.host === target.host &&
+        // A file an older hog wrote can hold a link nothing checked.
+        onHost(target.host, existing.url) &&
         existing.projectId === target.projectId &&
         existing.provider === settings.key &&
         existing.subject === subject.subject &&
@@ -126,6 +128,14 @@ export function policyRequestFlow(
                 },
                 PolicyRequest
             )
+            // hog can't build the approval page's address itself, so it has no link to fall back to.
+            if (!onHost(target.host, created.approval_url)) {
+                throw new HogError(
+                    'unexpected_response',
+                    `PostHog sent an approval link that isn't on ${hostKey(target.host)}.`,
+                    `Check that --host or HOG_HOST is the address you open PostHog at, then run \`${CI_SETUP_COMMAND}\` again.`
+                )
+            }
             return {
                 url: created.approval_url,
                 expiresAt: Date.parse(created.expires_at),
