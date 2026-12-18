@@ -1,5 +1,14 @@
 # hog
 
+## 1.3.4 — 2026-12-18
+
+### Patch changes
+
+- [8234458](https://github.com/PostHog/hog/commit/8234458938ef730b201bb1514744e4f1f3c9e781ad9070023f2355de58a7718c) `hog skills add` now refuses a skill name that is not one folder name, such as `.` or a name with a path separator, before it installs any skill. It fails with `invalid_skill_id` and exit code 2. — Thanks @fercgomes!
+- [4f5504e](https://github.com/PostHog/hog/commit/4f5504ea2939dafaeefeb6ccf308af66a7daebf37f7a35a5514c65488995e365) `hog endpoints push`, `diff` and `pull` now print control characters in an endpoint name or a file path in escaped form, such as `\x1b`, as they already do for descriptions and queries. An endpoint file whose `name` has control characters is skipped as invalid. `hog api info`, `hog api refresh`, `hog api access`, `hog config check` and `hog schema pull` escape them in the same way. — Thanks @fercgomes!
+- [45b54b0](https://github.com/PostHog/hog/commit/45b54b0bf17c29ae71180125e9cda0eb1dd8c2d8c8978376c9355db622c9a4c4) `hog ci setup` and `hog endpoints open` now use a link from PostHog only when it is on the host hog talks to. A link on another address fails with `unexpected_response`, and hog doesn't open or print it. — Thanks @fercgomes!
+- [b4c7fdd](https://github.com/PostHog/hog/commit/b4c7fdd40a4fbaddc55b96912ad840797c106be15365d8d437a9cd83d466bd9e) `hog error-tracking upload` and `process` with `--include-source` now bundle only the source files inside your project for native binaries and dSYMs: the folder of `posthog.json`, or else the git repository, or else the folder hog runs in. hog warns with the number of source files it left out. If your sources are in another folder, pass it with `--source-root <folder>`. — Thanks @fercgomes!
+
 ## 1.3.3 — 2026-12-16
 
 ### Patch changes

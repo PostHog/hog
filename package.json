@@ -1,6 +1,6 @@
 {
     "name": "hog",
-    "version": "1.3.3",
+    "version": "1.3.4",
     "private": true,
     "description": "🦔 PostHog, from the command line. For you and your agent.",
     "bin": {
