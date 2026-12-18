@@ -368,6 +368,17 @@ const placeSources = (): void => {
 }
 const removeSources = (): void => rmSync(NATIVE_SOURCES, { recursive: true, force: true })
 const withSources = ['--include-source', ...nativeRelease]
+// hog bundles only the sources inside the project unless `--source-root` names another folder, and
+// the scenario's project is a temporary folder that holds the binaries alone.
+const sourced = (
+    name: string,
+    path: string,
+    files: () => Files,
+    options: Partial<ParityScenario> & { args: string[] }
+): ParityScenario => {
+    const scenario = native(name, path, files, options)
+    return { ...scenario, hog: [...scenario.hog, '--source-root', NATIVE_SOURCES] }
+}
 
 const OUTSIDE_SOURCES = `${NATIVE_SOURCES}-vendor`
 const placeSourcesOutsideRoot = (): void => {
@@ -379,10 +390,10 @@ const placeSourcesOutsideRoot = (): void => {
 }
 
 SCENARIOS.push(
-    native('sources-linux', 'linux', linux, { args: withSources, setup: placeSources }),
-    native('sources-apple', 'apple', apple, { args: withSources, setup: placeSources }),
-    native('sources-loose', 'apple-loose', appleLoose, { args: withSources, setup: placeSources }),
-    native('sources-skip-on-conflict', 'linux', linux, {
+    sourced('sources-linux', 'linux', linux, { args: withSources, setup: placeSources }),
+    sourced('sources-apple', 'apple', apple, { args: withSources, setup: placeSources }),
+    sourced('sources-loose', 'apple-loose', appleLoose, { args: withSources, setup: placeSources }),
+    sourced('sources-skip-on-conflict', 'linux', linux, {
         args: [...withSources, '--skip-on-conflict'],
         server: 'hash-mismatch',
         setup: placeSources,

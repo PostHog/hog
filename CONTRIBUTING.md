@@ -580,7 +580,8 @@ hog uploads the same bytes and content hashes as posthog-cli, so either CLI can 
 - `posthog-cli sourcemap`, `hermes`, `proguard`, `dsym` and `symbol-sets upload` are `hog error-tracking`, with paths as arguments instead of `--directory` and `--path`
 - hog reads dSYM bundles itself, so it needs neither Xcode's `dwarfdump` nor `lipo`, and uploads dSYMs from Linux too
 - `--include-source` reads a binary's DWARF itself, with the same rules as posthog-cli, to bundle the source files it names. Where posthog-cli crashes on a malformed binary, hog uploads it without sources
-- `--source-root <folder>` with `--include-source` bundles only the source files inside that folder, as in posthog-cli. For Flutter `.symbols` files, pass your app's `lib` folder to leave out the Flutter SDK's sources.
+- `--include-source` bundles only the source files inside the project: the folder of `posthog.json`, or else the git repository hog runs in, or else the folder hog runs in. posthog-cli bundles every source file the binary names. hog warns with the number of files it left out
+- `--source-root <folder>` with `--include-source` bundles only the source files inside that folder, as in posthog-cli. Pass it when the sources are outside the project. For Flutter `.symbols` files, pass your app's `lib` folder to leave out the Flutter SDK's sources.
 - native releases come from the flags, `posthog.json` or git, as in `posthog-cli symbol-sets upload`. hog doesn't read the release from the dSYM's `Info.plist`, as `posthog-cli dsym upload` does
 - `upload` sends only Hermes maps it detects. posthog-cli treats every JSON file in the folder as a map, and fails when it finds Metro's map there
 - hog walks folders in sorted order and skips `node_modules`, `.git` and symlinks, so two machines visit the same files in the same order

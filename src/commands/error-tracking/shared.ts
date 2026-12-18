@@ -88,13 +88,13 @@ export const UPLOAD_OPTIONS = {
     includeSource: {
         type: 'boolean',
         description:
-            'dSYM and native files: bundle the source files their debug info names, and replace what PostHog has',
+            'dSYM and native files: bundle the source files inside your project that their debug info names, and replace what PostHog has',
     },
     sourceRoot: {
         type: 'string',
         placeholder: 'folder',
         description:
-            'With --include-source: bundle only the source files inside this folder, such as the lib folder of a Flutter app',
+            'With --include-source: bundle the source files inside this folder instead of your project, such as the lib folder of a Flutter app',
     },
     batchSize: {
         type: 'string',

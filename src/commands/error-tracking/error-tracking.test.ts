@@ -1295,7 +1295,7 @@ describe('hog error-tracking upload', () => {
         expect(result.error()).toMatchObject({ code, hint: expect.any(String) })
     })
 
-    test('--source-root without a readable source inside it warns and uploads the binary without sources', async () => {
+    test('--include-source bundles the sources inside the project, or inside --source-root when it is given', async () => {
         // On Windows, hog-worker reads the DWARF's drive-less source paths on the drive the tests run from.
         const sources = resolve('/tmp/hog-parity-native')
         // A string comparison would count the sources as inside this sibling, whose name is a prefix of theirs.
@@ -1315,13 +1315,26 @@ describe('hog error-tracking upload', () => {
         try {
             const withoutSources = await plan([])
             const scoped = await plan(['--include-source', '--source-root', sourceRoot])
+            const inProject = await plan(['--include-source'])
+            const widened = await plan(['--include-source', '--source-root', sources])
 
+            const bare = withoutSources.json(UploadOutput).symbolSets[0]!.contentHash
             expect(scoped.exitCode).toBe(EXIT_SUCCESS)
             const output = scoped.json(UploadOutput)
             expect(output.warnings).toEqual([
                 expect.stringContaining(`no readable source files inside ${sourceRoot} for checkout`),
             ])
-            expect(output.symbolSets[0]!.contentHash).toBe(withoutSources.json(UploadOutput).symbolSets[0]!.contentHash)
+            expect(output.symbolSets[0]!.contentHash).toBe(bare)
+
+            expect(inProject.exitCode).toBe(EXIT_SUCCESS)
+            // The warning names the path as the debug information has it, also on Windows.
+            expect(inProject.json(UploadOutput).warnings).toEqual([
+                `hog left out 2 source files outside ${folder}, such as /tmp/hog-parity-native/checkout.c. Pass --source-root <folder> to bundle the source files inside that folder instead.`,
+            ])
+            expect(inProject.json(UploadOutput).symbolSets[0]!.contentHash).toBe(bare)
+
+            expect(widened.json(UploadOutput).warnings).toEqual([])
+            expect(widened.json(UploadOutput).symbolSets[0]!.contentHash).not.toBe(bare)
         } finally {
             rmSync(sources, { recursive: true, force: true })
             rmSync(sourceRoot, { recursive: true, force: true })

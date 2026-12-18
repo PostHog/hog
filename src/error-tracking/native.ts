@@ -3,6 +3,7 @@ import { join, relative, resolve } from 'node:path'
 
 import type { Context } from '@/core/context'
 import { canonical, isInside, realPath } from '@/core/paths'
+import { plural } from '@/core/text'
 
 import { isDsymBundle, isIgnored, mapsBeside, type Artifact, type Root } from './discover'
 import { sameWindowsLocation } from './location'
@@ -79,6 +80,27 @@ function insideSourceRoot(root: string): (path: string) => boolean {
         } catch {
             return false
         }
+    }
+}
+
+// A binary can come from someone else, and its DWARF can name any file on the machine, so without
+// `--source-root` only the files inside the project are read. A path that doesn't resolve stays:
+// the worker reports it as unreadable, and a binary whose sources are all missing packs the same
+// bytes as in posthog-cli.
+function insideProject(project: string, outside: Set<string>): (path: string) => boolean {
+    const realProject = canonical(project)
+    return (path) => {
+        let real: string
+        try {
+            real = realPath(path)
+        } catch {
+            return true
+        }
+        if (isInside(realProject, real)) {
+            return true
+        }
+        outside.add(path)
+        return false
     }
 }
 
@@ -242,6 +264,7 @@ export async function packageNative(
     cwd: string,
     includeSource: boolean,
     sourceRoot: string | undefined,
+    project: string,
     folder: string | null,
     skipped: Skip[],
     warnings: string[]
@@ -311,7 +334,8 @@ export async function packageNative(
     }
     const found = await worker.sourcePaths([...plans.values()].map(({ id }) => id))
 
-    const inRoot = sourceRoot === undefined ? () => true : insideSourceRoot(sourceRoot)
+    const outside = new Set<string>()
+    const inRoot = sourceRoot === undefined ? insideProject(project, outside) : insideSourceRoot(sourceRoot)
     const sourceLists: string[][] = []
     const listOf = new Map<string, number>()
     for (const [index, [sourceKey, plan]] of [...plans].entries()) {
@@ -341,6 +365,11 @@ export async function packageNative(
                 warnings.push(warning)
             }
         }
+    }
+    if (outside.size > 0) {
+        warnings.push(
+            `hog left out ${plural(outside.size, 'source file')} outside ${project}, such as ${[...outside].sort()[0]}. Pass --source-root <folder> to bundle the source files inside that folder instead.`
+        )
     }
 
     const items: PackItem[] = packables.map(({ id, chunkId, sourceKey, bundle }) => ({
