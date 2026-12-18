@@ -3,7 +3,7 @@ import { stringify } from 'yaml'
 
 import { defineCommand } from '@/core/command'
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE, HogError } from '@/core/errors'
-import { Output } from '@/core/output'
+import { escapeControls, Output } from '@/core/output'
 import { absolutePath, confinedWritePath, isInside, realWritePath } from '@/core/paths'
 import { plural } from '@/core/text'
 import { findEndpoints, findVariableTypes, readAllEndpoints } from '@/endpoints/api'
@@ -37,7 +37,7 @@ function pullPlanLines(plan: PlannedItem[], style: Styler): string[] {
     return plan
         .filter((item) => item.action !== 'skip')
         .flatMap((item) => [
-            `${actionLabel(item.action, style)}  ${style(item.path, 'bold')}`,
+            `${actionLabel(item.action, style)}  ${style(escapeControls(item.path), 'bold')}`,
             ...indent(item.changes.flatMap((change) => changeLines(change, 'pull', style))),
         ])
 }
@@ -220,7 +220,7 @@ export default defineCommand({
             out.report({
                 status: warnings.length > 0 ? 'partial' : 'done',
                 result: `Wrote ${plural(result.written.length, 'file')}`,
-                effects: result.written,
+                effects: result.written.map(escapeControls),
                 warnings,
             })
             return

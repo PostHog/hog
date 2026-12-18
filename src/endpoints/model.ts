@@ -33,7 +33,10 @@ export function scheduleFor(seconds: number | null | undefined): Schedule | unde
 // The same fields and names as the files posthog-cli writes, so either CLI reads the other's files.
 export const EndpointFile = z
     .strictObject({
-        name: z.string().min(1, 'name is required'),
+        name: z
+            .string()
+            .min(1, 'name is required')
+            .regex(/^\P{Cc}*$/u, 'name has control characters'),
         description: z.string().optional(),
         query: z.string().optional(),
         query_definition: z.record(z.string(), z.unknown()).optional(),

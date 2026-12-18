@@ -4,6 +4,7 @@ import type { ApiKeyAccess, ApiToolLibrary } from '@posthog/sdk'
 
 import { defineCommand } from '@/core/command'
 import type { Context } from '@/core/context'
+import { escapeControls } from '@/core/output'
 import { plural } from '@/core/text'
 import { ApiError } from '@/posthog/api'
 import { apiConnection, credentialAccess, groupSlug, unwrap } from '@/posthog/api-tools'
@@ -78,7 +79,7 @@ export default defineCommand({
     },
 
     human({ result, out }) {
-        out.line(`Scopes: ${result.scopes.join(', ') || 'none'}`)
+        out.line(escapeControls(`Scopes: ${result.scopes.join(', ') || 'none'}`))
         out.line(`Usable tools: ${result.usable} of ${result.tools}`)
         if (result.missingScopes.length > 0) {
             out.line()
@@ -95,7 +96,7 @@ export default defineCommand({
             const reach =
                 result.scopedProjects.length > 0
                     ? `projects ${result.scopedProjects.join(', ')}`
-                    : `organizations ${result.scopedOrganizations.join(', ')}`
+                    : `organizations ${escapeControls(result.scopedOrganizations.join(', '))}`
             warnings.push(`The key can't reach project ${result.projectId}. It only reaches ${reach}.`)
         }
         const more = result.missingScopes.length - TOP_SCOPES
