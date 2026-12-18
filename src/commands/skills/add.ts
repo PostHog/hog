@@ -1,4 +1,4 @@
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { z } from 'zod'
 
 import type { SkillAssetStatus, SkillsLibrary, SkillsRelease } from '@posthog/sdk'
@@ -204,6 +204,21 @@ export default defineCommand({
                 'unknown_skill',
                 `Unknown ${unknown.length === 1 ? 'skill' : 'skills'} ${quoted}.`,
                 LIST_HINT
+            )
+        }
+
+        // A skill installs into a folder of its own name, directly in the skills folder. A name that resolves
+        // anywhere else, such as `.`, would make the skills folder itself the folder to write or replace.
+        const misplaced = names.filter((name) =>
+            targets.some(({ folder }) => dirname(join(root, folder, name)) !== join(root, folder))
+        )
+        if (misplaced.length > 0) {
+            const quoted = misplaced.map((name) => `"${name}"`).join(', ')
+            throw new HogError(
+                'invalid_skill_id',
+                `hog can't add ${quoted}, because a skill name must be one folder name.`,
+                LIST_HINT,
+                EXIT_USAGE
             )
         }
 
