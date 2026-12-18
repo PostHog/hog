@@ -8,7 +8,7 @@ import type { Runtime } from '@/core/runtime'
 import { parseOrThrow } from '@/core/schema'
 
 import { NetworkError, type HttpResponse } from './api'
-import { hostKey, HostSchema, hostUrl, regionOf, type Host } from './host'
+import { HostSchema, hostUrl, onHost, regionOf, type Host } from './host'
 import { ProjectIdSchema, type ProjectId } from './ids'
 import { HOG_CLIENT_ID, OAuthErrorBody, OAuthLogin, oauthPost, TokenResponse } from './oauth'
 import { stepUpCommand } from './scope-challenge'
@@ -258,10 +258,9 @@ const DeviceAuthorizationResponse = z.object({
     interval: z.number().optional(),
 })
 
-// hog opens the approval page only on the host it logs in to. A server that names another origin could
-// send the person to a look-alike page, and the code check wouldn't catch it: that server chose the code.
+// The code check wouldn't catch a look-alike page on another origin: the server that named it chose the code.
 function approvalUrl(host: Host, userCode: string, named: string): string {
-    if (URL.canParse(named) && new URL(named).origin === hostKey(host)) {
+    if (onHost(host, named)) {
         return named
     }
     const url = hostUrl(host, 'device')

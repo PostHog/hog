@@ -2,6 +2,7 @@ import { defineCommand } from '@/core/command'
 import { HogError } from '@/core/errors'
 import { escapeControls } from '@/core/output'
 import { getEndpoint } from '@/endpoints/api'
+import { hostKey, onHost } from '@/posthog/host'
 
 import { SCOPES_READ } from './shared'
 
@@ -16,6 +17,10 @@ export default defineCommand({
         const endpoint = await getEndpoint(await ctx.posthog(), args.name)
         if (!endpoint.ui_url) {
             throw new HogError('no_ui_url', `PostHog didn't return a link for ${args.name}.`)
+        }
+        const { host } = (await ctx.session()).current
+        if (!onHost(host, endpoint.ui_url)) {
+            throw new HogError('unexpected_response', `PostHog sent a link that isn't on ${hostKey(host)}.`)
         }
         const opened = ctx.mode.agent === undefined && (await ctx.runtime.openUrl(endpoint.ui_url))
         return { name: endpoint.name, url: endpoint.ui_url, opened }
