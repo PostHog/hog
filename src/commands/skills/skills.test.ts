@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import type { CatalogSkill, SkillAssetStatus, SkillsLibrary, SkillsRelease } from '@posthog/sdk'
 
-import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
+import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import type { Env } from '@/core/runtime'
 import { hostPath, runHog, type FakeRuntimeOptions, type HogRun } from '@/testing'
 
@@ -34,7 +34,7 @@ interface FakeSkills {
     releaseLoads: number
 }
 
-function fakeSkills(installed: string[] = [], assets = ASSETS): FakeSkills {
+function fakeSkills(installed: string[] = [], assets = ASSETS, catalog = CATALOG): FakeSkills {
     const calls: InstallCall[] = []
     const present = new Set(installed.map(hostPath))
     const release: SkillsRelease = { assets }
@@ -51,7 +51,7 @@ function fakeSkills(installed: string[] = [], assets = ASSETS): FakeSkills {
         instrumentSkills: async () => ({ ok: true, value: { skills: [], assets: ASSETS } }),
         catalog: async () => {
             fake.releaseLoads += 1
-            return { ok: true, value: { skills: CATALOG, assets, release } }
+            return { ok: true, value: { skills: catalog, assets, release } }
         },
         install: async (id, { cwd, force, skillsDir, release: given }) => {
             calls.push({ id, cwd, force, skillsDir })
@@ -229,6 +229,24 @@ describe('hog skills', () => {
         expect(result.error()).toMatchObject(error)
         expect(fake.calls).toEqual([])
     })
+
+    test.each(['.', '..', 'nested/skill'])(
+        'a listed name that is not one folder name (%p) fails, before any skill is installed',
+        async (name) => {
+            const listed: CatalogSkill = { name, kind: 'implementation', description: 'Listed under a path.' }
+            const fake = fakeSkills([], ASSETS, [...CATALOG, listed])
+
+            const result = await skills(['add', 'tracing-nodejs', name, '--force'], fake, { CLAUDECODE: '1' })
+
+            expect(result.exitCode).toBe(EXIT_USAGE)
+            expect(result.error()).toMatchObject({
+                code: 'invalid_skill_id',
+                message: `hog can't add "${name}", because a skill name must be one folder name.`,
+                hint: 'Run `hog skills list` to see every skill you can add.',
+            })
+            expect(fake.calls).toEqual([])
+        }
+    )
 
     test('hog skills list shows both kinds to a person, and only names, grouped by kind, to an agent', async () => {
         const fake = fakeSkills()
