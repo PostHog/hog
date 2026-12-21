@@ -1,6 +1,6 @@
+import { postBatch, SEND_TIMEOUT_MS, TelemetryBatch } from './capture'
 import { EXIT_SUCCESS } from './errors'
 import { parseJsonOrUndefined } from './json'
-import { postBatch, SEND_TIMEOUT_MS, TelemetryBatch } from './telemetry'
 
 // `index.ts` checks for this before parsing the command line, so no command may take this name.
 export const TELEMETRY_WORKER_ARG = 'telemetry-worker'

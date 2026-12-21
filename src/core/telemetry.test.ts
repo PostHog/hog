@@ -8,9 +8,9 @@ import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing
 import { VERSION } from '@/version'
 
 import { SMALL_MAPPING } from '../../test/parity/fixtures'
+import { TelemetryBatch } from './capture'
 import { detectCi } from './ci'
 import { parseJsonOrUndefined } from './json'
-import { TelemetryBatch } from './telemetry'
 
 const TELEMETRY = 'https://us.i.posthog.com/i/v1/analytics/events'
 const ON = { telemetryToken: 'phc_test' }
