@@ -168,6 +168,15 @@ export function loginQuery(
     return { host, projectId: envProjectId(runtime), configPath, configHost, configProjectId }
 }
 
+// Where a command's credentials come from: the host they are for, and how to get them. Finding one never
+// opens the keychain or asks for a token. `open` does, and answers nothing when the source has none after all.
+interface FoundSource {
+    host: Host
+    open(): Promise<Credentials | undefined>
+}
+
+type FindSource = (runtime: Runtime, options: CredentialOptions) => Promise<FoundSource | undefined>
+
 // Every credential source, in order: HOG_PERSONAL_API_KEY in the environment, then in --dotenv-file,
 // then the OIDC token of a CI job that names a project, then what `hog auth login` stored. The global
 // host overrides the host a key in the environment or --dotenv-file carried. A stored login is kept
@@ -175,6 +184,8 @@ export function loginQuery(
 // HOG_PROJECT_ID. posthog.json comes from the repository, so its host only picks between the PostHog
 // Cloud regions: it gives a key that names no host its region, as it does a CI job's token, it picks a
 // stored login for that host, and otherwise it stops the command when the key belongs to another host.
+const SOURCES: readonly FindSource[] = [fromVariables, fromWorkload, fromLogin]
+
 export async function resolveCredentials(runtime: Runtime, options: CredentialOptions): Promise<Credentials> {
     return renewCredentials(runtime, await findCredentials(runtime, options))
 }
@@ -187,80 +198,134 @@ export async function renewCredentials(runtime: Runtime, credentials: Credential
 
 // The credentials as stored, before a stored login renews its key. Enough to tell which login it is.
 export async function findCredentials(runtime: Runtime, options: CredentialOptions): Promise<Credentials> {
-    const checkConfigHost = (host: Host): void => {
-        const { configHost } = options
-        if (options.host === undefined && configHost !== undefined && hostKey(configHost) !== hostKey(host)) {
-            throw new HogError(
-                'host_mismatch',
-                `posthog.json sets the host to ${configHost}, but your credentials are for ${host}.`,
-                `Pass --host ${configHost} or set HOG_HOST to send your credentials there, or log in to that host with \`hog auth login --host ${configHost}\`.`,
-                EXIT_USAGE
-            )
+    for (const find of options.envOnly ? [fromVariables] : SOURCES) {
+        const credentials = await (await find(runtime, options))?.open()
+        if (credentials) {
+            return credentials
         }
     }
-    const keyFrom = (raw: RawCredentials): PersonalAPIKey => {
-        const failure = { code: 'invalid_credentials' }
-        const host =
-            options.host ??
-            (raw.host === undefined ? (cloudRegion(options.configHost) ?? DEFAULT_HOST) : parseHost(raw.host, failure))
-        checkConfigHost(host)
-        return new PersonalAPIKey({ host, projectId: raw.projectId, apiKey: parsePersonalApiKey(raw.apiKey, failure) })
-    }
 
+    const { provider, projectId } = workloadJob(runtime, options)
+    throw new HogError(
+        'not_authenticated',
+        "hog couldn't find PostHog credentials.",
+        notAuthenticatedHint(provider, projectId)
+    )
+}
+
+// The host a command's calls go to, for a caller that needs no login. A source that fails here counts as
+// missing, and fails the command once it needs the credentials.
+export async function credentialHost(runtime: Runtime, options: CredentialOptions): Promise<Host | undefined> {
+    for (const find of SOURCES) {
+        const source = await find(runtime, options).catch(() => undefined)
+        if (source) {
+            return source.host
+        }
+    }
+    // posthog.json comes with the repository, so on its own it only picks a Cloud region.
+    const named = options.host ?? cloudRegion(options.configHost)
+    return named ?? fallbackHost(await readSettings(runtime).catch(() => ({ logins: [], pendingRemovals: [] })))
+}
+
+function checkConfigHost({ host, configHost }: CredentialOptions, keyHost: Host): void {
+    if (host === undefined && configHost !== undefined && hostKey(configHost) !== hostKey(keyHost)) {
+        throw new HogError(
+            'host_mismatch',
+            `posthog.json sets the host to ${configHost}, but your credentials are for ${keyHost}.`,
+            `Pass --host ${configHost} or set HOG_HOST to send your credentials there, or log in to that host with \`hog auth login --host ${configHost}\`.`,
+            EXIT_USAGE
+        )
+    }
+}
+
+function keyFrom(raw: RawCredentials, options: CredentialOptions): PersonalAPIKey {
+    const failure = { code: 'invalid_credentials' }
+    const host =
+        options.host ??
+        (raw.host === undefined ? (cloudRegion(options.configHost) ?? DEFAULT_HOST) : parseHost(raw.host, failure))
+    checkConfigHost(options, host)
+    return new PersonalAPIKey({ host, projectId: raw.projectId, apiKey: parsePersonalApiKey(raw.apiKey, failure) })
+}
+
+// The environment, then --dotenv-file, which hold the same variables.
+async function fromVariables(runtime: Runtime, options: CredentialOptions): Promise<FoundSource | undefined> {
     const fromEnv = fromLookup(envLookup(runtime), options.configProjectId)
     if (fromEnv) {
-        return { key: keyFrom(fromEnv), source: 'env', storage: null }
+        const key = keyFrom(fromEnv, options)
+        return { host: key.host, open: async () => ({ key, source: 'env', storage: null }) }
     }
 
-    const dotenvFile = options.dotenvFile
-    if (dotenvFile) {
-        const contents = await readDotenv(runtime, dotenvFile)
-        if (contents !== undefined) {
-            const values = parseDotenv(contents, dotenvFile)
-            const fromFile = fromLookup((name) => values.get(name) || undefined, options.configProjectId)
-            if (!fromFile) {
-                throw new HogError(
-                    'not_authenticated',
-                    `hog couldn't find HOG_PERSONAL_API_KEY and a project ID in the environment, posthog.json or ${dotenvFile}.`,
-                    `Add HOG_PERSONAL_API_KEY to the file, or remove --dotenv-file. ${PROJECT_SETTINGS_HINT}.`
-                )
-            }
-            return { key: keyFrom(fromFile), source: 'dotenv-file', path: dotenvFile, storage: null }
+    const { dotenvFile } = options
+    const contents = dotenvFile ? await readDotenv(runtime, dotenvFile) : undefined
+    if (!dotenvFile || contents === undefined) {
+        return undefined
+    }
+    const values = parseDotenv(contents, dotenvFile)
+    const fromFile = fromLookup((name) => values.get(name) || undefined, options.configProjectId)
+    if (!fromFile) {
+        throw new HogError(
+            'not_authenticated',
+            `hog couldn't find HOG_PERSONAL_API_KEY and a project ID in the environment, posthog.json or ${dotenvFile}.`,
+            `Add HOG_PERSONAL_API_KEY to the file, or remove --dotenv-file. ${PROJECT_SETTINGS_HINT}.`
+        )
+    }
+    const key = keyFrom(fromFile, options)
+    return { host: key.host, open: async () => ({ key, source: 'dotenv-file', path: dotenvFile, storage: null }) }
+}
+
+async function fromWorkload(runtime: Runtime, options: CredentialOptions): Promise<FoundSource | undefined> {
+    const { provider, projectId } = workloadJob(runtime, options)
+    if (!provider || !projectId) {
+        return undefined
+    }
+    const host = workloadHost(options)
+    return {
+        host,
+        open: async () => {
+            const key = await exchangeWorkloadToken(runtime, { host, projectId, provider })
+            return key && { key, source: 'workload', storage: new MemoryKeyStorage(key) }
+        },
+    }
+}
+
+async function fromLogin(runtime: Runtime, options: CredentialOptions): Promise<FoundSource | undefined> {
+    const settings = await readSettings(runtime).catch((error: unknown) => {
+        // Without a home folder hog has no logins, so the way in is the environment.
+        if (error instanceof HogError && error.code === 'no_home_directory') {
+            throw new HogError(
+                'not_authenticated',
+                "hog couldn't find PostHog credentials or a home folder to read them from.",
+                `${error.hint} Or set HOG_PERSONAL_API_KEY to skip logging in. ${PROJECT_SETTINGS_HINT}.`
+            )
         }
-    }
+        throw error
+    })
 
-    const { provider: workloadProvider, projectId: workloadProjectId } = workloadJob(runtime, options)
-    if (!options.envOnly && workloadProvider && workloadProjectId) {
-        const key = await exchangeWorkloadToken(runtime, {
-            host: workloadHost(options),
-            projectId: workloadProjectId,
-            provider: workloadProvider,
-        })
-        if (key) {
-            return { key, source: 'workload', storage: new MemoryKeyStorage(key) }
+    const query = loginQuery(runtime, options)
+    const { choice, record } = chooseLogin(settings, query)
+    if (!record) {
+        if (choice.host !== null && choice.projectId !== null && settings.logins.length > 0) {
+            throw new ProjectMismatch(query, { host: choice.host, projectId: choice.projectId }, settings)
         }
+        // posthog.json names a host hog has no login to, and the last login is to another host.
+        const lastHost = fallbackHost(settings)
+        if (lastHost) {
+            checkConfigHost(options, lastHost)
+        }
+        return undefined
     }
 
-    if (!options.envOnly) {
-        const settings = await readSettings(runtime).catch((error: unknown) => {
-            // Without a home folder hog has no logins, so the way in is the environment.
-            if (error instanceof HogError && error.code === 'no_home_directory') {
-                throw new HogError(
-                    'not_authenticated',
-                    "hog couldn't find PostHog credentials or a home folder to read them from.",
-                    `${error.hint} Or set HOG_PERSONAL_API_KEY to skip logging in. ${PROJECT_SETTINGS_HINT}.`
-                )
+    return {
+        // A login is for one path on its origin, and calls go there even when posthog.json names
+        // another path on the same origin.
+        host: record.host,
+        open: async () => {
+            const login = await readLogin(runtime, settings, record)
+            if (!login) {
+                return undefined
             }
-            throw error
-        })
-
-        const query = loginQuery(runtime, options)
-        const { choice, record } = chooseLogin(settings, query)
-        const login = record && (await readLogin(runtime, settings, record))
-
-        if (login) {
             // Before a renewal, so hog never renews a key it then refuses to send.
-            checkConfigHost(login.key.host)
+            checkConfigHost(options, login.key.host)
             // Logins are kept per origin, so another path on it is another PostHog the login isn't for.
             if (options.host !== undefined && options.host !== login.key.host) {
                 throw new HogError(
@@ -270,35 +335,16 @@ export async function findCredentials(runtime: Runtime, options: CredentialOptio
                     EXIT_USAGE
                 )
             }
-
-            const { store } = login
-
             return {
                 key: login.key,
                 source: 'store',
-                store: store.kind,
-                path: store.path,
+                store: login.store.kind,
+                path: login.store.path,
                 storage: loginStorage(runtime, login),
                 choice,
             }
-        }
-
-        if (!record && choice.host !== null && choice.projectId !== null && settings.logins.length > 0) {
-            throw new ProjectMismatch(query, { host: choice.host, projectId: choice.projectId }, settings)
-        }
-
-        // posthog.json names a host hog has no login to, and the last login is to another host.
-        const lastHost = fallbackHost(settings)
-        if (!record && lastHost) {
-            checkConfigHost(lastHost)
-        }
+        },
     }
-
-    throw new HogError(
-        'not_authenticated',
-        "hog couldn't find PostHog credentials.",
-        notAuthenticatedHint(workloadProvider, workloadProjectId)
-    )
 }
 
 function workloadJob(

@@ -3,11 +3,11 @@ import type { ApiToolLibrary, SkillsLibrary } from '@posthog/sdk'
 import { PostHogApi } from '@/posthog/api'
 import { resolveCatalog, type ResolvedCatalog } from '@/posthog/api-catalog'
 import {
+    credentialHost,
     findCredentials,
     loginQuery,
     posthogPath,
     renewCredentials,
-    resolveCredentials,
     workloadExchangeHost,
     type CredentialOptions,
     type Credentials,
@@ -16,9 +16,8 @@ import { FeatureFlags, type FlagsLogin } from '@/posthog/feature-flags'
 import { cloudRegion, REGIONS, type Host } from '@/posthog/host'
 import { parseProjectId } from '@/posthog/ids'
 import { KeySession } from '@/posthog/key-session'
-import { chooseLogin, type LoginQuery } from '@/posthog/login/choose'
+import type { LoginQuery } from '@/posthog/login/choose'
 import { canStepUp } from '@/posthog/scope-challenge'
-import { fallbackHost, readSettings } from '@/posthog/settings'
 
 import { type Mode, personAtTerminal } from './agent'
 import type { CommandTree } from './command'
@@ -204,37 +203,15 @@ export class Context {
         return library
     }
 
-    // The host API calls go to, picked the way `resolveCredentials` picks it but without reading the
-    // keychain, since browsing tools needs no login. The catalog sets each call's method and path, so it
-    // must come from the PostHog that gets the calls.
+    // The host API calls go to, found without reading the keychain, since browsing tools needs no login.
+    // The catalog sets each call's method and path, so it must come from the PostHog that gets the calls.
     private async apiHost(): Promise<Host | undefined> {
         const requested = await this.requestedCredentials?.catch(() => undefined)
         if (requested) {
             return requested.key.host
         }
         const options = await this.credentialOptions().catch(() => undefined)
-        if (options === undefined) {
-            return this.globals.host
-        }
-        // A key in the environment or --dotenv-file carries its own host, and reading it needs no keychain.
-        const fromEnv = await resolveCredentials(this.runtime, { ...options, envOnly: true }).catch(() => undefined)
-        if (fromEnv) {
-            return fromEnv.key.host
-        }
-        const workloadHost = orUndefined(() => workloadExchangeHost(this.runtime, options))
-        if (workloadHost) {
-            return workloadHost
-        }
-        const settings = await readSettings(this.runtime).catch(() => undefined)
-        // A login is for one path on its origin, and calls go there even when posthog.json names
-        // another path on the same origin.
-        const loginHost =
-            settings && orUndefined(() => chooseLogin(settings, loginQuery(this.runtime, options)).record?.host)
-        if (loginHost) {
-            return loginHost
-        }
-        // posthog.json comes with the repository, so on its own it only picks a Cloud region.
-        return options.host ?? cloudRegion(options.configHost) ?? (settings && fallbackHost(settings))
+        return options === undefined ? this.globals.host : credentialHost(this.runtime, options)
     }
 
     // The PostHog agent skills, saved in ~/.posthog/skills for when a download fails. Without a home
