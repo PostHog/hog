@@ -2,6 +2,7 @@ import { CommanderError } from 'commander'
 
 import { COMMANDS } from '@/commands'
 import feedback from '@/commands/feedback'
+import { isListed } from '@/core/command'
 import { EXIT_CANCELLED, EXIT_USAGE, HogError } from '@/core/errors'
 import { describeCommands } from '@/core/manifest'
 import { ApiError } from '@/posthog/api'
@@ -70,7 +71,22 @@ function unknownCommand(name: string, sentence: string): HogError {
     )
 }
 
-function usageError({ code, message }: CommanderError): HogError {
+function missingCommand({ names, node }: ResolvedRoute): HogError {
+    const commands = Object.entries(node?.kind === 'group' ? node.commands : COMMANDS)
+        .filter(([, child]) => isListed(child))
+        .map(([name]) => name)
+    return new HogError(
+        'usage_error',
+        `\`${['hog', ...names].join(' ')}\` needs a command.`,
+        `Choose a command: ${commands.join(', ')}.`,
+        EXIT_USAGE
+    )
+}
+
+function usageError({ code, message }: CommanderError, route: ResolvedRoute): HogError {
+    if (code === 'commander.help') {
+        return missingCommand(route)
+    }
     const text = message.replace(/^error: /, '')
     const sentence = text.charAt(0).toUpperCase() + text.slice(1)
     if (code === 'commander.unknownCommand') {
@@ -84,12 +100,12 @@ function usageError({ code, message }: CommanderError): HogError {
     return new HogError('usage_error', sentence, hint, EXIT_USAGE)
 }
 
-export function toHogError(caught: unknown): HogError {
+export function toHogError(caught: unknown, route: ResolvedRoute): HogError {
     if (caught instanceof HogError) {
         return caught
     }
     if (caught instanceof CommanderError) {
-        return usageError(caught)
+        return usageError(caught, route)
     }
     return new HogError('internal_error', caught instanceof Error ? caught.message : String(caught))
 }

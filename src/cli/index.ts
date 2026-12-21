@@ -90,9 +90,10 @@ async function runCommand(
         if (caught instanceof CommanderError && caught.exitCode === EXIT_SUCCESS) {
             return undefined
         }
-        failure = toHogError(caught)
+        const route = resolveRoute(tokens)
+        failure = toHogError(caught, route)
         state.exitCode = failure.exitCode
-        new Output(runtime, mode).error(failure, feedbackCommand(resolveRoute(tokens), failure))
+        new Output(runtime, mode).error(failure, feedbackCommand(route, failure))
         if (NO_FAIL_CODES.includes(failure.exitCode)) {
             captureFailure(telemetry, state.command, failure, caught)
         }
