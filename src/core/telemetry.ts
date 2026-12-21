@@ -127,7 +127,7 @@ export class Telemetry {
     private installKind: Promise<InstallKind | null> | undefined
     commandName: string | undefined
     credentials: (() => Promise<Credentials>) | undefined
-    // Properties for this run's usage event, which cli.ts sends when the run ends. A command adds
+    // Properties for this run's usage event, which src/cli/ sends when the run ends. A command adds
     // them while it runs, so they go out even when it then fails.
     private readonly run: Record<string, unknown> = {}
     // Events other code still builds, such as the API tool library's, which must be queued before
