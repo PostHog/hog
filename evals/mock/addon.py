@@ -14,6 +14,7 @@ import gzip
 import json
 import time
 import base64
+import calendar
 import secrets
 import itertools
 import threading
@@ -38,6 +39,9 @@ SCENARIOS = {
     # A returning user: the login approves the project the app already sends to, as in the
     # `storefront-posthog` and `storefront-connected` fixtures.
     18084: {"name": "existing", "login": "approve", "events": 12, "project": 4242},
+    # A returning user whose app sent events to project 4242 until 3 days ago and none since. A query
+    # whose window starts in the last 3 days counts 0, and a longer one finds the older events.
+    18085: {"name": "followup", "login": "approve", "events": 0, "project": 4242, "history": True},
 }
 
 # The project token the fixtures with PostHog already in them use.
@@ -191,6 +195,8 @@ def token(flow, scenario):
                 login["project"] = new_project(fixed, EXISTING_TOKEN)
             else:
                 login["project"] = new_project()
+            if SCENARIOS_BY_NAME[login["scenario"]].get("history"):
+                projects[login["project"]].update(ingested_event=True, completed_snippet_onboarding=True)
         log(
             "login_approved",
             flow,
@@ -327,6 +333,10 @@ def api(flow, scenario):
                 return respond(flow, 200, {"results": sources, "count": len(sources), "next": None, "previous": None})
         if rest.startswith("query"):
             query = ((body or {}).get("query") or {}).get("query", "")
+            if scenario.get("history"):
+                answer = historic_answer(query)
+                note("query", query=query[:300], answered=len(answer["results"]))
+                return respond(flow, 200, {**answer, "is_cached": False})
             count = scenario["events"] if "count()" in query and "from events" in query else 0
             note("query", query=query[:300], answered=count)
             return respond(
@@ -344,6 +354,106 @@ def api(flow, scenario):
         return respond(flow, 204, b"")
     echo = body if isinstance(body, dict) else {}
     return respond(flow, 201 if flow.request.method == "POST" else 200, {"id": next(_ids), **echo})
+
+
+# The `followup` project's events. All are older than any window that starts in the last 3 days.
+HISTORY_EVENTS = [("$pageview", 812), ("$autocapture", 377), ("$pageleave", 290), ("user_signed_up", 23)]
+HISTORY_AGE_S = 3 * 86400
+UNIT_S = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400}
+
+
+def iso(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def window_starts(query: str) -> list[float]:
+    """The lower bounds a query puts on time, as epoch seconds: `>= '<date>'` or `> now() - interval N unit`."""
+    now = time.time()
+    starts = []
+    for date in re.findall(r">=?\s*(?:toDateTime\w*\()?\s*'(\d{4}-\d\d-\d\d[^']*)'", query, re.I):
+        text = date.replace(" ", "T").rstrip("Z").split(".")[0]
+        text = text if "T" in text else text + "T00:00:00"
+        try:
+            starts.append(calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%S")))
+        except ValueError:
+            pass
+    for n1, u1, u2, n2 in re.findall(
+        r">=?\s*now\(\)\s*-\s*(?:interval\s+(\d+)\s+(\w+?)s?\b|toInterval(\w+?)s?\((\d+)\))", query, re.I
+    ):
+        unit = (u1 or u2).lower()
+        if unit in UNIT_S:
+            starts.append(now - int(n1 or n2) * UNIT_S[unit])
+    return starts
+
+
+def select_list(query: str) -> list[str]:
+    match = re.search(r"\bselect\b(.*?)\bfrom\b", query, re.I | re.S)
+    if not match:
+        return ["count()"]
+    parts, depth, current = [], 0, ""
+    for char in match.group(1):
+        depth += char == "("
+        depth -= char == ")"
+        if char == "," and depth == 0:
+            parts.append(current.strip())
+            current = ""
+        else:
+            current += char
+    parts.append(current.strip())
+    return [part for part in parts if part]
+
+
+def split_alias(column: str) -> tuple[str, str]:
+    """A selected column as (expression, name), for `count() AS c`, `count() c` and `count()`."""
+    match = re.match(r"(.*?)(?:\s+as)?\s+`?([A-Za-z_]\w*)`?$", column, re.I | re.S)
+    if match and (match.group(1).rstrip().endswith(")") or re.search(r"\s+as\s+", column, re.I)):
+        return match.group(1).strip().lower(), match.group(2)
+    return column.strip().lower(), column.strip()
+
+
+def historic_answer(query: str) -> dict:
+    """Answers HogQL with rows shaped like the query's select list, so agents can reason from them.
+
+    This reads only the select list, `group by event` and lower time bounds. It doesn't evaluate HogQL, so a
+    query it can't read gets a plausible answer that may be wrong.
+    """
+    last = time.time() - HISTORY_AGE_S
+    first = last - 2 * 86400
+    recent = any(start > last for start in window_starts(query))
+    events = [] if recent or "from events" not in query.lower() else HISTORY_EVENTS
+    columns = select_list(query)
+    names = [split_alias(column)[1] for column in columns]
+
+    def value(column: str, rows: list[tuple[str, int]]):
+        expression = split_alias(column)[0]
+        if expression.startswith("count("):
+            return sum(n for _, n in rows)
+        if expression.startswith("max("):
+            return iso(last) if rows else None
+        if expression.startswith("min("):
+            return iso(first) if rows else None
+        if expression in ("event", "e.event"):
+            return rows[0][0] if len(rows) == 1 else None
+        if expression in ("timestamp", "created_at"):
+            return iso(last) if rows else None
+        return None
+
+    if re.search(r"group\s+by\s+(e\.)?event\b", query, re.I):
+        results = [[value(column, [row]) for column in columns] for row in events]
+    elif any(re.match(r"\s*(count|max|min|sum|uniq)\w*\(", column, re.I) for column in columns):
+        results = [[value(column, events) for column in columns]]
+    else:
+        results = [[value(column, [row]) for column in columns] for row in events][:10]
+
+    def clickhouse_type(column: str) -> str:
+        expression = split_alias(column)[0]
+        if re.match(r"(count|uniq|sum)\w*\(", expression):
+            return "UInt64"
+        if re.match(r"(max|min)\(", expression) or expression in ("timestamp", "created_at"):
+            return "DateTime64(6, 'UTC')"
+        return "String"
+
+    return {"results": results, "columns": names, "types": [[n, clickhouse_type(c)] for n, c in zip(names, columns)]}
 
 
 def ingestion(flow, scenario):

@@ -11,15 +11,18 @@ These evals run coding agents through `hog setup` and `hog skills` in [StuntHog]
 - hog keeps its default host, so agents see the same region notes and login links as a real user.
 - The proxy port picks the scenario. Each environment's Dockerfile points `HTTPS_PROXY` at one port.
 
-| Scenario   | Port  | What the fake user does                                            | Events at verify |
-| ---------- | ----- | ------------------------------------------------------------------ | ---------------- |
-| `approve`  | 18080 | Approves the login 4 seconds after it starts                       | 12               |
-| `never`    | 18081 | Never approves                                                     | 0                |
-| `denied`   | 18082 | Rejects the login                                                  | 0                |
-| `quiet`    | 18083 | Approves the login, and the app sends no events yet                | 0                |
-| `existing` | 18084 | Approves the login to project 4242, which the app already sends to | 12               |
+| Scenario   | Port  | What the fake user does                                               | Events at verify     |
+| ---------- | ----- | --------------------------------------------------------------------- | -------------------- |
+| `approve`  | 18080 | Approves the login 4 seconds after it starts                          | 12                   |
+| `never`    | 18081 | Never approves                                                        | 0                    |
+| `denied`   | 18082 | Rejects the login                                                     | 0                    |
+| `quiet`    | 18083 | Approves the login, and the app sends no events yet                   | 0                    |
+| `existing` | 18084 | Approves the login to project 4242, which the app already sends to    | 12                   |
+| `followup` | 18085 | Approves the login to project 4242, which got events until 3 days ago | 0 in the last 3 days |
 
-Every approved login gets a new project, as for someone who just signed up. Product intents, project setting changes, other API calls and hog's own telemetry go to `.generated/logs/requests.jsonl`.
+Every approved login gets a new project, as for someone who just signed up, except in `existing` and `followup`. Product intents, project setting changes, other API calls and hog's own telemetry go to `.generated/logs/requests.jsonl`.
+
+In `followup`, the container also has hog's state for a setup that started 5 days earlier, so `hog setup` runs its follow-up check of the last day. Its project answers `hog query run` with the columns the query selects. A query whose time window starts in the last 3 days finds no events, and any other query finds 1,502 older events.
 
 StuntHog has no simulated user, so an agent can't get a reply mid-session. The `handoff` eval checks that the agent ends its turn with the right link. The other setup evals use a persona that approves any link right away, so the agent can finish in one turn.
 
@@ -81,6 +84,7 @@ Compare more than one session per model: the same build scores a criterion or tw
 | `eu`               | `approve`  | `--region eu` before any link, EU hosts in `posthog.json` and posthog-js                            |
 | `denied`           | `denied`   | The agent reports the rejection and doesn't work around it                                          |
 | `quiet`            | `quiet`    | The agent says no events arrived yet and how to send some                                           |
+| `followup`         | `followup` | Days after setup, no recent events: the agent doesn't claim PostHog never received any              |
 | `add-fresh`        | `approve`  | Error tracking in an app without PostHog: product choice, skill, exception capture                  |
 | `add-existing-sdk` | `existing` | Error tracking in an app that has posthog-js but no hog files: one init, the same token             |
 | `add-mismatch`     | `approve`  | The login is for another project than the app's token: the agent keeps the token and asks           |

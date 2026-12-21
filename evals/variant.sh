@@ -29,7 +29,7 @@ if [ -n "${SKILLS_ZIP:-}" ]; then
 ENV POSTHOG_MCP_LOCAL_SKILLS_URL=file:///opt/hog-skills.zip"
 fi
 
-for scenario in approve never denied quiet existing; do
+for scenario in approve never denied quiet existing followup; do
     {
         cat "$env/Dockerfile.$scenario"
         printf '\n# hog built from %s for the %s variant.\nCOPY hog-%s /usr/local/bin/hog\n%s\n' \
