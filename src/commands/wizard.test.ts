@@ -111,6 +111,13 @@ describe('the Wizard', () => {
             false,
         ],
         [
+            'an option hog does not know, without a product, goes to the Wizard',
+            ['setup', '--install-dir=app'],
+            {},
+            ['--install-dir=app'],
+            false,
+        ],
+        [
             'hog wizard passes the command and its options',
             ['wizard', 'error-tracking', '--install-dir', 'app'],
             {},

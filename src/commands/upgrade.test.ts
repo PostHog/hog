@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { EXIT_FAILURE, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { replaceExecutables } from '@/core/runtime'
-import { readJson, runHog, zipOf, type FakeRuntimeOptions } from '@/testing'
+import { fakePath, readJson, runHog, zipOf, type FakeRuntimeOptions } from '@/testing'
 import { extractAll } from '@/updates/archive'
 import type { Manifest } from '@/updates/manifest'
 
@@ -830,4 +830,17 @@ describe('release channels', () => {
         expect(result.executables).toEqual({})
         expect(readJson(result.files[CHANNEL_FILE] ?? '')).toEqual({ channel: 'stable' })
     })
+})
+
+test('on Windows, the next run removes the executables an upgrade replaced', async () => {
+    const running = { 'C:\\hog\\hog.exe': 'new', 'C:\\hog\\hog-worker.exe': 'new' }
+    const replaced = { 'C:\\hog\\hog.old.exe': 'old', 'C:\\hog\\hog-worker.old.exe': 'old' }
+
+    const result = await runHog(['commands'], {
+        platform: 'win32',
+        execPath: 'C:\\hog\\hog.exe',
+        files: { ...running, ...replaced },
+    })
+
+    expect(Object.keys(result.files).sort()).toEqual(Object.keys(running).map(fakePath).sort())
 })

@@ -110,6 +110,17 @@ describe('hog api', () => {
         )
     })
 
+    test('schema asks for the tool and the field by name', async () => {
+        const library: ApiToolLibrary = {
+            ...fakeLibrary([]),
+            schema: async (name, field) => ({ title: `${name} ${field}` }),
+        }
+
+        const result = await runHog(['api', 'schema', 'flag-list', 'filters.groups'], { apiTools: library })
+
+        expect(result.json()).toEqual({ title: 'flag-list filters.groups' })
+    })
+
     test.each([
         ['without credentials', {}, fakeLibrary([])],
         ['when the key lookup fails', { env: TEST_CREDENTIALS }, fakeLibrary([], { lookupFails: true })],

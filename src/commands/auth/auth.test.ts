@@ -1755,6 +1755,20 @@ describe('hog auth login', () => {
         ])
     })
 
+    test.each([
+        ['lacks the scope', ['openid', 'insight:read'], `Run \`hog auth add --host ${EU} endpoint:read\` to add`],
+        ['has the scope', ['openid', 'endpoint:read'], 'Check that you can access this project.'],
+    ])('a 403 that names no scope, for a login that %s, says what to check', async (_name, scopes, hint) => {
+        const result = await runHog(['endpoints', 'list'], {
+            env: { CLAUDECODE: '1' },
+            files: { [SETTINGS_FILE]: settingsJson(EU, { ...OAUTH_RECORD, scopes }) },
+            keychain: OAUTH_LOGIN.keychain,
+            respond: () => ({ status: 403, body: { code: 'permission_denied', detail: 'No access.' } }),
+        })
+
+        expect(result.error()).toMatchObject({ code: 'permission_denied', hint: expect.stringContaining(hint) })
+    })
+
     test('status treats a challenged 403 as a missing detail and asks nothing', async () => {
         const result = await runHog(['auth', 'status'], {
             stdoutIsTTY: true,

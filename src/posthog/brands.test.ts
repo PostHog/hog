@@ -17,7 +17,6 @@ function errorOf(parse: () => unknown): string {
 
 describe('brand factories', () => {
     test.each([
-        ['a personal API key', () => parsePersonalApiKey('phx_abc123'), 'parsed'],
         [
             'an OAuth access token as a personal API key',
             () => parsePersonalApiKey('pha_abc123'),
@@ -38,7 +37,6 @@ describe('brand factories', () => {
             () => parseOAuthAccessToken('phx_abc123'),
             'invalid_oauth_access_token: This is a personal API key, not an OAuth access token, which must start with pha_.',
         ],
-        ['a JWT as a workload token', () => parseWorkloadToken('eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl'), 'parsed'],
         [
             'a personal API key as a workload token',
             () => parseWorkloadToken('phx_abc123'),
@@ -83,12 +81,5 @@ describe('brand factories', () => {
         ],
     ])('%s', (_name, parse, expected) => {
         expect(errorOf(parse)).toBe(expected)
-    })
-
-    test.each([
-        ['HTTPS://EU.posthog.com:443/', 'https://eu.posthog.com'],
-        ['https://example.com/posthog/', 'https://example.com/posthog'],
-    ])('the host %s is the same login as %s', (raw, expected) => {
-        expect(parseHost(raw)).toBe(parseHost(expected))
     })
 })

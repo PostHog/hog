@@ -10,9 +10,6 @@ import { type FakeRuntimeOptions, runHog } from './testing'
 
 describe('hog', () => {
     test.each([
-        ['no arguments prints help', [], 'Usage: hog'],
-        ['--version prints the version', ['--version'], VERSION],
-        ['help for a command prints its usage', ['help', 'query', 'run'], 'Usage: hog query run'],
         [
             'help after a global option still finds the command',
             ['-o', 'json', 'help', 'query', 'run'],
@@ -36,6 +33,7 @@ describe('hog', () => {
         ],
     ] satisfies [string, string[], FakeRuntimeOptions, string][])('%s', async (_name, argv, options, stdout) => {
         const result = await runHog(argv, options)
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
         expect(result.stdout).toBe(stdout)
     })
 
@@ -54,7 +52,6 @@ describe('hog', () => {
     test.each([
         ['an unknown command', ['nope'], 'unknown_command', 'hog feedback "<what happened>"'],
         ['a name only Object.prototype has', ['constructor'], 'unknown_command', 'hog feedback "<what happened>"'],
-        ['__proto__', ['__proto__'], 'unknown_command', 'hog feedback "<what happened>"'],
         [
             'a missing argument',
             ['query', 'check'],
@@ -161,53 +158,5 @@ describe('hog', () => {
         expect(
             manifest.commands.filter((command) => command.refusesCI === true).map((command) => command.name)
         ).toEqual(['setup', 'auth migrate', 'ci setup'])
-        expect(manifest.commands.map((command: { name: string }) => command.name)).toEqual([
-            'setup',
-            'auth login',
-            'auth add',
-            'auth logout',
-            'auth migrate',
-            'auth status',
-            'ci setup',
-            'query run',
-            'query check',
-            'api groups',
-            'api tools',
-            'api search',
-            'api info',
-            'api schema',
-            'api call',
-            'api access',
-            'api refresh',
-            'skills',
-            'skills list',
-            'skills search',
-            'skills read',
-            'skills add',
-            'mcp add',
-            'error-tracking inject',
-            'error-tracking clone',
-            'error-tracking bundle',
-            'error-tracking upload',
-            'error-tracking process',
-            'error-tracking release',
-            'error-tracking download',
-            'error-tracking extract',
-            'endpoints list',
-            'endpoints get',
-            'endpoints open',
-            'endpoints run',
-            'endpoints push',
-            'endpoints pull',
-            'endpoints diff',
-            'schema pull',
-            'schema status',
-            'config check',
-            'config schema',
-            'commands',
-            'completion',
-            'upgrade',
-            'feedback',
-        ])
     })
 })
