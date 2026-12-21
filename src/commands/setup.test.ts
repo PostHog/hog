@@ -111,18 +111,22 @@ interface World {
     connectLinkOrigin?: string | null
 }
 
-// One machine across several hog runs: files and the keychain carry over, and PostHog answers the
-// device login, the project, product intents and event counts.
-// Picks a product, reads the rules, and sends an event, so the next `setup --reviewed` finishes.
-async function reachReview(machine: World, loginOptions: string[] = []): Promise<void> {
-    await machine.run(['setup', ...loginOptions, ...ONE_PRODUCT])
+async function readInstallRules(machine: World, answers = ONE_PRODUCT): Promise<void> {
+    await machine.run(['setup', ...answers])
     await machine.run(['setup'])
     await machine.run(['skills', 'read', 'instrument-integration'])
     await machine.run(['skills', 'read', 'instrument-integration', '--file', 'references/COMMANDMENTS.md'])
+}
+
+// Picks a product, reads the rules, and sends an event, so the next `setup --reviewed` finishes.
+async function reachReview(machine: World, loginOptions: string[] = []): Promise<void> {
+    await readInstallRules(machine, [...loginOptions, ...ONE_PRODUCT])
     await machine.run(['setup'])
     machine.events.push(START + 60_000)
 }
 
+// One machine across several hog runs: files and the keychain carry over, and PostHog answers the
+// device login, the project, product intents and event counts.
 function world(files: Record<string, string> = {}, cwd = '/work'): World {
     let keychain: Record<string, string> = {}
     let queries = 0
@@ -272,6 +276,29 @@ function telemetryEvents(
 }
 
 describe('hog setup', () => {
+    test.each([
+        [
+            'product analytics',
+            ONE_PRODUCT,
+            " If the updated app is running, use the code to suggest one safe action the user can try now and name the event it should send. Don't send test events or wait for a reply.",
+        ],
+        ['session replay and feature flags', ANSWERS, ''],
+    ] as const)('the review of a %s install says whether to suggest an action', async (_, answers, suggestion) => {
+        const machine = world()
+        await readInstallRules(machine, answers)
+
+        const review = await machine.run(['setup'])
+
+        expect(review.json()).toMatchObject({
+            step: 'review',
+            next: {
+                kind: 'read',
+                command: 'hog setup --reviewed',
+                instructions: `Read the rules again and check your changes against each one. Fix any change that breaks a rule.${suggestion} Then run \`hog setup --reviewed\`.`,
+            },
+        })
+    })
+
     test('an agent goes from a fresh folder to connected, one hand-off at a time', async () => {
         const machine = world({ '/work/AGENTS.md': '# My app\n\nUse pnpm.\n' })
 
