@@ -104,7 +104,7 @@ sequenceDiagram
     Note over You,PH: 6. review
     hog-->>Agent: read, to check the changes against the install rules
     Agent->>Agent: Fix any change that breaks a rule
-    opt First review of a Product Analytics install, test variant, app running
+    opt Product analytics install, app running
         Agent->>You: Suggest one safe action to try now and name the event to expect
     end
     Agent->>hog: hog setup --reviewed

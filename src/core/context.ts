@@ -70,7 +70,7 @@ export class Context {
     private loaded?: Promise<LoadedConfig | undefined>
     private tools?: Promise<ApiToolLibrary>
     private skillsLibrary?: Promise<SkillsLibrary>
-    readonly featureFlags: FeatureFlags
+    private readonly featureFlags: FeatureFlags
     private stepUpRunning?: Promise<boolean>
     private readonly closers: (() => Promise<void>)[] = []
 
