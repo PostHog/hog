@@ -31,7 +31,7 @@ mock_host=${HOG_MOCK_HOST:-host.docker.internal}
 
 docker rm -f hog-mock >/dev/null 2>&1 || true
 docker run -d --name hog-mock \
-    -p "$bind:18080-18084:18080-18084" \
+    -p "$bind:18080-18085:18080-18085" \
     -v "$state/ca:/home/mitmproxy/.mitmproxy" \
     -v "$state/logs:/logs" \
     -v "$here:/mock/src:ro" \
@@ -41,7 +41,7 @@ docker run -d --name hog-mock \
     mitmproxy/mitmproxy:12 \
     mitmdump --quiet \
         --set connection_strategy=lazy \
-        --mode regular@18080 --mode regular@18081 --mode regular@18082 --mode regular@18083 --mode regular@18084 \
+        --mode regular@18080 --mode regular@18081 --mode regular@18082 --mode regular@18083 --mode regular@18084 --mode regular@18085 \
         --allow-hosts '^(us|eu)(\.i)?\.posthog\.com(:443)?$' \
         --allow-hosts '^releases\.posthog\.com(:443)?$' \
         -s /mock/src/addon.py >/dev/null
@@ -58,7 +58,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 cp "$state/ca/mitmproxy-ca-cert.pem" "$state/env/mock-ca.crt"
 
-for pair in approve:18080 never:18081 denied:18082 quiet:18083 existing:18084; do
+for pair in approve:18080 never:18081 denied:18082 quiet:18083 existing:18084 followup:18085; do
     name=${pair%%:*}
     port=${pair##*:}
     cat >"$state/env/Dockerfile.$name" <<EOF
@@ -91,6 +91,21 @@ RUN unset HTTPS_PROXY HTTP_PROXY \\
     && hog --version && test -x /usr/local/bin/hog-worker
 EOF
 done
+
+# The `followup` session starts in a folder that hog set up 5 days ago, so `hog setup` runs the follow-up
+# check, which covers only the last day. hog keys its setup state by the SHA-256 of the folder that holds
+# posthog.json, and StuntHog mounts the workspace at /stunthog/workspace.
+folder=/stunthog/workspace
+if command -v sha256sum >/dev/null; then
+    folder_hash=$(printf %s "$folder" | sha256sum | cut -d' ' -f1)
+else
+    folder_hash=$(printf %s "$folder" | shasum -a 256 | cut -d' ' -f1)
+fi
+cat >"$state/env/followup-setup.json" <<EOF
+{"folder":"$folder","startedAt":$((($(date +%s) - 5 * 86400) * 1000)),"reason":"See how shoppers find products and get through signup","products":["product-analytics"],"host":"https://us.posthog.com","reads":[{"skill":"instrument-integration","path":"SKILL.md"},{"skill":"instrument-integration","path":"references/COMMANDMENTS.md"}],"completed":["purpose","login","project","agents-md","install","review","verify","sources","products","mcp","connected"]}
+EOF
+printf '\n# A setup that started 5 days before start.sh ran. The container keeps no login.\nCOPY followup-setup.json /root/.posthog/setup/%s.json\n' \
+    "$folder_hash" >>"$state/env/Dockerfile.followup"
 
 echo "Fake PostHog is running with hog $version."
 echo "Dockerfiles: $state/env"
