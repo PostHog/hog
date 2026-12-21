@@ -12,7 +12,7 @@
         "compile": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/index.ts --outfile dist/hog",
         "typecheck": "tsc --noEmit",
         "unit": "bun run build:worker && bun test",
-        "build:worker": "cargo build --release --locked --manifest-path worker/Cargo.toml --target-dir worker/target",
+        "build:worker": "cd worker && cargo build --release --locked --target-dir target",
         "schema": "bun scripts/write-schema.ts"
     },
     "dependencies": {
