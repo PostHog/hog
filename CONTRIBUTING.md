@@ -103,10 +103,10 @@ Both release workflows run on every push to main. Until each step below is done,
     - `hog-publish`, with no reviewers.
 3. Secrets:
     - In `hog-release-pr`: `GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY`.
-    - In `hog-publish`: `GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY`, `APPLE_CODESIGN_CERT_BASE64` and `APPLE_CODESIGN_CERT_PASSWORD`, then either `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`, or `APPLE_APP_SPECIFIC_PASSWORD`.
+    - In `hog-publish`: `GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY`, `APPLE_CODESIGN_CERT_BASE64`, `APPLE_CODESIGN_CERT_PASSWORD`, `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`. The last three are an App Store Connect team API key, which notarizes the macOS builds.
     - In the repository: `SLACK_CLIENT_LIBRARIES_BOT_TOKEN` and `POSTHOG_PROJECT_API_KEY`. The App key stays out of the repository secrets, so only jobs on main can read it.
 4. Variables:
-    - In `hog-publish`: `AWS_HOG_RELEASES_ROLE_ARN`, `AWS_CLI_RELEASES_BUCKET`, `AWS_CLI_RELEASES_CLOUDFRONT_ID` and `APPLE_TEAM_ID`, plus `APPLE_ID` when Apple notarizes with an Apple ID.
+    - In `hog-publish`: `AWS_HOG_RELEASES_ROLE_ARN`, `AWS_CLI_RELEASES_BUCKET` and `AWS_CLI_RELEASES_CLOUDFRONT_ID`.
     - In the repository: `GH_APP_POSTHOG_HOG_RELEASER_APP_ID`, `GH_APP_POSTHOG_HOG_RELEASER_LOGIN`, the App's bot login, `releaser-hog[bot]`, `SLACK_APPROVALS_HOG_CHANNEL_ID` and `SLACK_HOG_RELEASE_APPROVERS_GROUP_ID`.
 5. A ruleset on `main` that requires a pull request with code owner review, and the `Check the release pull request`, `Typecheck and test` and `Semgrep rules` checks. `.github/CODEOWNERS` gives team-growth the changelog, `.sampo/config.toml`, `release/` and `.github/`.
 6. npm trusted publishing: for `hog` and every `@posthog/hog-*` platform package, set the trusted publisher to repository `PostHog/hog`, workflow `release.yml` and environment `hog-publish`.

@@ -554,9 +554,6 @@ jobs:
                   API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
                   API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
                   API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-                  APPLE_ID: ${{ vars.APPLE_ID }}
-                  APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
               run: |
                   missing=()
                   [ -n "$ROLE_ARN" ] || missing+=('variable AWS_HOG_RELEASES_ROLE_ARN')
@@ -564,11 +561,9 @@ jobs:
                   [ -n "$DISTRIBUTION_ID" ] || missing+=('variable AWS_CLI_RELEASES_CLOUDFRONT_ID')
                   [ -n "$CERT_BASE64" ] || missing+=('secret APPLE_CODESIGN_CERT_BASE64')
                   [ -n "$CERT_PASSWORD" ] || missing+=('secret APPLE_CODESIGN_CERT_PASSWORD')
-                  if [ -z "$API_KEY" ] || [ -z "$API_KEY_ID" ] || [ -z "$API_ISSUER_ID" ]; then
-                      if [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
-                          missing+=('notarization credentials: secrets APPLE_API_KEY_P8_BASE64, APPLE_API_KEY_ID and APPLE_API_ISSUER_ID, or variable APPLE_ID, secret APPLE_APP_SPECIFIC_PASSWORD and variable APPLE_TEAM_ID')
-                      fi
-                  fi
+                  [ -n "$API_KEY" ] || missing+=('secret APPLE_API_KEY_P8_BASE64')
+                  [ -n "$API_KEY_ID" ] || missing+=('secret APPLE_API_KEY_ID')
+                  [ -n "$API_ISSUER_ID" ] || missing+=('secret APPLE_API_ISSUER_ID')
                   if [ "${#missing[@]}" -gt 0 ]; then
                       for item in "${missing[@]}"; do echo "::error::The hog-publish environment has no $item"; done
                       exit 1
@@ -639,9 +634,6 @@ jobs:
                   API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
                   API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
                   API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-                  APPLE_ID: ${{ vars.APPLE_ID }}
-                  APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
               run: |
                   set -euo pipefail
 
@@ -659,13 +651,8 @@ jobs:
                   identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')
                   [ -n "$identity" ] || { echo "::error::The certificate holds no Developer ID Application identity"; exit 1; }
 
-                  # An App Store Connect API key when there is one, otherwise an Apple ID.
-                  if [ -n "$API_KEY" ] && [ -n "$API_KEY_ID" ] && [ -n "$API_ISSUER_ID" ]; then
-                      printf '%s' "$API_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-                      notary=(--key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID")
-                  else
-                      notary=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
-                  fi
+                  printf '%s' "$API_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+                  notary=(--key "$RUNNER_TEMP/notary.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID")
 
                   for target in darwin-arm64 darwin-x64; do
                       folder="dist/release/bin/$target"
