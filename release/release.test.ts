@@ -181,7 +181,8 @@ async function fakeRelease(
 async function install(
     release: FakeRelease,
     args: string[] = [],
-    uname?: { s: string; m: string }
+    uname?: { s: string; m: string },
+    releasesUrl = `file://${release.bucket}`
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     let path = process.env.PATH ?? ''
     if (uname) {
@@ -199,7 +200,7 @@ async function install(
             PATH: path,
             HOME: release.home,
             SHELL: '/bin/zsh',
-            HOG_RELEASES_URL: `file://${release.bucket}`,
+            HOG_RELEASES_URL: releasesUrl,
             HOG_MIRROR_URL: `file://${release.mirror}`,
             HOG_INSTALL_DIR: release.installDir,
             HOG_SYSROOT: release.sysroot,
@@ -272,6 +273,31 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
 
         expect(result.exitCode).toBe(0)
         expect(result.stdout).toContain('Installed hog 1.2.3')
+    })
+
+    test.each([
+        ['tries again after a 503', 'bucket', 503, 2],
+        ['goes to the mirror at once after a 404', 'mirror', 404, 1],
+    ] as const)('%s', async (_name, where, firstAnswer, requests) => {
+        const release = await fakeRelease('1.2.3', where)
+        const asked: string[] = []
+        const server = Bun.serve({
+            port: 0,
+            fetch: async (request) => {
+                const { pathname } = new URL(request.url)
+                asked.push(pathname)
+                const file = Bun.file(join(release.bucket, pathname))
+                return asked.length > 1 && (await file.exists())
+                    ? new Response(file)
+                    : new Response('no', { status: firstAnswer })
+            },
+        })
+
+        const result = await install(release, ['--version', '1.2.3'], undefined, server.url.origin)
+        await server.stop(true)
+
+        expect(result.stdout).toContain('Installed hog 1.2.3')
+        expect(asked.filter((path) => path === '/v1.2.3/SHA256SUMS')).toHaveLength(requests)
     })
 
     test('installs nothing when the archive does not match SHA256SUMS', async () => {
