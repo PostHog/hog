@@ -347,17 +347,19 @@ The note sits between `<!-- posthog:setup:start -->` and `<!-- posthog:setup:end
 
 ### API tool catalog
 
-`hog api` runs the tools the PostHog MCP server offers, and calls the PostHog API directly with your login.
+`hog api` runs the tools the PostHog MCP server offers. It calls the PostHog API directly with your login for most of them, and asks the MCP server to run the rest.
 Each PostHog serves those tools as data at `/api/cli/catalog.json`, built from the code it runs, so new tools reach hog without a new release.
 
 - hog downloads the catalog from the host it sends API calls to: `us.posthog.com` or `eu.posthog.com` for PostHog Cloud, or your own instance when it's self-hosted.
 - hog downloads it when a `hog api` command runs and the saved copy is more than a day old. `hog api refresh` downloads it at once.
 - The copy lives in `api-catalog.json` in hog's folder, one per host. When a download fails, hog keeps that copy, and without one it runs the tools built into it. Either way it waits an hour before it tries again.
 - A host that answers 404, such as a self-hosted instance from before the catalog existed, gets the tools built into hog.
-- Each tool in the catalog is a request plan: method, path, where each parameter goes, and how the response is trimmed. hog runs no code from it. Tools that need code, such as response redaction, name a module built into hog and its version, and a plan that names one hog lacks, or another version of it, uses the built-in tool.
-- hog drops any tool whose plan has a field, a parameter place or a step it doesn't know, and keeps its built-in version of that tool. `hog api refresh` lists them, and so does `--debug` on any `hog api` command.
+- Each tool in the catalog is a request plan: method, path, where each parameter goes, and how the response is trimmed. hog runs no code from it. Tools that need code, such as response redaction, name a module built into hog and its version.
+- A tool that a plan can't describe, such as a query or a tool that asks for a confirmation in two steps, runs on PostHog's MCP server. So does a tool whose plan names a module hog lacks, or another version of it. hog sends the call with your login to `mcp.us.posthog.com` or `mcp.eu.posthog.com` for PostHog Cloud. A self-hosted PostHog names its own server with its `MCP_SERVER_URL` setting, which must use https.
+- When the MCP server can't run a tool, hog runs the version built into it. It doesn't when the tool changes data and may already have run. Without an MCP server, hog always runs the built-in version.
+- Without an MCP server, hog drops any tool whose plan has a field, a parameter place or a step it doesn't know, and keeps its built-in version of that tool. `hog api refresh` lists them, and so does `--debug` on any `hog api` command.
 - A catalog in a format this hog can't read, or one that needs a newer hog, is ignored whole.
-- `HOG_API_CATALOG=bundled` keeps the built-in tools, for a run that must not change between days.
+- `HOG_API_CATALOG=bundled` keeps the built-in tools and never asks the MCP server, for a run that must not change between days.
 - With `--skip-ssl-verification` or `NODE_TLS_REJECT_UNAUTHORIZED` set to `0`, hog neither downloads a catalog nor uses the saved one, because anyone on the network could have answered.
 - A host on plain http gets the built-in tools for the same reason. A PostHog on this computer, such as `http://localhost:8000`, is the exception.
 - A call that PostHog refuses for an unknown or invalid field, or that reaches a missing endpoint, says the tool definitions may be out of date, and how to get newer ones.

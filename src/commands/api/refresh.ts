@@ -4,9 +4,14 @@ import { escapeControls } from '@/core/output'
 
 const LISTED_NAMES = 8
 
-function toolNames(catalog: { tools: unknown[] } | undefined): Set<string> {
+interface CatalogTools {
+    tools: unknown[]
+    remoteTools?: unknown[] | undefined
+}
+
+function toolNames(catalog: CatalogTools | undefined, includeRemote: boolean): Set<string> {
     const names = new Set<string>()
-    for (const tool of catalog?.tools ?? []) {
+    for (const tool of [...(catalog?.tools ?? []), ...((includeRemote && catalog?.remoteTools) || [])]) {
         const name = (tool as { name?: unknown } | null)?.name
         if (typeof name === 'string') {
             names.add(name)
@@ -48,8 +53,10 @@ export default defineCommand({
 
         // A new tool this hog can't run isn't new to the person, so it's reported as unavailable instead.
         const unavailable = new Set(status.dropped.filter((tool) => !tool.builtIn).map((tool) => tool.name))
-        const before = toolNames(resolved.previous)
-        const after = toolNames(resolved.catalog)
+        // A catalog from before remote tools doesn't list them, but hog had them built in, so they aren't new.
+        const includeRemote = resolved.previous?.remoteTools !== undefined
+        const before = toolNames(resolved.previous, includeRemote)
+        const after = toolNames(resolved.catalog, includeRemote)
         const added = [...after].filter((name) => !before.has(name) && !unavailable.has(name)).sort()
         const removed = [...before].filter((name) => !after.has(name)).sort()
         const unchanged = resolved.previous?.build === resolved.catalog.build && added.length + removed.length === 0
@@ -57,6 +64,7 @@ export default defineCommand({
         return {
             status: unchanged ? ('unchanged' as const) : ('updated' as const),
             tools: status.tools,
+            remote: status.remote,
             build: status.build,
             fetchedAt: new Date(resolved.fetchedAt ?? Date.now()).toISOString(),
             added,
@@ -108,6 +116,7 @@ export default defineCommand({
     telemetry: ({ result }) => ({
         status: result.status,
         tool_count: result.tools,
+        remote_count: result.remote,
         added_count: result.added.length,
         removed_count: result.removed.length,
         dropped_count: result.dropped.length,
