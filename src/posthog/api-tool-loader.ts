@@ -21,8 +21,6 @@ interface ApiToolsOptions {
     // What turned TLS verification off, if anything did.
     insecureTls: string | undefined
     debug: boolean
-    // hog may ask the MCP server to run tools.
-    remote: boolean
     featureFlags: FeatureFlags
     telemetry: Telemetry
 }
@@ -30,7 +28,7 @@ interface ApiToolsOptions {
 // The tools `hog api` calls, with the catalog they came from.
 export async function loadApiTools(
     runtime: Runtime,
-    { host, refresh, insecureTls, debug, remote, featureFlags, telemetry }: ApiToolsOptions
+    { host, refresh, insecureTls, debug, featureFlags, telemetry }: ApiToolsOptions
 ): Promise<{ library: ApiToolLibrary; catalog: ResolvedCatalog }> {
     const catalog = await resolveCatalog(runtime, { host, refresh, insecureTls })
     // NOTE: `$mcp_tool_call` doesn't really fit, because hog runs no MCP session. It stays for
@@ -42,7 +40,7 @@ export async function loadApiTools(
     // in PostHog Cloud, so they stay out, as they do from hog's own events.
     const selfHosted = cloudRegion(host) === undefined
     // The MCP server records each call it runs, so a person who turned telemetry off never reaches it.
-    const remoteUrl = remote && catalog.catalog ? mcpServerUrl(host, catalog.catalog) : undefined
+    const remoteUrl = telemetry.isEnabled && catalog.catalog ? mcpServerUrl(host, catalog.catalog) : undefined
     const library = await runtime.loadApiTools({
         ...(catalog.catalog ? { catalog: catalog.catalog } : {}),
         ...(remoteUrl ? { remote: { url: remoteUrl, host } } : {}),

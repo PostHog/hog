@@ -46,12 +46,7 @@ const TOOLS = [
 ]
 
 interface FakeLibrary extends ApiToolLibrary {
-    calls: {
-        tool: string
-        input: Record<string, unknown>
-        connection: ApiConnection
-        confirm: boolean
-    }[]
+    calls: { tool: string; input: Record<string, unknown>; connection: ApiConnection; confirm: boolean }[]
 }
 
 interface FakeLibraryOptions {
@@ -560,21 +555,25 @@ function catalogLibrary(dropped: ApiCatalogDroppedTool[] = []): {
         remote: () => received.remote?.url,
         build: (options) => {
             received = options
-            const catalog = (options.catalog ?? {}) as { tools?: unknown[]; remoteTools?: unknown[] }
-            const { tools } = catalog
+            const bundled = fakeLibrary([])
+            const { tools, remoteTools, build } = (options.catalog ?? {}) as {
+                tools?: unknown[]
+                remoteTools?: unknown[]
+                build?: string
+            }
             return {
-                ...fakeLibrary([]),
+                ...bundled,
                 catalog: () =>
                     tools
                         ? {
                               source: 'downloaded',
-                              build: (options.catalog as { build: string }).build,
+                              build: build ?? null,
                               tools: tools.length - dropped.length,
-                              remote: options.remote ? (catalog.remoteTools?.length ?? 0) : 0,
+                              remote: options.remote ? (remoteTools?.length ?? 0) : 0,
                               dropped,
                               rejected: null,
                           }
-                        : { source: 'bundled', build: null, tools: 0, remote: 0, dropped: [], rejected: null },
+                        : bundled.catalog(),
             }
         },
     }
@@ -875,25 +874,10 @@ describe('hog api tool catalog', () => {
         ['US Cloud', US, undefined, 'https://mcp.us.posthog.com/mcp'],
         ['EU Cloud', 'https://eu.posthog.com', undefined, 'https://mcp.eu.posthog.com/mcp'],
         ['Cloud, whatever the catalog says', US, 'https://elsewhere.example.com/mcp', 'https://mcp.us.posthog.com/mcp'],
-        [
-            'a self-hosted PostHog',
-            'https://ph.example.com',
-            'https://mcp.example.com/mcp',
-            'https://mcp.example.com/mcp',
-        ],
-        ['a self-hosted PostHog without one', 'https://ph.example.com', undefined, undefined],
-        [
-            'a self-hosted PostHog that names plain http',
-            'https://ph.example.com',
-            'http://mcp.example.com/mcp',
-            undefined,
-        ],
-        [
-            'a self-hosted PostHog that names this computer',
-            'https://ph.example.com',
-            'http://localhost:8787/mcp',
-            undefined,
-        ],
+        ['a self-hosted PostHog', SELF_HOSTED, 'https://mcp.example.com/mcp', 'https://mcp.example.com/mcp'],
+        ['a self-hosted PostHog without one', SELF_HOSTED, undefined, undefined],
+        ['a self-hosted PostHog that names plain http', SELF_HOSTED, 'http://mcp.example.com/mcp', undefined],
+        ['a self-hosted PostHog that names this computer', SELF_HOSTED, 'http://localhost:8787/mcp', undefined],
         ['a local PostHog', 'http://localhost:8010', 'http://localhost:8787/mcp', 'http://localhost:8787/mcp'],
     ])('picks the MCP server that gets the credential for %s', async (_name, host, remoteUrl, expected) => {
         const library = catalogLibrary()
@@ -1114,11 +1098,7 @@ describe('hog api feature flags', () => {
 
     const info = (
         flags: FlagsAnswer,
-        options: {
-            files?: Record<string, string>
-            now?: number
-            respond?: ReturnType<typeof posthog>
-        } = {},
+        options: { files?: Record<string, string>; now?: number; respond?: ReturnType<typeof posthog> } = {},
         args: string[] = []
     ): Promise<HogRun> =>
         runHog(['api', 'info', 'gated-tool', ...args], {

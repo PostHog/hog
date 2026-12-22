@@ -1,17 +1,14 @@
 import { defineCommand } from '@/core/command'
 import { HogError } from '@/core/errors'
 import { escapeControls } from '@/core/output'
+import type { ResolvedCatalog } from '@/posthog/api-catalog'
 
 const LISTED_NAMES = 8
 
-interface CatalogTools {
-    tools: unknown[]
-    remoteTools?: unknown[] | undefined
-}
-
-function toolNames(catalog: CatalogTools | undefined, includeRemote: boolean): Set<string> {
+function toolNames(catalog: ResolvedCatalog['catalog'], includeRemote: boolean): Set<string> {
     const names = new Set<string>()
-    for (const tool of [...(catalog?.tools ?? []), ...((includeRemote && catalog?.remoteTools) || [])]) {
+    const remoteTools = includeRemote ? (catalog?.remoteTools ?? []) : []
+    for (const tool of [...(catalog?.tools ?? []), ...remoteTools]) {
         const name = (tool as { name?: unknown } | null)?.name
         if (typeof name === 'string') {
             names.add(name)

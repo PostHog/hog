@@ -60,6 +60,13 @@ export const INGESTION_HOSTS: Record<RegionId, Host> = {
     eu: parseHost('https://eu.i.posthog.com'),
 }
 
+// Where hog sends a tool call. `hog mcp add` gives agents the address in src/commands/mcp/clients.ts, which
+// is the same for every region.
+export const MCP_SERVERS: Record<RegionId, string> = {
+    us: 'https://mcp.us.posthog.com/mcp',
+    eu: 'https://mcp.eu.posthog.com/mcp',
+}
+
 // How a person picks a region at a terminal.
 export const REGION_CHOICES: readonly Choice<RegionId>[] = [
     { value: 'us', label: 'US Cloud', hint: 'us.posthog.com' },

@@ -6,7 +6,7 @@ import { hogFile } from '@/core/paths'
 import type { Runtime } from '@/core/runtime'
 import { VERSION } from '@/version'
 
-import { type Host, hostUrl, INGESTION_HOSTS, REGION_IDS, type RegionId, regionOf, REGIONS, sameHost } from './host'
+import { type Host, hostUrl, INGESTION_HOSTS, MCP_SERVERS, REGION_IDS, regionOf, REGIONS, sameHost } from './host'
 
 const CATALOG_PATH = 'api/cli/catalog.json'
 const CACHE_FILE = 'api-catalog.json'
@@ -55,19 +55,18 @@ function isLoopback({ hostname }: URL): boolean {
     return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname)
 }
 
+function isSafeTransport(url: URL): boolean {
+    return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopback(url))
+}
+
 // Anyone on the network can change a catalog sent over plain http, so only a local PostHog may use it.
 function plainHttpReason(host: Host): string | undefined {
     const url = new URL(host)
-    return url.protocol === 'https:' || isLoopback(url) ? undefined : `${url.origin} doesn't use https`
-}
-
-const MCP_SERVERS: Record<RegionId, string> = {
-    us: 'https://mcp.us.posthog.com/mcp',
-    eu: 'https://mcp.eu.posthog.com/mcp',
+    return isSafeTransport(url) ? undefined : `${url.origin} doesn't use https`
 }
 
 // The MCP server that runs the tools hog can't run from the catalog. It gets the person's credential, so
-// PostHog Cloud's addresses are fixed here, and a self-hosted PostHog's must be as safe as the PostHog itself.
+// PostHog Cloud's addresses are fixed in hog, and a self-hosted PostHog's must be as safe as the PostHog itself.
 export function mcpServerUrl(host: Host, catalog: Pick<CatalogEnvelope, 'remoteUrl'>): string | undefined {
     const app = catalogHost(host)
     const region = regionOf(app)
@@ -75,8 +74,11 @@ export function mcpServerUrl(host: Host, catalog: Pick<CatalogEnvelope, 'remoteU
         return MCP_SERVERS[region]
     }
     const url = URL.parse(catalog.remoteUrl ?? '')
-    const isSafe = url?.protocol === 'https:' || (url?.protocol === 'http:' && isLoopback(url))
-    return url && isSafe && (!isLoopback(url) || isLoopback(new URL(app))) ? url.toString() : undefined
+    if (!url || !isSafeTransport(url)) {
+        return undefined
+    }
+    // A server on this computer is only for a PostHog on this computer.
+    return isLoopback(url) && !isLoopback(new URL(app)) ? undefined : url.toString()
 }
 
 export type CatalogOrigin = 'network' | 'cache' | 'bundled'
