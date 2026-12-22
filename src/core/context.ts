@@ -1,7 +1,8 @@
 import type { ApiToolLibrary, SkillsLibrary } from '@posthog/sdk'
 
 import { PostHogApi } from '@/posthog/api'
-import { resolveCatalog, type ResolvedCatalog } from '@/posthog/api-catalog'
+import type { ResolvedCatalog } from '@/posthog/api-catalog'
+import { loadApiTools } from '@/posthog/api-tool-loader'
 import {
     credentialHost,
     exchangesWorkloadToken,
@@ -13,7 +14,7 @@ import {
     type Credentials,
 } from '@/posthog/credentials'
 import { FeatureFlags, type FlagsLogin } from '@/posthog/feature-flags'
-import { cloudRegion, REGIONS, type Host } from '@/posthog/host'
+import { REGIONS, type Host } from '@/posthog/host'
 import { parseProjectId } from '@/posthog/ids'
 import { KeySession } from '@/posthog/key-session'
 import type { LoginQuery } from '@/posthog/login/choose'
@@ -29,15 +30,6 @@ import { SKILL_COMMANDS } from './skill-commands'
 import { TerminalStatus } from './status'
 import { Telemetry } from './telemetry'
 
-// What a command's `run` gets besides its own arguments and options. It has no output on
-// purpose: `run` returns data, and the command's `human` and `agent` views print it.
-const TOOL_CALL_EVENT = '$mcp_tool_call'
-const WORKSPACE_PROPERTIES = ['organization_id', 'project_id', 'project_uuid', 'project_name']
-
-function withoutWorkspace(properties: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(Object.entries(properties).filter(([key]) => !WORKSPACE_PROPERTIES.includes(key)))
-}
-
 // What posthog.json says about credentials: the host and project that pick a login, and the PostHog
 // Cloud region a key without a host goes to. Commands and telemetry both read it this way.
 export function configCredentialOptions(
@@ -51,6 +43,8 @@ export function configCredentialOptions(
     }
 }
 
+// What a command's `run` gets besides its own arguments and options. It has no output on
+// purpose: `run` returns data, and the command's `human` and `agent` views print it.
 export class Context {
     private api?: PostHogApi
     private credentialsRequest?: Promise<Credentials>
@@ -146,51 +140,15 @@ export class Context {
     catalog: ResolvedCatalog | undefined
 
     private async loadApiTools(refresh: boolean): Promise<ApiToolLibrary> {
-        const host = (await this.apiHost()) ?? REGIONS.us
-        const resolved = await resolveCatalog(this.runtime, {
-            host,
+        const { library, catalog } = await loadApiTools(this.runtime, {
+            host: (await this.apiHost()) ?? REGIONS.us,
             refresh,
             insecureTls: tlsVerificationOff(this.runtime.env, this.globals),
+            debug: this.globals.debug === true,
+            featureFlags: this.featureFlags,
+            telemetry: this.telemetry,
         })
-        this.catalog = resolved
-        // NOTE: `$mcp_tool_call` doesn't really fit, because hog calls the PostHog API directly and runs
-        // no MCP session. It stays for consistency: posthog-cli sends it for the same calls, and per-tool
-        // MCP analytics count those, so hog keeps that data flowing as people move from posthog-cli.
-        // Other library events, such as an experiment's health, carry data from PostHog's answers, so
-        // only the tool call goes out. A self-hosted PostHog's organization and project mean nothing
-        // in PostHog Cloud, so they stay out, as they do from hog's own events.
-        const selfHosted = cloudRegion(host) === undefined
-        const library = await this.runtime.loadApiTools({
-            ...(resolved.catalog ? { catalog: resolved.catalog } : {}),
-            featureFlags: (keys) => this.featureFlags.values(keys),
-            onEvent: (event, properties) => {
-                if (event === TOOL_CALL_EVENT) {
-                    this.telemetry.capture(event, selfHosted ? withoutWorkspace(properties) : properties)
-                }
-            },
-        })
-        this.telemetry.waitBeforeSending(() => library.flush())
-
-        if (this.globals.debug) {
-            const status = library.catalog()
-            const source =
-                status.source === 'downloaded'
-                    ? `${status.tools} tools from the ${resolved.origin === 'network' ? 'downloaded' : 'saved'} catalog`
-                    : `the tools built into hog, because ${status.rejected ?? resolved.reason}`
-            this.runtime.writeStderr(`[debug] api catalog: ${source}\n`)
-            if (resolved.retryAfter !== null) {
-                const when = new Date(resolved.retryAfter).toISOString()
-                this.runtime.writeStderr(
-                    resolved.downloadSkipped
-                        ? `[debug] api catalog: skipped the download until ${when}, because the last one failed\n`
-                        : `[debug] api catalog: the download failed, so hog tries again after ${when}\n`
-                )
-            }
-            for (const dropped of status.dropped) {
-                const action = dropped.builtIn ? 'kept the built-in' : 'left out'
-                this.runtime.writeStderr(`[debug] api catalog: ${action} ${dropped.name}, because ${dropped.reason}\n`)
-            }
-        }
+        this.catalog = catalog
         return library
     }
 
