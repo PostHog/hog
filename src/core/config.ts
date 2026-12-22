@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { HostSchema } from '@/posthog/host'
 
 import { HogError } from './errors'
-import { JsonObject, parseJson } from './json'
+import { JsonObject, parseJson, parseJsonOrUndefined } from './json'
 import { confinedWritePath } from './paths'
 import type { Runtime } from './runtime'
 
@@ -224,6 +224,19 @@ export async function loadConfig(runtime: Runtime): Promise<LoadedConfig | undef
         )
     }
     return { path, root: dirname(path), config }
+}
+
+const CliOptOuts = z.object({
+    cli: z.object({ telemetry: z.unknown().optional(), updateCheck: z.unknown().optional() }),
+})
+
+// Read without the full schema, so an opt-out still counts in a file another check rejects. A file
+// that isn't JSON stops the command later, with telemetry on.
+export async function configOptOuts(runtime: Runtime): Promise<{ telemetry: boolean; updateCheck: boolean }> {
+    const path = await findConfig(runtime)
+    const contents = path === undefined ? '' : await runtime.readFile(path).catch(() => '')
+    const cli = parseJsonOrUndefined(contents, CliOptOuts)?.cli
+    return { telemetry: cli?.telemetry === false, updateCheck: cli?.updateCheck === false }
 }
 
 export function configPathFor(runtime: Runtime, loaded: LoadedConfig | undefined): string {

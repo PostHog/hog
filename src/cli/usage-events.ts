@@ -1,0 +1,83 @@
+import { EXIT_FAILURE, errnoCode, HogError } from '@/core/errors'
+import type { Telemetry } from '@/core/telemetry'
+import { ApiError } from '@/posthog/api'
+
+import { httpStatus } from './errors'
+import type { RunState } from './execute'
+
+// `$exception` frames for a bug, with file names only, so one bug groups together wherever hog is installed.
+function stackFrames(error: unknown): Record<string, unknown>[] {
+    const stack = error instanceof Error ? (error.stack ?? '') : ''
+    return stack
+        .split('\n')
+        .slice(1)
+        .map((line) => /at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/.exec(line.trim()))
+        .filter((match): match is RegExpExecArray => match !== null)
+        .map(([, fn, file, line, column]) => ({
+            platform: 'node:javascript',
+            function: fn ?? '<anonymous>',
+            filename: file!.split(/[\\/]/).at(-1),
+            lineno: Number(line),
+            colno: Number(column),
+            in_app: !file!.includes('node_modules'),
+        }))
+        .reverse()
+}
+
+// PostHog's code, such as `permission_denied`, when a command wrapped the refused request in its own
+// error code. An ApiError already uses PostHog's code as its own.
+function apiErrorCode(error: HogError): string | null {
+    const code = error.details?.api_error_code
+    return typeof code === 'string' ? code : null
+}
+
+function errnoOf(error: HogError, cause: unknown): string | null {
+    const errno = cause instanceof HogError ? error.details?.errno : errnoCode(cause)
+    return typeof errno === 'string' ? errno : null
+}
+
+// Messages and hints can hold paths, setting values and API response text, so like posthog-cli the
+// event carries only the error code, its HTTP details, PostHog's error code, a system error's code
+// and, for a bug, the stack.
+export function captureFailure(telemetry: Telemetry, command: string | undefined, error: HogError, cause: unknown): void {
+    const status = httpStatus(error)
+    const bug = !(cause instanceof HogError)
+    telemetry.capture('$exception', {
+        $exception_list: [
+            {
+                type: bug && cause instanceof Error ? cause.name : error.code,
+                value: error.code,
+                mechanism: { type: 'generic', handled: !bug },
+                ...(bug ? { stacktrace: { type: 'raw', frames: stackFrames(cause) } } : {}),
+            },
+        ],
+        // A bug groups by its stack, so two different bugs in one command stay apart.
+        ...(bug
+            ? {}
+            : { $exception_fingerprint: ['hog', command ?? 'unknown', error.code, status].filter(Boolean).join(':') }),
+        error_code: error.code,
+        http_status: status ?? null,
+        api_error_type: error instanceof ApiError ? (error.type ?? null) : null,
+        api_error_code: apiErrorCode(error),
+        errno: errnoOf(error, cause),
+    })
+}
+
+// posthog-cli's usage event, so one dashboard covers both CLIs. Option names only, never values.
+export function captureRun(
+    telemetry: Telemetry,
+    state: RunState,
+    { exitCode, failure, durationMs }: { exitCode: number; failure: HogError | undefined; durationMs: number }
+): void {
+    telemetry.capture('posthog cli command run', {
+        command_path: state.command ?? null,
+        exit_code: exitCode,
+        // Before --no-fail, so a push that reports failures still counts as one. A result that stops for
+        // a person or leaves work running did what was asked, so it counts as a success.
+        success: failure === undefined && state.exitCode !== EXIT_FAILURE,
+        error_code: failure?.code ?? null,
+        duration_ms: durationMs,
+        options: state.options ?? [],
+        ...telemetry.runProperties,
+    })
+}

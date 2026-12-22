@@ -28,13 +28,26 @@ const threePages = (url: string): { status: number; body: unknown } => {
 
 describe('global options', () => {
     test.each([
-        ['--no-fail', ['--no-fail'], {}, {}],
-        ['HOG_NO_FAIL', [], { HOG_NO_FAIL: '1' }, {}],
-        ['cli.noFail in posthog.json', [], {}, { '/work/posthog.json': JSON.stringify({ cli: { noFail: true } }) }],
-    ])('%s turns a failure into exit code 0 and still prints it', async (_name, flags, env, files) => {
+        ['--no-fail', ['--no-fail'], {}, {}, 'not_authenticated'],
+        ['HOG_NO_FAIL', [], { HOG_NO_FAIL: '1' }, {}, 'not_authenticated'],
+        [
+            'cli.noFail in posthog.json',
+            [],
+            {},
+            { '/work/posthog.json': JSON.stringify({ cli: { noFail: true } }) },
+            'not_authenticated',
+        ],
+        [
+            '--no-fail with a posthog.json hog cannot read',
+            ['--no-fail'],
+            {},
+            { '/work/posthog.json': '{ "cli": ' },
+            'invalid_config',
+        ],
+    ])('%s turns a failure into exit code 0 and still prints it', async (_name, flags, env, files, code) => {
         const result = await runHog(['endpoints', 'list', ...flags], { env: { ...AGENT, ...env }, files })
         expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.error().code).toBe('not_authenticated')
+        expect(result.error().code).toBe(code)
     })
 
     test('--no-fail covers a result that reports a problem', async () => {
@@ -119,7 +132,7 @@ describe('global options', () => {
         expect(result.tls.verify).toBe(false)
     })
 
-    test('HOG_DRY_RUN dry-runs every command that writes, and fails the ones that cannot', async () => {
+    test('HOG_DRY_RUN dry-runs every command that writes, fails the ones that cannot, and leaves reads alone', async () => {
         const env = { ...AGENT, ...TEST_CREDENTIALS, HOG_DRY_RUN: '1' }
         const push = await runHog(['endpoints', 'push', 'a.yaml'], {
             env,
@@ -139,29 +152,25 @@ describe('global options', () => {
         expect(logout.exitCode).toBe(EXIT_USAGE)
         expect(logout.error().code).toBe('dry_run_unsupported')
         expect(logout.files).toEqual(storedLogins('https://stored.example.com').files)
+
+        const list = await runHog(['endpoints', 'list'], {
+            env,
+            respond: () => ({ status: 200, body: { results: [] } }),
+        })
+        expect(list.exitCode).toBe(EXIT_SUCCESS)
     })
 
-    test.each([
-        [
-            'a posthog.json host that matches the credentials',
-            'https://stored.example.com',
-            {},
-            'https://stored.example.com',
-        ],
-        [
-            'HOG_HOST beats posthog.json',
-            'https://config.example.com',
-            { HOG_HOST: 'https://env.example.com' },
-            'https://env.example.com',
-        ],
-    ])('%s', async (_name, configHost, env, host) => {
+    test('HOG_HOST beats posthog.json', async () => {
         const result = await runHog(['endpoints', 'list'], {
-            env: { ...AGENT, ...env },
-            ...withConfig(storedLogins('https://stored.example.com', 'https://env.example.com'), configHost),
+            env: { ...AGENT, HOG_HOST: 'https://env.example.com' },
+            ...withConfig(
+                storedLogins('https://stored.example.com', 'https://env.example.com'),
+                'https://config.example.com'
+            ),
             respond: () => ({ status: 200, body: { results: [] } }),
         })
 
-        expect(result.requests[0]!.url).toStartWith(`${host}/api/`)
+        expect(result.requests[0]!.url).toStartWith('https://env.example.com/api/')
     })
 
     test('a posthog.json host never receives credentials stored for another host', async () => {

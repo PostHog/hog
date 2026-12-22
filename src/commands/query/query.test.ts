@@ -338,6 +338,16 @@ describe('hog query', () => {
         expect(result.stdout).toContain(styleText('cyan', '70', { validateStream: false }))
     })
 
+    test.each([
+        ['an empty argument', ' ', undefined],
+        ['empty stdin', '-', '\n'],
+    ])('check refuses %s and sends nothing', async (_name, query, stdin) => {
+        const result = await runHog(['query', 'check', query], { env: TEST_CREDENTIALS, stdin })
+
+        expect(result.error().code).toBe('empty_query')
+        expect(result.requests).toEqual([])
+    })
+
     test('run reads the query from stdin when it is -', async () => {
         const result = await runHog(['query', 'run', '-'], {
             env: TEST_CREDENTIALS,

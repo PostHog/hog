@@ -295,6 +295,29 @@ describe('telemetry', () => {
         expect(run!.properties).toMatchObject({ success: false, error_code: code, exit_code: EXIT_FAILURE })
     })
 
+    test('a crash sends its stack with file names only, and never the message', async () => {
+        const result = await runHog(['skills', 'list'], {
+            ...ON,
+            env: AGENT,
+            skills: () => {
+                throw new TypeError('Private detail /Users/me/app')
+            },
+            respond: () => ({ status: 200, body: {} }),
+        })
+
+        const [exception] = events(result)
+        const [crash] = exception!.properties.$exception_list
+        expect(crash).toMatchObject({ type: 'TypeError', value: 'internal_error', mechanism: { handled: false } })
+        expect(crash.stacktrace.frames.at(-1)).toMatchObject({
+            filename: 'telemetry.test.ts',
+            lineno: expect.any(Number),
+            in_app: true,
+        })
+        expect(crash.stacktrace.frames.map((frame: { filename: string }) => frame.filename).join()).not.toMatch(/[\\/]/)
+        expect(exception!.properties).not.toHaveProperty('$exception_fingerprint')
+        expect(JSON.stringify(events(result))).not.toContain('Private detail')
+    })
+
     test('a posthog.json hog cannot parse stops the command, and telemetry still reports it', async () => {
         const result = await runHog(['endpoints', 'list'], {
             ...ON,
