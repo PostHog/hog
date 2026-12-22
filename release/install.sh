@@ -57,7 +57,10 @@ has() {
 }
 
 # Downloads $1 to $2. Only https leaves the machine, unless HOG_RELEASES_URL points elsewhere on purpose.
-# `--retry` covers timeouts and 5xx answers but not a 404, so a missing file falls back at once.
+# Timeouts and answers such as a 503 get three more tries. A 404 doesn't, so a missing file falls back at
+# once. The loop is hog's own because the curl 8.14.1 in macOS 27.3 exits with 0 for any failed download
+# when it gets `--retry`. Like curl's, it waits as long as `Retry-After` asks, but gives up when that is over
+# a minute, so the mirror gets its turn.
 # A third argument of `quiet` hides curl's error, for a download that has a fallback, and `progress`
 # draws curl's progress bar at a terminal.
 download() {
@@ -71,9 +74,24 @@ download() {
         *) report=-sS ;;
     esac
     # A transfer slower than 1 KB/s for 30 seconds counts as stalled, so it retries or falls back.
-    curl --proto "$proto" --tlsv1.2 -fL "$report" \
-        --retry 3 --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
-        -o "$2" "$1"
+    tries=1
+    while :; do
+        failure=0
+        : >"$2.headers"
+        http=$(curl --proto "$proto" --tlsv1.2 -fL "$report" \
+            --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+            -D "$2.headers" -w '%{http_code}' -o "$2" "$1") || failure=$?
+        [ "$failure" -ne 0 ] || return 0
+        case "$failure:$http" in
+            28:* | 22:408 | 22:429 | 22:500 | 22:502 | 22:503 | 22:504) ;;
+            *) return "$failure" ;;
+        esac
+        wait=$(tr -d '\r' <"$2.headers" | sed -n 's/^[Rr]etry-[Aa]fter: *\([0-9][0-9]*\)$/\1/p' | tail -n 1)
+        wait=${wait:-$tries}
+        [ "$tries" -lt 4 ] && [ "$wait" -le 60 ] || return "$failure"
+        sleep "$wait"
+        tries=$((tries + 1))
+    done
 }
 
 detect_target() {
