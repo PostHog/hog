@@ -69,7 +69,7 @@ const StartAnswer = z.unknown().transform((raw, ctx): QueryState => {
     return z.NEVER
 })
 
-const FIRST_POLL_MS = 500
+const FIRST_POLL_MS = 100
 const MAX_POLL_MS = 3_000
 const POLL_BACKOFF = 1.5
 const STATUS_TIMEOUT_MS = 15_000
