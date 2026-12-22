@@ -8,9 +8,9 @@ import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing
 import { VERSION } from '@/version'
 
 import { SMALL_MAPPING } from '../../test/parity/fixtures'
-import { TelemetryBatch } from './capture'
 import { detectCi } from './ci'
 import { parseJsonOrUndefined } from './json'
+import { WorkerInput } from './telemetry-worker'
 
 const TELEMETRY = 'https://us.i.posthog.com/i/v1/analytics/events'
 const ON = { telemetryToken: 'phc_test' }
@@ -243,7 +243,7 @@ describe('telemetry', () => {
             },
         })
 
-        const handedOff = background.flatMap((body) => parseJsonOrUndefined(body, TelemetryBatch)?.batch ?? [])
+        const handedOff = background.flatMap((body) => parseJsonOrUndefined(body, WorkerInput)?.batch ?? [])
         if (expected === 'background') {
             expect(handedOff).toEqual([expect.objectContaining({ event: 'posthog cli command run' })])
             expect(events(result)).toEqual([])

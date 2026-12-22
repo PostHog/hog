@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
-import { INGESTION_HOSTS } from '@/posthog/host'
+import { parseJsonOrUndefined } from '@/core/json'
 import { VERSION } from '@/version'
 
-import { JsonObject, parseJsonOrUndefined } from './json'
+import { INGESTION_HOSTS } from './host'
 
 const TELEMETRY_EVENTS_URL = new URL('/i/v1/analytics/events', INGESTION_HOSTS.us)
 // posthog-cli's timeout. A CLI must not hang on its own analytics.
@@ -18,8 +18,6 @@ export interface BatchEvent {
     properties: Record<string, unknown>
     options: Record<string, unknown>
 }
-
-export const TelemetryBatch = z.object({ api_key: z.string(), batch: z.array(JsonObject).min(1) })
 
 // One capture v1 request. A resend keeps the request ID and `created_at` and raises the attempt.
 export interface CaptureRequest {

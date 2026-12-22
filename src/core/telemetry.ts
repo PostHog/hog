@@ -1,12 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { AccessKey } from '@/posthog/access-key'
-import { posthogFile, type Credentials } from '@/posthog/credentials'
-import { cloudIdentity, isCloudHost } from '@/posthog/identity'
-import { detectInstallMethod, type InstallKind } from '@/updates/install-method'
-import { VERSION } from '@/version'
-
-import type { Mode } from './agent'
 import {
     deliveries,
     newCaptureRequest,
@@ -15,9 +9,16 @@ import {
     type BatchEvent,
     type CaptureRequest,
     type Delivery,
-} from './capture'
+} from '@/posthog/capture'
+import { posthogFile, type Credentials } from '@/posthog/credentials'
+import { cloudIdentity, isCloudHost } from '@/posthog/identity'
+import { detectInstallMethod, type InstallKind } from '@/updates/install-method'
+import { VERSION } from '@/version'
+
+import type { Mode } from './agent'
 import { detectCi, isRunningInCI } from './ci'
 import type { Runtime } from './runtime'
+import { workerInput } from './telemetry-worker'
 
 // PostHog's own project, where posthog-cli release builds send their events too.
 export const DEFAULT_TELEMETRY_TOKEN = 'sTMFPsFhdP1Ssg'
@@ -136,7 +137,7 @@ export class Telemetry {
         //
         // If attempting to send it in the background fails then let's just send it inline
         if (!debug && !isRunningInCI(this.runtime.env)) {
-            const backgroundJobCreated = await this.runtime.sendTelemetryInBackground?.(this.body(batch))
+            const backgroundJobCreated = await this.runtime.sendTelemetryInBackground?.(workerInput(this.runtime.telemetryToken, batch))
 
             if (backgroundJobCreated) {
                 return
@@ -240,10 +241,6 @@ export class Telemetry {
             }
             return batch.map(() => 'failed')
         }
-    }
-
-    private body(batch: BatchEvent[]): string {
-        return JSON.stringify({ api_key: this.runtime.telemetryToken, batch })
     }
 
     private commonProperties(): Record<string, unknown> {
