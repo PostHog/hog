@@ -71,7 +71,12 @@ export function createProgram(invocation: Invocation): Commander {
         .helpCommand('help [command...]', 'Show help for a command')
         .configureOutput({
             writeOut: (text) => runtime.writeStdout(text),
-            writeErr: (text) => runtime.writeStderr(text),
+            // Only the help of a group without a command comes here. In JSON, stderr holds one error object.
+            writeErr: (text) => {
+                if (mode.format !== 'json') {
+                    runtime.writeStderr(text)
+                }
+            },
             // run() prints parse errors itself, in the caller's output format.
             outputError: () => {},
         })

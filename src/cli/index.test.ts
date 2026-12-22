@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { strip } from '@/brand/draw'
 import { logo } from '@/brand/logo'
 import { EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { type FakeRuntimeOptions, runHog } from '@/testing'
+import { type FakeRuntimeOptions, readJson, runHog } from '@/testing'
 import { VERSION } from '@/version'
 
 describe('hog', () => {
@@ -74,6 +74,20 @@ describe('hog', () => {
         expect(result.exitCode).toBe(EXIT_USAGE)
         expect(result.error()).toMatchObject({ code, feedback })
         expect(result.error().message).not.toContain('undefined')
+    })
+
+    test.each([
+        ['a group', ['mcp'], '`hog mcp` needs a command.', 'Choose a command: add.'],
+        ['hog itself', ['--debug'], '`hog` needs a command.', 'Choose a command: setup, auth, '],
+    ])('%s without a command names the commands to choose from', async (_name, argv, message, hint) => {
+        const agent = await runHog(argv)
+        const person = await runHog(argv, { stdoutIsTTY: true, env: { NO_COLOR: '1' } })
+
+        expect(agent.exitCode).toBe(EXIT_USAGE)
+        expect(readJson(agent.stderr)).toMatchObject({ error: { code: 'usage_error', message } })
+        expect(agent.error().hint).toStartWith(hint)
+        expect(person.stderr).toStartWith('Usage: hog')
+        expect(person.stderr).toContain(`Error: ${message}`)
     })
 
     test.each([
