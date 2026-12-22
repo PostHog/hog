@@ -50,9 +50,9 @@ export default defineCommand({
 
         // A new tool this hog can't run isn't new to the person, so it's reported as unavailable instead.
         const unavailable = new Set(status.dropped.filter((tool) => !tool.builtIn).map((tool) => tool.name))
-        // Remote tools count only when this hog can run them there. A catalog from before remote tools
-        // doesn't list them, but hog had them built in, so they aren't new.
-        const includeRemote = status.remote > 0 && resolved.previous?.remoteTools !== undefined
+        // Remote tools count only when this hog has a server to run them. A catalog from before remote
+        // tools doesn't list them, but hog had them built in, so they aren't new.
+        const includeRemote = ctx.mcpServer !== undefined && resolved.previous?.remoteTools !== undefined
         const before = toolNames(resolved.previous, includeRemote)
         const after = toolNames(resolved.catalog, includeRemote)
         const added = [...after].filter((name) => !before.has(name) && !unavailable.has(name)).sort()
