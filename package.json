@@ -9,7 +9,7 @@
     "type": "module",
     "scripts": {
         "hog": "bun --no-env-file src/index.ts",
-        "compile": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --splitting src/index.ts --outfile dist/hog",
+        "compile": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --splitting --bytecode --format=esm src/index.ts --outfile dist/hog",
         "typecheck": "tsc --noEmit",
         "unit": "bun run build:worker && bun test",
         "build:worker": "cd worker && cargo build --release --locked --target-dir target",
