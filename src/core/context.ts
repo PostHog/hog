@@ -4,11 +4,11 @@ import { PostHogApi } from '@/posthog/api'
 import { resolveCatalog, type ResolvedCatalog } from '@/posthog/api-catalog'
 import {
     credentialHost,
+    exchangesWorkloadToken,
     findCredentials,
     loginQuery,
     posthogPath,
     renewCredentials,
-    workloadExchangeHost,
     type CredentialOptions,
     type Credentials,
 } from '@/posthog/credentials'
@@ -28,15 +28,6 @@ import type { Runtime } from './runtime'
 import { SKILL_COMMANDS } from './skill-commands'
 import { TerminalStatus } from './status'
 import { Telemetry } from './telemetry'
-
-// Settings that fail the command once it needs credentials, such as an invalid HOG_PROJECT_ID, count as missing here.
-function orUndefined<T>(read: () => T): T | undefined {
-    try {
-        return read()
-    } catch {
-        return undefined
-    }
-}
 
 // What a command's `run` gets besides its own arguments and options. It has no output on
 // purpose: `run` returns data, and the command's `human` and `agent` views print it.
@@ -238,7 +229,7 @@ export class Context {
             if (options === undefined) {
                 return undefined
             }
-            if (orUndefined(() => workloadExchangeHost(this.runtime, options))) {
+            if (await exchangesWorkloadToken(this.runtime, options)) {
                 const fromEnv = await findCredentials(this.runtime, { ...options, envOnly: true }).catch(
                     () => undefined
                 )

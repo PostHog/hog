@@ -224,7 +224,7 @@ export async function credentialHost(runtime: Runtime, options: CredentialOption
     }
     // posthog.json comes with the repository, so on its own it only picks a Cloud region.
     const named = options.host ?? cloudRegion(options.configHost)
-    return named ?? fallbackHost(await readSettings(runtime).catch(() => ({ logins: [], pendingRemovals: [] })))
+    return named ?? (await readSettings(runtime).then(fallbackHost, () => undefined))
 }
 
 function checkConfigHost({ host, configHost }: CredentialOptions, keyHost: Host): void {
@@ -355,9 +355,11 @@ function workloadJob(
     return { provider, projectId: provider && (envProjectId(runtime) ?? options.configProjectId) }
 }
 
-export function workloadExchangeHost(runtime: Runtime, options: CredentialOptions): Host | undefined {
-    const { provider, projectId } = workloadJob(runtime, options)
-    return provider && projectId ? workloadHost(options) : undefined
+// Whether finding credentials would exchange a CI job's token. Settings that fail the command once it needs
+// credentials, such as an invalid HOG_PROJECT_ID, count as no here.
+export async function exchangesWorkloadToken(runtime: Runtime, options: CredentialOptions): Promise<boolean> {
+    const source = await fromWorkload(runtime, options).catch(() => undefined)
+    return source !== undefined
 }
 
 // posthog.json comes with the repository, so a host in it outside PostHog Cloud could send a job's token
