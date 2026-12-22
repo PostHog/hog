@@ -235,6 +235,8 @@ export class OAuthLogin implements AccessKey {
         return this
     }
 
+    // Called on another login of this class, which the rule doesn't count as a use.
+    // oxlint-disable-next-line no-unused-private-class-members
     private async refresh(runtime: Runtime): Promise<OAuthLogin> {
         const response = await oauthPost(runtime, this.host, 'oauth/token/', {
             grant_type: 'refresh_token',

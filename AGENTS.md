@@ -19,6 +19,8 @@ bun install
 bun run hog --help    # hog from source
 bun run unit          # builds hog-worker, then runs every test. Needs a Rust toolchain
 bun run typecheck
+bun run format        # format TypeScript, JSON, YAML and Markdown. format:check only checks
+bun run lint
 bun run schema        # rewrite posthog.schema.json after changing src/core/config.ts
 ```
 

@@ -17,10 +17,15 @@ bun run hog --help     # run hog from source
 bun run build:worker   # build hog-worker, which `hog error-tracking` runs
 bun run unit           # build hog-worker, then run the tests
 bun run typecheck      # check types
+bun run format         # format TypeScript, JSON, YAML and Markdown
+bun run format:check   # check formatting without changing files
+bun run lint           # check for likely bugs with Oxlint
 bun run compile        # build dist/hog for this machine
 ```
 
 `hog error-tracking` hands its file work to hog-worker, the Rust program in `worker/`, so those commands and their tests need a Rust toolchain. A run from source starts the worker that `build:worker` leaves in `worker/target/release/`. A compiled hog starts the `hog-worker` next to its own binary, and never looks for one anywhere else.
+
+Run `bun run format` and `bun run lint` before you push. [Oxfmt](https://oxc.rs/docs/guide/usage/formatter.html) formats and [Oxlint](https://oxc.rs/docs/guide/usage/linter.html) lints. `.oxfmtrc.jsonc` and `.oxlintrc.json` hold their settings and the files they skip. `cargo fmt` formats `worker/`.
 
 A build from `bun run compile` or a run from source reports the version in `package.json` without a build date, and never checks for updates.
 

@@ -1,0 +1,27 @@
+{
+    "$schema": "./node_modules/oxfmt/configuration_schema.json",
+    "printWidth": 120,
+    "tabWidth": 4,
+    "semi": false,
+    "singleQuote": true,
+    "trailingComma": "es5",
+    "sortPackageJson": false,
+    // Text inside template literals and Markdown code blocks reaches users as written.
+    "embeddedLanguageFormatting": "off",
+    // Files whose exact bytes matter to a test, an eval or the tool that writes them.
+    "ignorePatterns": [
+        // Recorded goldens, bundles and binaries. The TypeScript next to them is ordinary test code.
+        "test/parity/*/**",
+        // The apps that agents edit in the evals.
+        "evals/fixtures/**",
+        // Each line shows a shape the semgrep rules must match or leave alone, such as redundant parentheses.
+        ".semgrep/hog-typed-boundaries.test.ts",
+        // `bun run schema` writes it.
+        "posthog.schema.json",
+        // Sampo writes the changelog and the changesets.
+        "CHANGELOG.md",
+        ".sampo/**",
+        // cargo fmt formats hog-worker.
+        "worker/**",
+    ],
+}
