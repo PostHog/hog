@@ -446,6 +446,8 @@ describe('hog upgrade', () => {
 
         expect(result.exitCode).toBe(exitCode)
         expect(result.stdout !== '').toBe(exitCode === EXIT_SUCCESS)
+        // The installers print this, so a refused install says why.
+        expect(result.stderr !== '').toBe(exitCode !== EXIT_SUCCESS)
     })
 
     test.skipIf(process.platform === 'win32')(

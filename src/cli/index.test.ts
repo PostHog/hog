@@ -4,9 +4,8 @@ import { z } from 'zod'
 import { strip } from '@/brand/draw'
 import { logo } from '@/brand/logo'
 import { EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
+import { type FakeRuntimeOptions, runHog } from '@/testing'
 import { VERSION } from '@/version'
-
-import { type FakeRuntimeOptions, runHog } from './testing'
 
 describe('hog', () => {
     test.each([
@@ -93,6 +92,7 @@ describe('hog', () => {
         ['hog --help shows a person no exit codes', ['--help'], true, 'Usage: hog', 'Exit codes'],
         ['hog alone shows an agent the full help', [], false, 'Exit codes', 'Get started'],
         ['hog --help shows an agent the exit codes', ['--help'], false, 'Exit codes', 'Get started'],
+        ['hog --help names each place that sets an option', ['--help'], true, '(env: HOG_HOST)', '; )'],
     ])('%s', async (_name, argv, person, shown, hidden) => {
         const result = await runHog(argv, person ? { stdoutIsTTY: true, env: { NO_COLOR: '1' } } : {})
 
