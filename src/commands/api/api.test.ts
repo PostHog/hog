@@ -910,6 +910,24 @@ describe('hog api tool catalog', () => {
         expect(library.remote()).toBe(expected)
     })
 
+    test.each([
+        ['--no-telemetry', ['--no-telemetry'], {}, {}],
+        ['HOG_NO_TELEMETRY', [], { HOG_NO_TELEMETRY: '1' }, {}],
+        ['DO_NOT_TRACK', [], { DO_NOT_TRACK: '1' }, {}],
+        ['posthog.json', [], {}, { '/work/posthog.json': '{"cli":{"telemetry":false}}' }],
+    ])('never uses the MCP server, which records its calls, with telemetry off by %s', async (_name, flags, env, files) => {
+        const library = catalogLibrary()
+        await runHog(['api', 'groups', ...flags], {
+            env: { CLAUDECODE: '1', ...env },
+            apiTools: library.build,
+            files,
+            respond: () => ({ status: 200, body: catalog(['flag-list']) }),
+        })
+
+        expect(library.received()).toBeDefined()
+        expect(library.remote()).toBeUndefined()
+    })
+
     test('--debug names the source and each tool hog kept built in', async () => {
         const library = catalogLibrary([{ name: 'flag-new', reason: 'unknown field response.redact', builtIn: true }])
         const result = await runHog(['api', 'groups', '--debug'], {

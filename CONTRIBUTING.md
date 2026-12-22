@@ -356,7 +356,7 @@ Each PostHog serves those tools as data at `/api/cli/catalog.json`, built from t
 - A host that answers 404, such as a self-hosted instance from before the catalog existed, gets the tools built into hog.
 - Each tool in the catalog is a request plan: method, path, where each parameter goes, and how the response is trimmed. hog runs no code from it. Tools that need code, such as response redaction, name a module built into hog and its version.
 - A tool that a plan can't describe, such as a query or a tool that asks for a confirmation in two steps, runs on PostHog's MCP server. So does a tool whose plan names a module hog lacks, or another version of it. hog sends the call with your login to `mcp.us.posthog.com` or `mcp.eu.posthog.com` for PostHog Cloud. A self-hosted PostHog names its own server with its `MCP_SERVER_URL` setting, which must use https.
-- When the MCP server can't run a tool, hog runs the version built into it. It doesn't when the tool changes data and may already have run. Without an MCP server, hog always runs the built-in version.
+- When the MCP server can't run a tool, hog runs the version built into it. It doesn't when the tool changes data and may already have run. Without an MCP server, or with telemetry off, hog always runs the built-in version.
 - Without an MCP server, hog drops any tool whose plan has a field, a parameter place or a step it doesn't know, and keeps its built-in version of that tool. `hog api refresh` lists them, and so does `--debug` on any `hog api` command.
 - A catalog in a format this hog can't read, or one that needs a newer hog, is ignored whole.
 - `HOG_API_CATALOG=bundled` keeps the built-in tools and never asks the MCP server, for a run that must not change between days.
@@ -461,7 +461,7 @@ hog reads only the `HOG_` names. posthog-cli's `POSTHOG_CLI_` variables, `POSTHO
 hog sends usage events to PostHog, so the team can see who uses which commands and where they fail.
 
 - `posthog cli command run`, once per command, the same event posthog-cli sends: the command, exit code, duration, the names of the options passed, the detected agent, the CI provider and runner (such as GitHub Actions on Depot or Blacksmith), the OS, and counts from the result, such as rows returned or endpoints pushed.
-- `$mcp_tool_call`, once per `hog api call`, the event posthog-cli and PostHog's MCP server send for a tool call, so per-tool analytics count all three: the tool, its category, the duration, and whether it failed, with an error class and PostHog's error code. It never carries the input or the answer.
+- `$mcp_tool_call`, once per `hog api call`, the event posthog-cli and PostHog's MCP server send for a tool call, so per-tool analytics count all three: the tool, its category, the duration, and whether it failed, with an error class and PostHog's error code. It never carries the input or the answer. For a tool that PostHog's MCP server runs, the server sends the event instead, with what it records for every MCP client, which can include the input and the answer with sensitive fields removed. With telemetry off, hog never uses that server.
 - `$exception` when a command fails, with the error code, message, hint and HTTP status. A message can name a file, or quote part of a query or an API answer.
 - `error_tracking_cli_sourcemaps_upload_started`, `_finished` and `_endpoint_fallback`, as in posthog-cli.
 - `cli notice shown`, once for each notice hog shows, with its ID and level, where it came from and whether it was a GitHub Actions annotation.
