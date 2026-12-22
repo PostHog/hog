@@ -900,6 +900,7 @@ describe('hog api tool catalog', () => {
         await runHog(['api', 'groups'], {
             env: { CLAUDECODE: '1', HOG_HOST: host },
             apiTools: library.build,
+            telemetryToken: 'phc_test',
             respond: () => ({
                 status: 200,
                 body: catalog(['flag-list'], remoteUrl ? { remoteUrl } : {}),
@@ -915,6 +916,12 @@ describe('hog api tool catalog', () => {
         ['HOG_NO_TELEMETRY', [], { HOG_NO_TELEMETRY: '1' }, {}],
         ['DO_NOT_TRACK', [], { DO_NOT_TRACK: '1' }, {}],
         ['posthog.json', [], {}, { '/work/posthog.json': '{"cli":{"telemetry":false}}' }],
+        [
+            'posthog.json, with HOG_NO_TELEMETRY=0',
+            [],
+            { HOG_NO_TELEMETRY: '0' },
+            { '/work/posthog.json': '{"cli":{"telemetry":false}}' },
+        ],
     ])(
         'never uses the MCP server, which records its calls, with telemetry off by %s',
         async (_name, flags, env, files) => {
@@ -922,6 +929,7 @@ describe('hog api tool catalog', () => {
             await runHog(['api', 'groups', ...flags], {
                 env: { CLAUDECODE: '1', ...env },
                 apiTools: library.build,
+                telemetryToken: 'phc_test',
                 files,
                 respond: () => ({ status: 200, body: catalog(['flag-list']) }),
             })
@@ -1004,6 +1012,7 @@ describe('hog api tool catalog', () => {
             const result = await runHog(['api', 'refresh'], {
                 env: { CLAUDECODE: '1' },
                 apiTools: catalogLibrary().build,
+                telemetryToken: 'phc_test',
                 files: cached(['flag-list'], HOUR, saved),
                 respond: () => ({
                     status: 200,
@@ -1012,6 +1021,21 @@ describe('hog api tool catalog', () => {
             })
 
             expect(result.json()).toMatchObject({ remote: 2, added, removed: [] })
+        })
+
+        test('leaves out remote tools with telemetry off, because this hog never runs them', async () => {
+            const result = await runHog(['api', 'refresh', '--no-telemetry'], {
+                env: { CLAUDECODE: '1' },
+                apiTools: catalogLibrary().build,
+                telemetryToken: 'phc_test',
+                files: cached(['flag-list'], HOUR, { remoteTools: [] }),
+                respond: () => ({
+                    status: 200,
+                    body: catalog(['flag-list'], { build: 'def456', remoteTools: [{ name: 'sql-new' }] }),
+                }),
+            })
+
+            expect(result.json()).toMatchObject({ remote: 0, added: [] })
         })
 
         test('says the catalog is up to date when nothing changed', async () => {

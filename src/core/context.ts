@@ -145,7 +145,7 @@ export class Context {
             refresh,
             insecureTls: tlsVerificationOff(this.runtime.env, this.globals),
             debug: this.globals.debug === true,
-            remote: this.globals.noTelemetry !== true,
+            remote: this.telemetry.isEnabled,
             featureFlags: this.featureFlags,
             telemetry: this.telemetry,
         })
