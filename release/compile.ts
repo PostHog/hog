@@ -44,6 +44,9 @@ for (const target of targets) {
             '--no-compile-autoload-bunfig',
             // Code behind `await import()`, such as the 13 MB of API tools, loads only when a command uses it.
             '--splitting',
+            // Parsed at build time instead of on every run. Bun compiles split code to bytecode only as ESM.
+            '--bytecode',
+            '--format=esm',
             `--target=${target.bunTarget}`,
             ...defines,
             'src/index.ts',
