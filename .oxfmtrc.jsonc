@@ -16,8 +16,6 @@
         "evals/fixtures/**",
         // Each line shows a shape the semgrep rules must match or leave alone, such as redundant parentheses.
         ".semgrep/hog-typed-boundaries.test.ts",
-        // `bun run schema` writes it.
-        "posthog.schema.json",
         // Sampo writes the changelog and the changesets.
         "CHANGELOG.md",
         ".sampo/**",

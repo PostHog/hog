@@ -16,7 +16,7 @@
         "lint": "oxlint",
         "unit": "bun run build:worker && bun test",
         "build:worker": "cd worker && cargo build --release --locked --target-dir target",
-        "schema": "bun scripts/write-schema.ts"
+        "schema": "bun scripts/write-schema.ts && oxfmt posthog.schema.json"
     },
     "dependencies": {
         "@clack/prompts": "1.9.0",
