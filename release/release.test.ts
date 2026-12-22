@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 
+import { EXIT_SUCCESS } from '../src/core/errors'
 import { usesMusl } from '../src/core/runtime'
 import { readJson } from '../src/testing'
 import type { Artifact } from '../src/updates/manifest'
@@ -531,6 +532,36 @@ function runtimeImports(entry: string): { files: string[]; packages: string[] } 
         packages: [...packages].sort(),
     }
 }
+
+describe('a compiled hog', () => {
+    // Every other test runs hog from source, where a chunk the compiler splits off can't go missing.
+    test('starts, and loads the API tools it was split from', async () => {
+        const folder = await mkdtemp(join(tmpdir(), 'hog-compiled-'))
+        try {
+            const binary = join(folder, process.platform === 'win32' ? 'hog.exe' : 'hog')
+            const build = Bun.spawnSync(['bun', 'run', 'compile', '--outfile', binary], { cwd: HOG, stderr: 'pipe' })
+            expect(build.exitCode, build.stderr.toString()).toBe(EXIT_SUCCESS)
+
+            const groups = Bun.spawnSync([binary, 'api', 'groups', '-o', 'json'], {
+                cwd: folder,
+                env: {
+                    ...process.env,
+                    HOME: folder,
+                    USERPROFILE: folder,
+                    HOG_API_CATALOG: 'bundled',
+                    HOG_NO_TELEMETRY: '1',
+                    HOG_NO_UPDATE_CHECK: '1',
+                },
+                stderr: 'pipe',
+            })
+
+            expect(groups.exitCode, groups.stderr.toString()).toBe(EXIT_SUCCESS)
+            expect(groups.stdout.toString()).toContain('"group":"actions"')
+        } finally {
+            await rm(folder, { recursive: true, force: true })
+        }
+    }, 120_000)
+})
 
 describe('the publish job', () => {
     // release.yml's publish job checks out only these folders and installs no packages.
