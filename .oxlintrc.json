@@ -1,0 +1,10 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "categories": { "correctness": "error" },
+    "rules": {
+        // hog matches control characters on purpose, to strip them from text before it prints it.
+        "no-control-regex": "off"
+    },
+    // Recorded bundles, the apps that agents edit in the evals, and the examples the semgrep rules are tested on.
+    "ignorePatterns": ["test/parity/*/**", "evals/fixtures/**", ".semgrep/hog-typed-boundaries.test.ts"]
+}

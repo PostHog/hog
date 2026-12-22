@@ -11,10 +11,10 @@ The goldens are checked in, so the tests need nothing from `cli/`. They do need 
 
 ## What is compared
 
-| Test                       | Golden                                                            | Recorded with                                                           |
-| -------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Test                   | Golden                                                            | Recorded with                                                           |
+| ---------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `worker/src/parity.rs` | The content hash of a symbol set container, for 47 inputs         | `cli/examples/hog_parity_oracle.rs`, which calls posthog-cli's own code |
-| `e2e.test.ts`              | Every request the CLI sends, the uploaded bytes and the exit code | The `posthog-cli` binary against `fake-server.ts`                       |
+| `e2e.test.ts`          | Every request the CLI sends, the uploaded bytes and the exit code | The `posthog-cli` binary against `fake-server.ts`                       |
 
 Every scenario runs the real CLI, so the files it writes and the bytes it uploads come from hog-worker.
 `parity.rs` puts each input into a container with the worker's own code, which holds the zstd the worker is built with to posthog-cli's.

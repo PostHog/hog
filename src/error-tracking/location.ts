@@ -1,10 +1,7 @@
 // Windows rules for where a path is: on a drive, on a network share, or on a device. They take the
 // path as text, so they run the same on every platform and the tests can cover Windows spellings.
 
-type Location =
-    | { kind: 'local' }
-    | { kind: 'share'; server: string; share: string }
-    | { kind: 'device'; name: string }
+type Location = { kind: 'local' } | { kind: 'share'; server: string; share: string } | { kind: 'device'; name: string }
 
 const SEPARATOR = /[\\/]/
 const DRIVE = /^[a-z]:$/i

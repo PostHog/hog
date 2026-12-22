@@ -19,12 +19,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type {
-    ApiToolLibrary,
-    ApiToolLibraryOptions,
-    SkillsLibrary,
-    SkillsLibraryOptions,
-} from '@posthog/sdk'
+import type { ApiToolLibrary, ApiToolLibraryOptions, SkillsLibrary, SkillsLibraryOptions } from '@posthog/sdk'
 
 import { queryTerminalBackground } from '@/brand/background'
 import type { Background } from '@/brand/draw'

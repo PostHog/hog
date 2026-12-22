@@ -11,9 +11,12 @@
         "hog": "bun --no-env-file src/index.ts",
         "compile": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --splitting --bytecode --format=esm src/index.ts --outfile dist/hog",
         "typecheck": "tsc --noEmit",
+        "format": "oxfmt",
+        "format:check": "oxfmt --check",
+        "lint": "oxlint",
         "unit": "bun run build:worker && bun test",
         "build:worker": "cd worker && cargo build --release --locked --target-dir target",
-        "schema": "bun scripts/write-schema.ts"
+        "schema": "bun scripts/write-schema.ts && oxfmt posthog.schema.json"
     },
     "dependencies": {
         "@clack/prompts": "1.9.0",
@@ -27,6 +30,8 @@
     },
     "devDependencies": {
         "@types/bun": "1.4.5",
+        "oxfmt": "0.83.0",
+        "oxlint": "1.98.0",
         "typescript-native": "npm:typescript@7.1.0-beta"
     },
     "engines": {

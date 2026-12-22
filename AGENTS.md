@@ -19,6 +19,8 @@ bun install
 bun run hog --help    # hog from source
 bun run unit          # builds hog-worker, then runs every test. Needs a Rust toolchain
 bun run typecheck
+bun run format        # format TypeScript, JSON, YAML and Markdown. format:check only checks
+bun run lint
 bun run schema        # rewrite posthog.schema.json after changing src/core/config.ts
 ```
 
@@ -26,24 +28,24 @@ From `worker/`: `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- 
 
 ## Layout
 
-| Path                  | Holds                                                                                                                                                                                   |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/commands/`       | One file per command. `index.ts` is the tree of every command, and `shortcuts.ts` gives a command in a group a top-level name, as `hog whoami` for `hog auth status`                    |
-| `src/core/`           | The shared parts every command uses: command definitions, context and global options, output, agent detection, errors, runtime, the manifest                                            |
-| `src/posthog/`        | The PostHog API client, the pagination helpers every list uses, and credentials                                                                                                         |
-| `src/ci/`             | CI setup. `providers/registry.ts` lists the providers whose OIDC tokens hog exchanges, and each provider has its own folder                                                             |
-| `src/error-tracking/` | Symbol upload: discovery, releases, git, the upload protocol, `worker.ts`, which starts hog-worker and sends its requests, and `run.ts`, the inject and upload steps the commands share |
-| `src/setup/`          | `hog setup`: the steps, the state file each folder keeps in `~/.posthog/setup/`, the AGENTS.md note and the product table                                                               |
-| `src/wizard/` | `hog setup` for a person: the Wizard's release manifest, the download into `~/.posthog/wizard/`, and running it |
-| `src/endpoints/`      | The endpoint YAML files, how they compare with PostHog, and the push and pull plans                                                                                                     |
-| `src/updates/`        | `hog upgrade` and the update check: the release manifest, how hog was installed, version rules, the daily cache and the setup gate                                                      |
-| `src/brand/`          | PostHog's colors for people at a terminal: the strip and spinner frames (`draw.ts`), the logomark (`logo.ts`, cells in `logo-art.ts`), and asking the terminal for its background       |
-| `worker/`             | hog-worker, the Rust program that reads, rewrites and writes build output for `hog error-tracking`. The comment at the top of `src/main.rs` describes every request                     |
-| `release/`            | The release scripts the `Release` workflow runs (compile, build-worker, package), `install.sh`, `install.ps1` and the npm launcher. CONTRIBUTING.md, "Releases", has the flow                 |
-| `test/parity/`        | Goldens recorded from posthog-cli and the tests that hold hog to them. Read its README before changing anything that reaches an upload                                                  |
-| `evals/`              | Agent evals that run `hog setup` and `hog skills` in StuntHog against a fake PostHog. Read its README to run them after changing setup output or skills                                 |
+| Path                  | Holds                                                                                                                                                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/commands/`       | One file per command. `index.ts` is the tree of every command, and `shortcuts.ts` gives a command in a group a top-level name, as `hog whoami` for `hog auth status`                                                                              |
+| `src/core/`           | The shared parts every command uses: command definitions, context and global options, output, agent detection, errors, runtime, the manifest                                                                                                      |
+| `src/posthog/`        | The PostHog API client, the pagination helpers every list uses, and credentials                                                                                                                                                                   |
+| `src/ci/`             | CI setup. `providers/registry.ts` lists the providers whose OIDC tokens hog exchanges, and each provider has its own folder                                                                                                                       |
+| `src/error-tracking/` | Symbol upload: discovery, releases, git, the upload protocol, `worker.ts`, which starts hog-worker and sends its requests, and `run.ts`, the inject and upload steps the commands share                                                           |
+| `src/setup/`          | `hog setup`: the steps, the state file each folder keeps in `~/.posthog/setup/`, the AGENTS.md note and the product table                                                                                                                         |
+| `src/wizard/`         | `hog setup` for a person: the Wizard's release manifest, the download into `~/.posthog/wizard/`, and running it                                                                                                                                   |
+| `src/endpoints/`      | The endpoint YAML files, how they compare with PostHog, and the push and pull plans                                                                                                                                                               |
+| `src/updates/`        | `hog upgrade` and the update check: the release manifest, how hog was installed, version rules, the daily cache and the setup gate                                                                                                                |
+| `src/brand/`          | PostHog's colors for people at a terminal: the strip and spinner frames (`draw.ts`), the logomark (`logo.ts`, cells in `logo-art.ts`), and asking the terminal for its background                                                                 |
+| `worker/`             | hog-worker, the Rust program that reads, rewrites and writes build output for `hog error-tracking`. The comment at the top of `src/main.rs` describes every request                                                                               |
+| `release/`            | The release scripts the `Release` workflow runs (compile, build-worker, package), `install.sh`, `install.ps1` and the npm launcher. CONTRIBUTING.md, "Releases", has the flow                                                                     |
+| `test/parity/`        | Goldens recorded from posthog-cli and the tests that hold hog to them. Read its README before changing anything that reaches an upload                                                                                                            |
+| `evals/`              | Agent evals that run `hog setup` and `hog skills` in StuntHog against a fake PostHog. Read its README to run them after changing setup output or skills                                                                                           |
 | `src/cli/`            | Runs hog. `index.ts` is one run from start to finish, `program.ts` turns the command tree into a commander program, `execute.ts` runs one command, `errors.ts` maps errors to exit codes, and `usage-events.ts` builds the run's telemetry events |
-| `src/testing.ts`      | `runHog` and a fake runtime, so tests run the real CLI without a process or a network                                                                                                   |
+| `src/testing.ts`      | `runHog` and a fake runtime, so tests run the real CLI without a process or a network                                                                                                                                                             |
 
 Import from another folder with `@/`, which `tsconfig.json` maps to `src/`, as in `import { defineCommand } from '@/core/command'`. Use `./` only inside the same folder.
 

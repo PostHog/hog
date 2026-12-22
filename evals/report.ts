@@ -59,7 +59,7 @@ function decisionsOf(session: Session): Decision[] {
 
 async function sessionEvents(id: string): Promise<SessionEvent[]> {
     const events: SessionEvent[] = []
-    for (let after = 0; ; ) {
+    for (let after = 0; ;) {
         const page = await get<SessionEvent[]>(`/api/sessions/${id}/events?after=${after}`)
         events.push(...page)
         const last = page.at(-1)
