@@ -42,7 +42,7 @@ From `worker/`: `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- 
 | `release/`            | The release scripts the `Release` workflow runs (compile, build-worker, package), `install.sh`, `install.ps1` and the npm launcher. CONTRIBUTING.md, "Releases", has the flow                 |
 | `test/parity/`        | Goldens recorded from posthog-cli and the tests that hold hog to them. Read its README before changing anything that reaches an upload                                                  |
 | `evals/`              | Agent evals that run `hog setup` and `hog skills` in StuntHog against a fake PostHog. Read its README to run them after changing setup output or skills                                 |
-| `src/cli/`           | Runs hog. `index.ts` is one run from start to finish, `program.ts` turns the command tree into a commander program, `execute.ts` runs one command, `errors.ts` maps errors to exit codes, and `usage-events.ts` builds the run's telemetry events |
+| `src/cli/`            | Runs hog. `index.ts` is one run from start to finish, `program.ts` turns the command tree into a commander program, `execute.ts` runs one command, `errors.ts` maps errors to exit codes, and `usage-events.ts` builds the run's telemetry events |
 | `src/testing.ts`      | `runHog` and a fake runtime, so tests run the real CLI without a process or a network                                                                                                   |
 
 Import from another folder with `@/`, which `tsconfig.json` maps to `src/`, as in `import { defineCommand } from '@/core/command'`. Use `./` only inside the same folder.

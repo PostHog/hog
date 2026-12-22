@@ -1,15 +1,13 @@
-import { CommanderError } from 'commander'
+import { CommanderError, type Command as Commander } from 'commander'
 import { win32 } from 'node:path'
-import { z } from 'zod'
 
 import { COMMANDS } from '@/commands'
 import { SHORTCUTS } from '@/commands/shortcuts'
 import { personAtTerminal, resolveMode, type Mode } from '@/core/agent'
 import { complete, COMPLETE_ARG, formatCompletions } from '@/core/completion'
-import { findConfig } from '@/core/config'
-import { EXIT_FAILURE, EXIT_SUCCESS, HogError } from '@/core/errors'
+import { configOptOuts } from '@/core/config'
+import { EXIT_FAILURE, EXIT_SUCCESS, HogError, NO_FAIL_CODES } from '@/core/errors'
 import { envFlag, GLOBAL_OPTIONS, optOutFlag, tlsVerificationOff } from '@/core/globals'
-import { parseJsonOrUndefined } from '@/core/json'
 import { Output } from '@/core/output'
 import { keptPath, type Runtime } from '@/core/runtime'
 import { Telemetry } from '@/core/telemetry'
@@ -20,35 +18,15 @@ import { shippedBinaries, targetFor } from '@/updates/targets'
 import { VERSION } from '@/version'
 
 import { endOptionsAtOperands, expandShortcut, hasOption, preParse, resolveRoute, type Token } from './argv'
-import { feedbackCommand, toHogError, UNFINISHED_CODES } from './errors'
+import { feedbackCommand, toHogError } from './errors'
 import type { Invocation, RunState } from './execute'
 import { overview } from './help'
 import { createProgram } from './program'
 import { captureFailure, captureRun } from './usage-events'
 
-const CliOptOuts = z.object({
-    cli: z.object({ telemetry: z.unknown().optional(), updateCheck: z.unknown().optional() }),
-})
-
-// Read without the full schema, so an opt-out still counts in a file another check rejects. A file
-// that isn't JSON stops the command later, with telemetry on.
-async function configOptOuts(runtime: Runtime): Promise<{ telemetry: boolean; updateCheck: boolean }> {
-    const none = { telemetry: false, updateCheck: false }
-    const path = await findConfig(runtime)
-    if (path === undefined) {
-        return none
-    }
-    try {
-        const cli = parseJsonOrUndefined(await runtime.readFile(path), CliOptOuts)?.cli
-        return { telemetry: cli?.telemetry === false, updateCheck: cli?.updateCheck === false }
-    } catch {
-        return none
-    }
-}
-
 function tlsOff(tokens: Token[], runtime: Runtime): boolean {
     const skipSslVerification =
-        tokens.some((token) => token.kind === 'option' && token.name === 'skip-ssl-verification') ||
+        hasOption(tokens, ['skip-ssl-verification']) ||
         safeEnvFlag(runtime.env, GLOBAL_OPTIONS.skipSslVerification.env)
     return tlsVerificationOff(runtime.env, { skipSslVerification }) !== undefined
 }
@@ -99,25 +77,29 @@ interface Outcome {
 }
 
 // Runs the command `args` names and prints a failure. Undefined when commander only printed help.
-async function runCommand(args: readonly string[], invocation: Invocation): Promise<Outcome | undefined> {
-    const { runtime, mode, telemetry, state } = invocation
+async function runCommand(
+    program: Commander,
+    args: readonly string[],
+    { runtime, mode, telemetry, state }: Invocation
+): Promise<Outcome | undefined> {
     const { noFail, tokens } = preParse(args)
+    let failure: HogError | undefined
     try {
-        await createProgram(invocation).parseAsync(args, { from: 'user' })
-        // --no-fail also covers a result that reports a problem, like a failed push or a stale SDK.
-        return { exitCode: state.noFail && UNFINISHED_CODES.has(state.exitCode) ? EXIT_SUCCESS : state.exitCode }
+        await program.parseAsync(args, { from: 'user' })
     } catch (caught) {
         if (caught instanceof CommanderError && caught.exitCode === EXIT_SUCCESS) {
             return undefined
         }
-        const failure = toHogError(caught)
+        failure = toHogError(caught)
+        state.exitCode = failure.exitCode
         new Output(runtime, mode).error(failure, feedbackCommand(resolveRoute(tokens), failure))
-        if (UNFINISHED_CODES.has(failure.exitCode)) {
+        if (NO_FAIL_CODES.includes(failure.exitCode)) {
             captureFailure(telemetry, state.command, failure, caught)
         }
-        const ignore = state.noFail ?? (noFail || safeEnvFlag(runtime.env, GLOBAL_OPTIONS.noFail.env))
-        return { exitCode: ignore && UNFINISHED_CODES.has(failure.exitCode) ? EXIT_SUCCESS : failure.exitCode, failure }
     }
+    // --no-fail also covers a result that reports a problem, like a failed push or a stale SDK.
+    const ignore = state.noFail ?? (noFail || safeEnvFlag(runtime.env, GLOBAL_OPTIONS.noFail.env))
+    return { exitCode: ignore && NO_FAIL_CODES.includes(state.exitCode) ? EXIT_SUCCESS : state.exitCode, failure }
 }
 
 export async function run(given: readonly string[], baseRuntime: Runtime): Promise<number> {
@@ -132,9 +114,10 @@ export async function run(given: readonly string[], baseRuntime: Runtime): Promi
     // A telemetry opt-out counts wherever it is, also among a person's Wizard options.
     const { format, noTelemetry } = preParse(given)
     const mode = resolveMode(runtime.env, terminal, format ?? envFormat)
+    const expanded = expandShortcut(given)
     // Ends hog's options before a person's Wizard options, so flags such as --debug after the Wizard
     // command reach only the Wizard.
-    const argv = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expandShortcut(given)) : given
+    const argv = personAtTerminal(mode, runtime) ? endOptionsAtOperands(expanded) : expanded
     const { debug, tokens } = preParse(argv)
     const state: RunState = { exitCode: EXIT_SUCCESS }
     const optOuts = await configOptOuts(runtime)
@@ -156,16 +139,18 @@ export async function run(given: readonly string[], baseRuntime: Runtime): Promi
         }
         return EXIT_SUCCESS
     }
-    const started = runtime.now()
     const commandIndex = tokens.find((token) => token.kind === 'positional')?.index
     // Not commander's --version, which would also catch `hog upgrade --version <version>`.
     if (commandIndex === undefined && hasOption(tokens, ['version', 'V'])) {
         return printVersion(runtime, mode)
     }
+    // Built before the clock starts, so the reported duration covers only the command.
+    const program = createProgram(invocation)
+    const started = runtime.now()
     const isHelp = commandIndex !== undefined && argv[commandIndex] === 'help'
-    const args = expandShortcut(
-        isHelp ? [...argv.slice(0, commandIndex), ...argv.slice(commandIndex + 1), '--help'] : argv
-    )
+    const args = isHelp
+        ? expandShortcut([...argv.slice(0, commandIndex), ...argv.slice(commandIndex + 1), '--help'])
+        : argv
     // Help and --version answer at once, so they don't wait for a request to finish.
     const answersAtOnce = isHelp || hasOption(tokens, ['help', 'h', 'version', 'V'])
     const updates = answersAtOnce
@@ -176,13 +161,13 @@ export async function run(given: readonly string[], baseRuntime: Runtime): Promi
           )
     await removeReplacedBinary(runtime)
 
-    const outcome = await runCommand(args, invocation)
+    const outcome = await runCommand(program, args, invocation)
     if (!outcome) {
         return EXIT_SUCCESS
     }
     const { exitCode, failure } = outcome
 
-    state.status?.finish(failure?.exitCode ?? state.exitCode)
+    state.status?.finish(state.exitCode)
 
     // A `hog_outdated` failure already says to update, and a JSON failure is one object on stderr.
     if (failure?.code !== 'hog_outdated' && !(failure && mode.format === 'json')) {

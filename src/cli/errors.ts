@@ -2,24 +2,11 @@ import { CommanderError } from 'commander'
 
 import { COMMANDS } from '@/commands'
 import feedback from '@/commands/feedback'
-import type { CommandTree } from '@/core/command'
-import { EXIT_CANCELLED, EXIT_USAGE, HogError, NO_FAIL_CODES } from '@/core/errors'
+import { EXIT_CANCELLED, EXIT_USAGE, HogError } from '@/core/errors'
+import { describeCommands } from '@/core/manifest'
 import { ApiError } from '@/posthog/api'
 
 import type { ResolvedRoute } from './argv'
-
-export const UNFINISHED_CODES: ReadonlySet<number> = new Set(NO_FAIL_CODES)
-
-// Full names of commands in groups whose last word is `name`, so `hog login` can point to `hog auth login`.
-function nestedMatches(tree: CommandTree, name: string, prefix = ''): string[] {
-    return Object.entries(tree).flatMap(([key, node]) => {
-        const path = prefix ? `${prefix} ${key}` : key
-        if (node.kind === 'group') {
-            return nestedMatches(node.commands, name, path)
-        }
-        return prefix && key === name ? [path] : []
-    })
-}
 
 export function feedbackCommand(route: ResolvedRoute, failure: HogError): string | undefined {
     if (route.node === feedback || failure.exitCode === EXIT_CANCELLED) {
@@ -67,44 +54,42 @@ const RENAMED: Readonly<Record<string, { to: string; hint: string }>> = {
     },
 }
 
+function unknownCommand(name: string, sentence: string): HogError {
+    // The name comes from the command line, so only RENAMED's own keys count, never `constructor`.
+    const renamed = Object.hasOwn(RENAMED, name) ? RENAMED[name] : undefined
+    if (renamed) {
+        return new HogError('unknown_command', `\`${name}\` is \`hog ${renamed.to}\` in hog.`, renamed.hint, EXIT_USAGE)
+    }
+    // The command in a group with this name, so `hog login` can point to `hog auth login`.
+    const nested = describeCommands(COMMANDS).find((command) => command.name.endsWith(` ${name}`))?.name
+    return new HogError(
+        'unknown_command',
+        nested ? `Unknown command '${name}'. Did you mean \`hog ${nested}\`?` : sentence,
+        'Run `hog --help` to see the available commands.',
+        EXIT_USAGE
+    )
+}
+
+function usageError({ code, message }: CommanderError): HogError {
+    const text = message.replace(/^error: /, '')
+    const sentence = text.charAt(0).toUpperCase() + text.slice(1)
+    if (code === 'commander.unknownCommand') {
+        return unknownCommand(/unknown command '([^']+)'/.exec(message)?.[1] ?? '', sentence)
+    }
+    const missingValue = /option '(?:-\w, )?([^']+)' argument missing/.exec(message)?.[1]
+    const hint =
+        code === 'commander.optionMissingArgument' && missingValue
+            ? `Pass a value after the option, as in \`${missingValue}\`.`
+            : 'Run the command with --help to see its usage.'
+    return new HogError('usage_error', sentence, hint, EXIT_USAGE)
+}
+
 export function toHogError(caught: unknown): HogError {
     if (caught instanceof HogError) {
         return caught
     }
     if (caught instanceof CommanderError) {
-        const message = caught.message.replace(/^error: /, '')
-        const sentence = message.charAt(0).toUpperCase() + message.slice(1)
-        if (caught.code === 'commander.unknownCommand') {
-            const name = /unknown command '([^']+)'/.exec(caught.message)?.[1] ?? ''
-            // The name comes from the command line, so only RENAMED's own keys count, never `constructor`.
-            const renamed = Object.hasOwn(RENAMED, name) ? RENAMED[name] : undefined
-            if (renamed) {
-                return new HogError(
-                    'unknown_command',
-                    `\`${name}\` is \`hog ${renamed.to}\` in hog.`,
-                    renamed.hint,
-                    EXIT_USAGE
-                )
-            }
-            const [match] = nestedMatches(COMMANDS, name)
-            const message = match ? `Unknown command '${name}'. Did you mean \`hog ${match}\`?` : sentence
-            return new HogError(
-                'unknown_command',
-                message,
-                'Run `hog --help` to see the available commands.',
-                EXIT_USAGE
-            )
-        }
-        const form = /option '(?:-\w, )?([^']+)' argument missing/.exec(caught.message)?.[1]
-        if (caught.code === 'commander.optionMissingArgument' && form) {
-            return new HogError(
-                'usage_error',
-                sentence,
-                `Pass a value after the option, as in \`${form}\`.`,
-                EXIT_USAGE
-            )
-        }
-        return new HogError('usage_error', sentence, 'Run the command with --help to see its usage.', EXIT_USAGE)
+        return usageError(caught)
     }
     return new HogError('internal_error', caught instanceof Error ? caught.message : String(caught))
 }

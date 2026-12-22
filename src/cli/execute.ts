@@ -26,15 +26,17 @@ export interface RunState {
     command?: string
 }
 
-// commander reads `--no-fail` as turning off an option named `fail`, so `noFail` is set from it.
+// commander reads `--no-fail` as turning off an option named `fail`, so this maps `fail` back to `noFail`.
+const NEGATED = new Map(
+    Object.keys(GLOBAL_OPTIONS)
+        .filter((name) => /^no[A-Z]/.test(name))
+        .map((name) => [name.charAt(2).toLowerCase() + name.slice(3), name])
+)
+
 function negatedFlags(flags: Record<string, unknown>): Record<string, unknown> {
     const resolved = { ...flags }
-    for (const name of Object.keys(GLOBAL_OPTIONS)) {
-        const positive = /^no([A-Z].*)$/.exec(name)?.[1]
-        if (positive) {
-            const key = positive.charAt(0).toLowerCase() + positive.slice(1)
-            resolved[name] = flags[key] === false ? true : undefined
-        }
+    for (const [positive, name] of NEGATED) {
+        resolved[name] = flags[positive] === false ? true : undefined
     }
     return resolved
 }
@@ -42,10 +44,9 @@ function negatedFlags(flags: Record<string, unknown>): Record<string, unknown> {
 // The flags the caller typed, by name. Values never leave, and neither does anything commander
 // didn't parse as an option, such as a query that starts with dashes.
 function usedOptions(command: Commander): string[] {
-    const negated: Record<string, string> = { fail: 'no-fail', telemetry: 'no-telemetry' }
     return Object.keys(command.optsWithGlobals())
         .filter((key) => command.getOptionValueSourceWithGlobals(key) === 'cli')
-        .map((key) => negated[key] ?? kebabCase(key))
+        .map((key) => kebabCase(NEGATED.get(key) ?? key))
         .sort()
 }
 
