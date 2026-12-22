@@ -6,7 +6,7 @@
       "name": "hog",
       "dependencies": {
         "@clack/prompts": "1.9.0",
-        "@posthog/sdk": "^1.1.0",
+        "@posthog/sdk": "^1.2.0",
         "cli-table3": "0.6.5",
         "commander": "15.1.0",
         "diff": "9.0.0",
@@ -105,7 +105,7 @@
 
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.98.0", "", { "os": "win32", "cpu": "x64" }, "sha512-kWNPpX2Nw06c4QrxmGVW6tv2a0oIw0DcoBjLXF6JFTDMdPjAuCCDgMUSzOGnXVJ5GviZvONUe+5igZDnIIZqkg=="],
 
-    "@posthog/sdk": ["@posthog/sdk@1.1.0", "", {}, "sha512-y12n4OoI8vYIJgOBMiatJ0xF5iVPePOUBis3OXbzB97f6+3SGUojNJDKTnIJ4ZCQUuwHWykhebFbs3NWEWHkBA=="],
+    "@posthog/sdk": ["@posthog/sdk@1.2.0", "", {}, "sha512-R8n+dblcNQxKwRLVaCojJ2UPHJi4sB8ljKMS5Oj0hHcgSZXfFmBjgHK023sjKRfWtDy55fCIe/Z+cWvQs8d7mQ=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
