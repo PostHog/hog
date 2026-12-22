@@ -98,6 +98,9 @@ function parseDotenv(contents: string, path: string): Map<string, string> {
     return values
 }
 
+// A command can look for its credentials more than once, such as `hog api groups`, which first picks a host.
+const warnedMissingDotenv = new WeakSet<Runtime>()
+
 // A missing file only warns, as in posthog-cli, so a shared build script still works on a machine
 // that logged in instead. Any other read failure stops the command.
 async function readDotenv(runtime: Runtime, path: string): Promise<string | undefined> {
@@ -111,7 +114,10 @@ async function readDotenv(runtime: Runtime, path: string): Promise<string | unde
                 'Check that the file is readable, or remove --dotenv-file.'
             )
         }
-        runtime.writeStderr(`Warning: ${path} doesn't exist, so hog uses your other credentials.\n`)
+        if (!warnedMissingDotenv.has(runtime)) {
+            warnedMissingDotenv.add(runtime)
+            runtime.writeStderr(`Warning: ${path} doesn't exist, so hog uses your other credentials.\n`)
+        }
         return undefined
     }
 }

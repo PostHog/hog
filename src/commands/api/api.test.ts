@@ -99,6 +99,15 @@ function telemetryEvents(
 }
 
 describe('hog api', () => {
+    test('a missing --dotenv-file warns once', async () => {
+        const result = await runHog(['api', 'groups', '--dotenv-file', '/work/missing.env'], {
+            apiTools: fakeLibrary(['*']),
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.stderr).toBe("Warning: /work/missing.env doesn't exist, so hog uses your other credentials.\n")
+    })
+
     test('groups count the tools the key can use', async () => {
         const result = await runHog(['api', 'groups'], {
             env: TEST_CREDENTIALS,
