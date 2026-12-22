@@ -11,7 +11,11 @@ function refusedByPostHog(error: unknown): error is HogError {
 }
 
 // A 403 without a step-up challenge names the scopes the command declares, which the API client doesn't know about.
-export async function withScopeHint(error: unknown, scopes: readonly string[] | undefined, ctx: Context): Promise<unknown> {
+export async function withScopeHint(
+    error: unknown,
+    scopes: readonly string[] | undefined,
+    ctx: Context
+): Promise<unknown> {
     if (!refusedByPostHog(error) || httpStatus(error) !== 403 || error.code === 'step_up_required' || !scopes?.length) {
         return error
     }

@@ -708,7 +708,9 @@ describe('hog setup', () => {
                         session_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
                         program: 'hog-setup',
                         wizard_version: VERSION,
-                        workspace_fingerprint: createHash('sha256').update(`42:${hostPath('/work')}`).digest('hex'),
+                        workspace_fingerprint: createHash('sha256')
+                            .update(`42:${hostPath('/work')}`)
+                            .digest('hex'),
                         scanned_at: expect.any(String),
                         complete: true,
                         tools: reported,

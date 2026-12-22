@@ -31,11 +31,7 @@ interface PushResult {
 export function pushPlanLines(plan: PlannedItem[], style: Styler): string[] {
     return plan.flatMap((item) => [
         `${actionLabel(item.action, style)}  ${style(escapeControls(item.name), 'bold')}  ${style(escapeControls(item.path), 'dim')}`,
-        ...indent(
-            item.reason && item.reason !== 'No changes'
-                ? [style(escapeControls(item.reason), 'yellow')]
-                : []
-        ),
+        ...indent(item.reason && item.reason !== 'No changes' ? [style(escapeControls(item.reason), 'yellow')] : []),
         ...indent(item.changes.flatMap((change) => changeLines(change, 'push', style))),
         ...indent(variableLines(item.variables, style)),
     ])

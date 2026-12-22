@@ -30,15 +30,18 @@ const SIZES = [
 ]
 
 export const CONTAINER_CASES: ContainerCase[] = [
-    ...SIZES.map(
-        (size, index): ContainerCase => ({ type: 'proguard', input: { generator: 'lines', seed: 1000 + index, size } })
-    ),
-    ...SIZES.map(
-        (size, index): ContainerCase => ({ type: 'proguard', input: { generator: 'ascii', seed: 2000 + index, size } })
-    ),
-    ...SIZES.map(
-        (size, index): ContainerCase => ({ type: 'elf', input: { generator: 'bytes', seed: 3000 + index, size } })
-    ),
+    ...SIZES.map((size, index): ContainerCase => ({
+        type: 'proguard',
+        input: { generator: 'lines', seed: 1000 + index, size },
+    })),
+    ...SIZES.map((size, index): ContainerCase => ({
+        type: 'proguard',
+        input: { generator: 'ascii', seed: 2000 + index, size },
+    })),
+    ...SIZES.map((size, index): ContainerCase => ({
+        type: 'elf',
+        input: { generator: 'bytes', seed: 3000 + index, size },
+    })),
     { type: 'dsym', input: { generator: 'bytes', seed: 4000, size: 32 * 1024 * 1024 } },
     { type: 'hermes', input: { generator: 'ascii', seed: 5000, size: 5 * BLOCK } },
 ]

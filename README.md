@@ -83,46 +83,46 @@ hog setup status    # show where the setup stands, and change nothing
 
 `hog setup` does the current step, keeps going through every step that needs nobody, and stops at the first one that needs a person or an agent. After each step, the agent runs `hog setup` again.
 
-| Step        | Who   | What happens                                                           |
-| ----------- | ----- | ---------------------------------------------------------------------- |
-| `purpose`   | agent | Works out what the project uses PostHog for, and picks the products    |
-| `login`     | you   | Approve the login in the browser. New users can sign up there          |
-| `project`   | hog   | Names the project in `posthog.json` and turns on the products picked   |
-| `agents-md` | hog   | Leaves a note in `AGENTS.md`, so a later session continues the setup   |
-| `install`   | agent | Installs the PostHog SDK, following the PostHog skills hog serves      |
-| `review`    | agent | Checks its changes against the rules                                   |
-| `verify`    | hog   | Waits for the first events to arrive                                   |
-| `sources`   | hog   | Finds tools whose data PostHog can import, such as Stripe or Supabase  |
-| `products`  | agent | Offers the other PostHog products, and the skills that help with them  |
-| `mcp`       | hog   | Checks whether your agent has PostHog's MCP server                     |
-| `connected` | you   | You get a summary, with a link for each data source to connect         |
+| Step        | Who   | What happens                                                          |
+| ----------- | ----- | --------------------------------------------------------------------- |
+| `purpose`   | agent | Works out what the project uses PostHog for, and picks the products   |
+| `login`     | you   | Approve the login in the browser. New users can sign up there         |
+| `project`   | hog   | Names the project in `posthog.json` and turns on the products picked  |
+| `agents-md` | hog   | Leaves a note in `AGENTS.md`, so a later session continues the setup  |
+| `install`   | agent | Installs the PostHog SDK, following the PostHog skills hog serves     |
+| `review`    | agent | Checks its changes against the rules                                  |
+| `verify`    | hog   | Waits for the first events to arrive                                  |
+| `sources`   | hog   | Finds tools whose data PostHog can import, such as Stripe or Supabase |
+| `products`  | agent | Offers the other PostHog products, and the skills that help with them |
+| `mcp`       | hog   | Checks whether your agent has PostHog's MCP server                    |
+| `connected` | you   | You get a summary, with a link for each data source to connect        |
 
 A person at a terminal gets the Wizard, PostHog's setup agent, instead. `hog wizard`, `hog install` and `hog init` are other names for `hog setup`.
 
 ## COMMANDS
 
-| Command                                     | What it does                                                                         |
-| ------------------------------------------- | ------------------------------------------------------------------------------------ |
-| **Set up**                                  |                                                                                      |
-| `hog setup`                                 | Installs PostHog in this folder, from nothing to events arriving                     |
-| `hog auth login`, `status`, `add`, `logout` | Log in through the browser, see whose key hog uses, add scopes, log out              |
-| `hog ci setup`                              | Lets this repository's CI jobs use their OIDC token, with no stored key              |
-| **Ask your data**                           |                                                                                      |
-| `hog query run <query>`                     | Runs a HogQL query. Agents get the columns, the rows and `hasMore` as JSON           |
-| `hog query check <query>`                   | Checks a query without running it                                                    |
-| `hog api search`, `info`, `call <tool>`     | Find any PostHog MCP tool, see the input it takes, and call it                       |
-| **Ship**                                    |                                                                                      |
-| `hog error-tracking process [paths...]`     | Uploads source maps and debug symbols for readable stack traces. `hog et` for short  |
-| `hog endpoints pull`, `diff`, `push`        | Keep endpoints as YAML files in git                                                  |
-| `hog schema pull`                           | Generates a typed SDK (TypeScript, Go or Python) from your events                    |
-| **Teach your agent**                        |                                                                                      |
-| `hog skills list`, `read`, `add`            | Read the PostHog agent skills, or add them to this repository                        |
-| `hog mcp add`                               | Connects PostHog's MCP server to your agent, with OAuth and no key in the file       |
-| `hog commands`                              | Lists every command, its arguments, options, scopes and exit codes                   |
-| **Manage hog**                              |                                                                                      |
-| `hog upgrade`                               | Updates hog                                                                          |
-| `hog config check`                          | Checks `posthog.json` against its schema                                             |
-| `hog feedback [message]`                    | Sends feedback to the PostHog team                                                   |
+| Command                                     | What it does                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Set up**                                  |                                                                                     |
+| `hog setup`                                 | Installs PostHog in this folder, from nothing to events arriving                    |
+| `hog auth login`, `status`, `add`, `logout` | Log in through the browser, see whose key hog uses, add scopes, log out             |
+| `hog ci setup`                              | Lets this repository's CI jobs use their OIDC token, with no stored key             |
+| **Ask your data**                           |                                                                                     |
+| `hog query run <query>`                     | Runs a HogQL query. Agents get the columns, the rows and `hasMore` as JSON          |
+| `hog query check <query>`                   | Checks a query without running it                                                   |
+| `hog api search`, `info`, `call <tool>`     | Find any PostHog MCP tool, see the input it takes, and call it                      |
+| **Ship**                                    |                                                                                     |
+| `hog error-tracking process [paths...]`     | Uploads source maps and debug symbols for readable stack traces. `hog et` for short |
+| `hog endpoints pull`, `diff`, `push`        | Keep endpoints as YAML files in git                                                 |
+| `hog schema pull`                           | Generates a typed SDK (TypeScript, Go or Python) from your events                   |
+| **Teach your agent**                        |                                                                                     |
+| `hog skills list`, `read`, `add`            | Read the PostHog agent skills, or add them to this repository                       |
+| `hog mcp add`                               | Connects PostHog's MCP server to your agent, with OAuth and no key in the file      |
+| `hog commands`                              | Lists every command, its arguments, options, scopes and exit codes                  |
+| **Manage hog**                              |                                                                                     |
+| `hog upgrade`                               | Updates hog                                                                         |
+| `hog config check`                          | Checks `posthog.json` against its schema                                            |
+| `hog feedback [message]`                    | Sends feedback to the PostHog team                                                  |
 
 `hog help` lists every command and option.
 
@@ -165,12 +165,12 @@ Every global option has a variable. [CONTRIBUTING.md](CONTRIBUTING.md#global-opt
 
 ## FILES
 
-| File                | What it holds                                                                                         |
-| ------------------- | ----------------------------------------------------------------------------------------------------- |
-| `posthog.json`      | The project's settings, such as `host` and `projectId`. It never holds a key, so commit it            |
-| `AGENTS.md`         | The note `hog setup` leaves between `<!-- posthog:setup:start -->` and `<!-- posthog:setup:end -->`   |
-| The system keychain | Your logins, one per host and project                                                                 |
-| `~/.posthog/`       | The setup progress, the Wizard, and the skills hog downloaded                                         |
+| File                | What it holds                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| `posthog.json`      | The project's settings, such as `host` and `projectId`. It never holds a key, so commit it          |
+| `AGENTS.md`         | The note `hog setup` leaves between `<!-- posthog:setup:start -->` and `<!-- posthog:setup:end -->` |
+| The system keychain | Your logins, one per host and project                                                               |
+| `~/.posthog/`       | The setup progress, the Wizard, and the skills hog downloaded                                       |
 
 ## TELEMETRY
 

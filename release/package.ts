@@ -45,8 +45,7 @@ if (minimumVersion !== undefined && !parseVersion(minimumVersion)) {
 
 // The publish job checks out only release/ and src/updates/ and installs no packages, so this script
 // can't load zod to check the file. release.test.ts checks it against NoticeSchema in CI instead.
-const notices = ((await Bun.file(join(HOG_ROOT, 'release/notices.json')).json()) as { notices: Notice[] })
-    .notices
+const notices = ((await Bun.file(join(HOG_ROOT, 'release/notices.json')).json()) as { notices: Notice[] }).notices
 
 const out = resolve(values.out)
 const input = reused ? join(out, 'unpacked') : resolve(values.in)
