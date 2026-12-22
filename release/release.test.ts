@@ -184,20 +184,21 @@ async function install(
     uname?: { s: string; m: string },
     releasesUrl = `file://${release.bucket}`
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    let path = process.env.PATH ?? ''
+    const bin = join(release.root, 'fake-bin')
+    await mkdir(bin, { recursive: true })
+    // Records each wait between tries instead of waiting.
+    await writeFile(join(bin, 'sleep'), `#!/bin/sh\necho "$1" >>'${join(release.root, 'sleeps')}'\n`)
+    await chmod(join(bin, 'sleep'), 0o755)
     if (uname) {
-        const bin = join(release.root, 'fake-bin')
-        await mkdir(bin, { recursive: true })
         await writeFile(
             join(bin, 'uname'),
             `#!/bin/sh\ncase "$1" in -m) echo ${uname.m} ;; *) echo ${uname.s} ;; esac\n`
         )
         await chmod(join(bin, 'uname'), 0o755)
-        path = `${bin}:${path}`
     }
     const child = Bun.spawn(['sh', INSTALL_SH, ...args], {
         env: {
-            PATH: path,
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
             HOME: release.home,
             SHELL: '/bin/zsh',
             HOG_RELEASES_URL: releasesUrl,
@@ -276,9 +277,11 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
     })
 
     test.each([
-        ['tries again after a 503', 'bucket', 503, 2],
-        ['goes to the mirror at once after a 404', 'mirror', 404, 1],
-    ] as const)('%s', async (_name, where, firstAnswer, requests) => {
+        ['tries again after a 503', 'bucket', { status: 503 }, 2, '1\n'],
+        ['waits as long as a 429 asks', 'bucket', { status: 429, headers: { 'Retry-After': '45' } }, 2, '45\n'],
+        ['goes to the mirror instead of a long wait', 'mirror', { status: 503, headers: { 'Retry-After': '3600' } }, 1, ''],
+        ['goes to the mirror at once after a 404', 'mirror', { status: 404 }, 1, ''],
+    ] as const)('%s', async (_name, where, firstAnswer, requests, waits) => {
         const release = await fakeRelease('1.2.3', where)
         const asked: string[] = []
         const server = Bun.serve({
@@ -289,7 +292,7 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
                 const file = Bun.file(join(release.bucket, pathname))
                 return asked.length > 1 && (await file.exists())
                     ? new Response(file)
-                    : new Response('no', { status: firstAnswer })
+                    : new Response('no', firstAnswer)
             },
         })
 
@@ -298,6 +301,7 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
 
         expect(result.stdout).toContain('Installed hog 1.2.3')
         expect(asked.filter((path) => path === '/v1.2.3/SHA256SUMS')).toHaveLength(requests)
+        expect(await readFile(join(release.root, 'sleeps'), 'utf8').catch(() => '')).toBe(waits)
     })
 
     test('installs nothing when the archive does not match SHA256SUMS', async () => {
