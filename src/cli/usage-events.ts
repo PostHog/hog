@@ -5,6 +5,10 @@ import { ApiError } from '@/posthog/api'
 import { httpStatus } from './errors'
 import type { RunState } from './execute'
 
+// Bun keeps a compiled program's code under this folder, split into files whose names change with every
+// build. One name for all of them groups a crash the same way in each release.
+const COMPILED_CODE = /[\\/](?:\$bunfs|~BUN)[\\/]/
+
 // `$exception` frames for a bug, with file names only, so one bug groups together wherever hog is installed.
 function stackFrames(error: unknown): Record<string, unknown>[] {
     const stack = error instanceof Error ? (error.stack ?? '') : ''
@@ -16,7 +20,7 @@ function stackFrames(error: unknown): Record<string, unknown>[] {
         .map(([, fn, file, line, column]) => ({
             platform: 'node:javascript',
             function: fn ?? '<anonymous>',
-            filename: file!.split(/[\\/]/).at(-1),
+            filename: COMPILED_CODE.test(file!) ? 'hog' : file!.split(/[\\/]/).at(-1),
             lineno: Number(line),
             colno: Number(column),
             in_app: !file!.includes('node_modules'),

@@ -42,6 +42,8 @@ for (const target of targets) {
             '--compile',
             '--no-compile-autoload-dotenv',
             '--no-compile-autoload-bunfig',
+            // Code behind `await import()`, such as the 13 MB of API tools, loads only when a command uses it.
+            '--splitting',
             `--target=${target.bunTarget}`,
             ...defines,
             'src/index.ts',

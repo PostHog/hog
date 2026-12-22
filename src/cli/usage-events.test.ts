@@ -24,6 +24,7 @@ describe('captureFailure', () => {
             'TypeError: Private detail',
             '    at parse (C:\\Users\\me\\app\\node_modules\\zod\\parse.js:7:8)',
             '    at native',
+            '    at load (/$bunfs/root/index-a1b2c3d4.js:9:10)',
             '    at /Users/me/hog/src/cli/index.ts:3:4',
         ].join('\n')
 
@@ -36,6 +37,14 @@ describe('captureFailure', () => {
                 filename: 'index.ts',
                 lineno: 3,
                 colno: 4,
+                in_app: true,
+            },
+            {
+                platform: 'node:javascript',
+                function: 'load',
+                filename: 'hog',
+                lineno: 9,
+                colno: 10,
                 in_app: true,
             },
             {
