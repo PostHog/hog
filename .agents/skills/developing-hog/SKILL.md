@@ -34,6 +34,8 @@ Stamphog never approves a change to an existing golden or pin: a person reviews 
 bun install
 bun run unit        # builds hog-worker, then runs every test. Needs a Rust toolchain
 bun run typecheck
+bun run format      # CI fails on code that isn't formatted
+bun run lint
 bun test src/commands/query   # one folder, once hog-worker is built
 
 # hog-worker, from worker/
@@ -76,7 +78,7 @@ When agent output (`-o json`) changed, show that too.
 
 ## Before you report done
 
-- `bun run unit` and `bun run typecheck` pass, `test/parity/` is green, and the worker's `cargo fmt`, `cargo clippy` and `cargo test` pass when `worker/` changed.
+- `bun run unit`, `bun run typecheck`, `bun run format:check` and `bun run lint` pass, `test/parity/` is green, and the worker's `cargo fmt`, `cargo clippy` and `cargo test` pass when `worker/` changed.
 - A user-visible change has a named changeset.
 - The PR description follows `.github/pull_request_template.md` and shows the terminal for each changed case.
 - The PR title is a conventional commit, such as `feat(query): wait for a running query`.

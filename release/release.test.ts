@@ -157,8 +157,7 @@ async function fakeRelease(
         await chmod(join(build, name), 0o755)
     }
 
-    const versionFolder =
-        where === 'bucket' ? join(release.bucket, `v${version}`) : join(release.mirror, `v${version}`)
+    const versionFolder = where === 'bucket' ? join(release.bucket, `v${version}`) : join(release.mirror, `v${version}`)
     await mkdir(versionFolder, { recursive: true })
     const file = archiveName(target)
     await sh(['tar', '-czf', join(versionFolder, file), '-C', build, ...files], root)
@@ -280,7 +279,13 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
     test.each([
         ['tries again after a 503', 'bucket', { status: 503 }, 2, '1\n'],
         ['waits as long as a 429 asks', 'bucket', { status: 429, headers: { 'Retry-After': '45' } }, 2, '45\n'],
-        ['goes to the mirror instead of a long wait', 'mirror', { status: 503, headers: { 'Retry-After': '3600' } }, 1, ''],
+        [
+            'goes to the mirror instead of a long wait',
+            'mirror',
+            { status: 503, headers: { 'Retry-After': '3600' } },
+            1,
+            '',
+        ],
         ['goes to the mirror at once after a 404', 'mirror', { status: 404 }, 1, ''],
     ] as const)('%s', async (_name, where, firstAnswer, requests, waits) => {
         const release = await fakeRelease('1.2.3', where)
@@ -291,9 +296,7 @@ describe.skipIf(process.platform === 'win32' || !here)('install.sh', () => {
                 const { pathname } = new URL(request.url)
                 asked.push(pathname)
                 const file = Bun.file(join(release.bucket, pathname))
-                return asked.length > 1 && (await file.exists())
-                    ? new Response(file)
-                    : new Response('no', firstAnswer)
+                return asked.length > 1 && (await file.exists()) ? new Response(file) : new Response('no', firstAnswer)
             },
         })
 
@@ -402,20 +405,24 @@ test('install.sh closes its PowerShell comment exactly once, after the sh code',
 
 // Package managers name the command after the `bin` key, and npx and bunx run a package's only bin.
 // npm takes several seconds to start on Windows, past the default 5-second test timeout.
-test.skipIf(!Bun.which('npm'))('the npm launcher package installs the hog command', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'hog-npm-'))
-    await mkdir(join(folder, 'bin'))
-    await writeFile(join(folder, 'package.json'), JSON.stringify(wrapperPackageJson('1.1.0-alpha.1')))
-    await writeFile(join(folder, 'bin', 'hog.cjs'), await readFile(join(import.meta.dir, 'npm', 'hog.cjs')))
+test.skipIf(!Bun.which('npm'))(
+    'the npm launcher package installs the hog command',
+    async () => {
+        const folder = await mkdtemp(join(tmpdir(), 'hog-npm-'))
+        await mkdir(join(folder, 'bin'))
+        await writeFile(join(folder, 'package.json'), JSON.stringify(wrapperPackageJson('1.1.0-alpha.1')))
+        await writeFile(join(folder, 'bin', 'hog.cjs'), await readFile(join(import.meta.dir, 'npm', 'hog.cjs')))
 
-    const pack = Bun.spawnSync(['npm', 'pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: folder })
+        const pack = Bun.spawnSync(['npm', 'pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: folder })
 
-    expect(pack.exitCode).toBe(0)
-    const [tarball] = readJson(pack.stdout.toString(), PackOutput)
-    expect(tarball!.files.map((file) => file.path).sort()).toEqual(['bin/hog.cjs', 'package.json'])
-    expect(wrapperPackageJson('1.1.0-alpha.1').bin).toEqual({ hog: 'bin/hog.cjs' })
-    expect((await readFile(join(folder, 'bin', 'hog.cjs'), 'utf8')).startsWith('#!/usr/bin/env node\n')).toBe(true)
-}, 60_000)
+        expect(pack.exitCode).toBe(0)
+        const [tarball] = readJson(pack.stdout.toString(), PackOutput)
+        expect(tarball!.files.map((file) => file.path).sort()).toEqual(['bin/hog.cjs', 'package.json'])
+        expect(wrapperPackageJson('1.1.0-alpha.1').bin).toEqual({ hog: 'bin/hog.cjs' })
+        expect((await readFile(join(folder, 'bin', 'hog.cjs'), 'utf8')).startsWith('#!/usr/bin/env node\n')).toBe(true)
+    },
+    60_000
+)
 
 // Yarn PnP runs files from its zip cache unless a package is unplugged, and the bundler plugins spawn bin/hog.cjs by its path.
 test('the npm launcher and platform packages ask Yarn to unplug them', () => {

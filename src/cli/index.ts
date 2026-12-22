@@ -26,8 +26,7 @@ import { captureFailure, captureRun } from './usage-events'
 
 function tlsOff(tokens: Token[], runtime: Runtime): boolean {
     const skipSslVerification =
-        hasOption(tokens, ['skip-ssl-verification']) ||
-        safeEnvFlag(runtime.env, GLOBAL_OPTIONS.skipSslVerification.env)
+        hasOption(tokens, ['skip-ssl-verification']) || safeEnvFlag(runtime.env, GLOBAL_OPTIONS.skipSslVerification.env)
     return tlsVerificationOff(runtime.env, { skipSslVerification }) !== undefined
 }
 

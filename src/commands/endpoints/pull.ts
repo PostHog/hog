@@ -200,9 +200,10 @@ export default defineCommand({
         for (const item of pending) {
             // A variable whose project type hog couldn't read keeps the type the file gives it,
             // because the type inferred from its value is often wrong, such as `string` for a Date.
-            const fileTypes = (localFiles.get(item.name)?.variables ?? []).map(
-                (variable): [string, string] => [variable.name, variable.type]
-            )
+            const fileTypes = (localFiles.get(item.name)?.variables ?? []).map((variable): [string, string] => [
+                variable.name,
+                variable.type,
+            ])
             const itemTypes = new Map([...fileTypes, ...types])
             await ctx.runtime.writeFile(
                 writeTargets.get(item.path) ?? item.path,

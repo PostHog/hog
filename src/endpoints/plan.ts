@@ -36,11 +36,7 @@ export interface PushItem {
     file: EndpointFile
 }
 
-function variableChanges(
-    file: EndpointFile,
-    remoteNames: string[],
-    types: VariableTypes
-): VariableChange[] {
+function variableChanges(file: EndpointFile, remoteNames: string[], types: VariableTypes): VariableChange[] {
     const changes: VariableChange[] = []
     for (const variable of file.variables ?? []) {
         const known = types.get(variable.name)

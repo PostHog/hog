@@ -137,7 +137,9 @@ export class Telemetry {
         //
         // If attempting to send it in the background fails then let's just send it inline
         if (!debug && !isRunningInCI(this.runtime.env)) {
-            const backgroundJobCreated = await this.runtime.sendTelemetryInBackground?.(workerInput(this.runtime.telemetryToken, batch))
+            const backgroundJobCreated = await this.runtime.sendTelemetryInBackground?.(
+                workerInput(this.runtime.telemetryToken, batch)
+            )
 
             if (backgroundJobCreated) {
                 return

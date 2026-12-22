@@ -489,7 +489,9 @@ describe('hog error-tracking upload', () => {
             executable: 'compiled/app',
             map: 'compiled/app.map',
             header: compiledBunProgram(),
-            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) }],
+            skipped: [
+                { path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) },
+            ],
         },
         {
             platform: 'Windows (--outfile app.exe)',
@@ -518,7 +520,9 @@ describe('hog error-tracking upload', () => {
             map: 'compiled/app.map',
             header: compiledBunProgram(),
             selected: 'compiled/app',
-            skipped: [{ path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) }],
+            skipped: [
+                { path: normalize('compiled/app'), reason: expect.stringContaining(normalize('compiled/app.map')) },
+            ],
         },
         {
             platform: 'Windows (--outfile app), named on its own,',

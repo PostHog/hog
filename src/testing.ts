@@ -3,12 +3,7 @@ import { resolve, win32 } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { z } from 'zod'
 
-import type {
-    ApiToolLibrary,
-    ApiToolLibraryOptions,
-    SkillsLibrary,
-    SkillsLibraryOptions,
-} from '@posthog/sdk'
+import type { ApiToolLibrary, ApiToolLibraryOptions, SkillsLibrary, SkillsLibraryOptions } from '@posthog/sdk'
 
 import type { Background } from '@/brand/draw'
 import type { WorkloadProvider } from '@/ci/providers/registry'
@@ -110,8 +105,7 @@ function fakePrompts(answers: string[], asked: AskedPrompt[]): Prompts {
     return {
         select: (message, choices) => next(message, choices) as never,
         // The answer lists the values picked, separated by commas.
-        multiselect: async (message, choices) =>
-            (await next(message, choices)).split(',').filter(Boolean) as never,
+        multiselect: async (message, choices) => (await next(message, choices)).split(',').filter(Boolean) as never,
         text: (message) => next(message),
         password: (message) => next(message),
         confirm: async (message) => (await next(message)) === 'yes',

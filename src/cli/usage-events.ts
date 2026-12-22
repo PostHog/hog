@@ -43,7 +43,12 @@ function errnoOf(error: HogError, cause: unknown): string | null {
 // Messages and hints can hold paths, setting values and API response text, so like posthog-cli the
 // event carries only the error code, its HTTP details, PostHog's error code, a system error's code
 // and, for a bug, the stack.
-export function captureFailure(telemetry: Telemetry, command: string | undefined, error: HogError, cause: unknown): void {
+export function captureFailure(
+    telemetry: Telemetry,
+    command: string | undefined,
+    error: HogError,
+    cause: unknown
+): void {
     const status = httpStatus(error)
     const bug = !(cause instanceof HogError)
     telemetry.capture('$exception', {

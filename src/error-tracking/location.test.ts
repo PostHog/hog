@@ -23,8 +23,18 @@ test.each([
     ['a verbatim share', String.raw`\\?\UNC\sources.example.com\app\main.c`, FOLDER_ON_DRIVE, false],
     ['a verbatim share in lowercase', String.raw`\\?\unc\sources.example.com\app\main.c`, FOLDER_ON_DRIVE, false],
     ['a verbatim share with slashes', '//?/UNC/sources.example.com/app/main.c', FOLDER_ON_DRIVE, false],
-    ['a share through the device namespace', String.raw`\\.\UNC\sources.example.com\app\main.c`, FOLDER_ON_DRIVE, false],
-    ['a share through the kernel namespace', String.raw`\??\UNC\sources.example.com\app\main.c`, FOLDER_ON_DRIVE, false],
+    [
+        'a share through the device namespace',
+        String.raw`\\.\UNC\sources.example.com\app\main.c`,
+        FOLDER_ON_DRIVE,
+        false,
+    ],
+    [
+        'a share through the kernel namespace',
+        String.raw`\??\UNC\sources.example.com\app\main.c`,
+        FOLDER_ON_DRIVE,
+        false,
+    ],
     ['a server alone', String.raw`\\sources.example.com`, FOLDER_ON_DRIVE, false],
     ['a device', String.raw`\\.\pipe\main.c`, FOLDER_ON_DRIVE, false],
     ['a device with slashes', '//./pipe/main.c', FOLDER_ON_DRIVE, false],
@@ -50,7 +60,12 @@ test.each([
         true,
     ],
     ["another share on the folder's server", String.raw`\\build\other\main.c`, FOLDER_ON_SHARE, false],
-    ["another server with the folder's share name", String.raw`\\sources.example.com\app\main.c`, FOLDER_ON_SHARE, false],
+    [
+        "another server with the folder's share name",
+        String.raw`\\sources.example.com\app\main.c`,
+        FOLDER_ON_SHARE,
+        false,
+    ],
     ["the folder's device", String.raw`\\.\PIPE\main.c`, String.raw`\\.\pipe\build`, true],
 ])('the Windows location rule for %s', (_name, path, home, expected) => {
     expect(sameWindowsLocation(path, home)).toBe(expected)

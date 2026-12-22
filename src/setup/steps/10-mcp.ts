@@ -12,9 +12,9 @@ async function mcpContext(run: SetupRun): Promise<McpContext> {
     }
 
     const root = (await findGitRoot(runtime))?.root ?? runtime.cwd()
-    const check = await checkMcpServer(agent, whereFor(runtime, root)).catch(
-        (): McpServerCheck => ({ status: 'missing' })
-    )
+    const check = await checkMcpServer(agent, whereFor(runtime, root)).catch((): McpServerCheck => ({
+        status: 'missing',
+    }))
     if (check.status === 'foreign') {
         return {
             agent,

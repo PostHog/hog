@@ -85,7 +85,6 @@ export interface FolderScan {
 // Characters a folder name can carry into an agent's prompt or a terminal: controls, line and
 // paragraph separators, the bidi and zero-width characters that hide text, and the backtick that
 // would close the code span a path is shown in.
-// eslint-disable-next-line no-control-regex
 const UNSAFE_PATH_CHARS =
     /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF`]/g
 const MAX_PATH_CHARS = 120
