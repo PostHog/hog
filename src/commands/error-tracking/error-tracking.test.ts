@@ -1826,6 +1826,16 @@ describe('hog error-tracking upload', () => {
         )
     }
 
+    // Objects 2 and up are dictionaries that each hold the next one, one more than the limit allows
+    // under `top`.
+    const plistNestedPastTheLimit = (top: Buffer): Buffer =>
+        binaryPlist([
+            top,
+            plistText('a'),
+            ...Array.from({ length: MAX_PLIST_DEPTH }, (_dict, level) => plistDict([[1, 3 + level]])),
+            plistDict([]),
+        ])
+
     test.each([
         [
             'a binary dictionary that holds itself',
@@ -1854,13 +1864,17 @@ describe('hog error-tracking upload', () => {
         ],
         [
             'binary dictionaries nested past the limit',
+            () => plistNestedPastTheLimit(plistDict([[1, 2]])),
+            'levels deep',
+        ],
+        [
+            'binary dictionaries nested past the limit and read deepest first',
             () =>
-                binaryPlist([
-                    plistDict([[1, 2]]),
-                    plistText('a'),
-                    ...Array.from({ length: MAX_PLIST_DEPTH }, (_dict, level) => plistDict([[1, 3 + level]])),
-                    plistDict([]),
-                ]),
+                plistNestedPastTheLimit(
+                    plistDict(
+                        Array.from({ length: MAX_PLIST_DEPTH + 1 }, (_entry, index) => [1, MAX_PLIST_DEPTH + 2 - index])
+                    )
+                ),
             'levels deep',
         ],
         [

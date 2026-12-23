@@ -244,6 +244,11 @@ function readBinary(bytes: Buffer): PlistValue {
     // it and however many dictionaries hold them.
     const decoded = new Map<number, PlistValue>()
     const visiting = new Set<number>()
+    // How many levels of dictionaries a decoded dictionary holds, itself included. A dictionary that
+    // is already decoded is not read again, so its levels are added to the ones open above it. One
+    // with no dictionary inside is a single level and is not stored.
+    const levels = new Map<Map<string, PlistValue>, number>()
+    const levelsOf = (value: PlistValue): number => (value instanceof Map ? (levels.get(value) ?? 1) : 0)
     const object = (ref: number): PlistValue => {
         if (ref >= count) {
             throw new PlistError('invalid binary plist reference')
@@ -253,6 +258,9 @@ function readBinary(bytes: Buffer): PlistValue {
         if (value === undefined) {
             value = decode(start)
             decoded.set(start, value)
+        }
+        if (visiting.size + levelsOf(value) > MAX_PLIST_DEPTH) {
+            throw new PlistError(`binary plist nested more than ${MAX_PLIST_DEPTH} levels deep`)
         }
         return value
     }
@@ -295,19 +303,22 @@ function readBinary(bytes: Buffer): PlistValue {
             }
             case 0xd: {
                 claim(length * 2 * refSize)
-                if (visiting.size >= MAX_PLIST_DEPTH) {
-                    throw new PlistError(`binary plist nested more than ${MAX_PLIST_DEPTH} levels deep`)
-                }
                 visiting.add(start)
                 const dict = new Map<string, PlistValue>()
+                let below = 0
                 for (let index = 0; index < length; index++) {
                     const key = object(uint(at + index * refSize, refSize))
                     if (typeof key !== 'string') {
                         throw new PlistError('binary plist dictionary key is not a string')
                     }
-                    dict.set(key, object(uint(at + (length + index) * refSize, refSize)))
+                    const value = object(uint(at + (length + index) * refSize, refSize))
+                    below = Math.max(below, levelsOf(value))
+                    dict.set(key, value)
                 }
                 visiting.delete(start)
+                if (below > 0) {
+                    levels.set(dict, below + 1)
+                }
                 return dict
             }
             default:
