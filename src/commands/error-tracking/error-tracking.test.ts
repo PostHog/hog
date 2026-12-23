@@ -18,6 +18,7 @@ import { z } from 'zod'
 import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { contentHash, SymbolDataType } from '@/error-tracking/container'
+import { MAX_INFO_PLIST_BYTES, MAX_PLIST_DEPTH } from '@/error-tracking/plist'
 import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING } from '@/error-tracking/run'
 import { MISSING_RELEASE_WARNING } from '@/error-tracking/session'
 import { deriveBaseName } from '@/error-tracking/symbols'
@@ -1716,6 +1717,191 @@ describe('hog error-tracking upload', () => {
 
         expect(result.exitCode).toBe(EXIT_FAILURE)
         expect(result.error()).toMatchObject({ code: 'invalid_info_plist' })
+    })
+
+    const plistText = (text: string): Buffer => Buffer.from([0x5f, 0x10, text.length, ...Buffer.from(text, 'latin1')])
+
+    function plistDict(entries: [key: number, value: number][]): Buffer {
+        const refs = Buffer.alloc(entries.length * 4)
+        entries.forEach(([key, value], index) => {
+            refs.writeUInt16BE(key, index * 2)
+            refs.writeUInt16BE(value, (entries.length + index) * 2)
+        })
+        const length = Buffer.from([0xdf, 0x12, 0, 0, 0, 0])
+        length.writeUInt32BE(entries.length, 2)
+        return Buffer.concat([length, refs])
+    }
+
+    // A binary plist with two-byte refs. `refs[n]` is the object that ref `n` points at, and ref 0
+    // is the top object.
+    function binaryPlist(objects: Buffer[], refs: number[] = objects.map((_object, index) => index)): Buffer {
+        const starts: number[] = []
+        let end = 8
+        for (const object of objects) {
+            starts.push(end)
+            end += object.length
+        }
+        const table = Buffer.alloc(refs.length * 4)
+        refs.forEach((object, ref) => table.writeUInt32BE(starts[object]!, ref * 4))
+        const trailer = Buffer.alloc(32)
+        trailer[6] = 4
+        trailer[7] = 2
+        trailer.writeBigUInt64BE(BigInt(refs.length), 8)
+        trailer.writeBigUInt64BE(BigInt(end), 24)
+        return Buffer.concat([Buffer.from('bplist00'), ...objects, table, trailer])
+    }
+
+    // Refs 1 to 6 of the two files below: the release keys and values, then two more keys.
+    const RELEASE_STRINGS = [
+        'CFBundleIdentifier',
+        'com.example.shop',
+        'CFBundleShortVersionString',
+        '3.4.0',
+        'a',
+        'b',
+    ].map(plistText)
+    const RELEASE_ENTRIES: [number, number][] = [
+        [1, 2],
+        [3, 4],
+    ]
+    const FIRST_FREE_REF = 1 + RELEASE_STRINGS.length
+
+    function plistWithSharedChain(): Buffer {
+        const chain = Array.from({ length: 64 }, (_dict, level) =>
+            plistDict([
+                [5, FIRST_FREE_REF + level + 1],
+                [6, FIRST_FREE_REF + level + 1],
+            ])
+        )
+        const top = plistDict([...RELEASE_ENTRIES, [5, FIRST_FREE_REF], [6, FIRST_FREE_REF]])
+        return binaryPlist([top, ...RELEASE_STRINGS, ...chain, plistDict([])])
+    }
+
+    // After the release, every value of the top dictionary is a ref of its own, and each ref points
+    // at the same dictionary.
+    function plistWithManyRefsToOneDictionary(): Buffer {
+        const REFS = 2048
+        const shared = plistDict(Array.from({ length: 16 }, () => [5, 6]))
+        const top = plistDict([
+            ...RELEASE_ENTRIES,
+            ...Array.from({ length: REFS }, (_entry, index): [number, number] => [5, FIRST_FREE_REF + index]),
+        ])
+        const sharedObject = 1 + RELEASE_STRINGS.length
+        return binaryPlist(
+            [top, ...RELEASE_STRINGS, shared],
+            [
+                ...Array.from({ length: sharedObject }, (_ref, index) => index),
+                ...Array.from({ length: REFS }, () => sharedObject),
+            ]
+        )
+    }
+
+    test.each([
+        ['whose dictionaries share the next one', plistWithSharedChain],
+        ['with many refs to one dictionary', plistWithManyRefsToOneDictionary],
+    ])('an Info.plist %s gives the release', async (_name, build) => {
+        const folder = project({})
+        writeFileSync(join(folder, 'Info.plist'), build())
+
+        const result = await runHog(['et', 'release', '--info-plist', 'Info.plist', '--dry-run'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+            respond: () => ({ status: 404, body: { detail: 'Not found.' } }),
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.json()).toMatchObject({ id: null, project: 'com.example.shop', version: '3.4.0' })
+    })
+
+    // 64 objects that each start with `head` and read the bytes of the objects after them, then
+    // `tail`. Ref 222 is a string, because a dictionary made of 0xde 0x00 reads every ref as 0x00de.
+    function plistWithOverlappingObjects(head: number[], tail: Buffer): Buffer {
+        const COUNT = 64
+        const top = plistDict(Array.from({ length: COUNT }, (_entry, index) => [222, 1 + index]))
+        const objects = [top, ...Array.from({ length: COUNT }, () => Buffer.from(head)), tail, plistText('a')]
+        return binaryPlist(
+            objects,
+            Array.from({ length: 223 }, (_ref, index) => (index <= COUNT ? index : objects.length - 1))
+        )
+    }
+
+    // Objects 2 and up are dictionaries that each hold the next one, one more than the limit allows
+    // under `top`.
+    const plistNestedPastTheLimit = (top: Buffer): Buffer =>
+        binaryPlist([
+            top,
+            plistText('a'),
+            ...Array.from({ length: MAX_PLIST_DEPTH }, (_dict, level) => plistDict([[1, 3 + level]])),
+            plistDict([]),
+        ])
+
+    test.each([
+        [
+            'a binary dictionary that holds itself',
+            () => binaryPlist([plistDict([[1, 0]]), plistText('a')]),
+            'invalid binary plist reference',
+        ],
+        [
+            'binary dictionaries that overlap',
+            () => plistWithOverlappingObjects([0xde, 0x00], Buffer.alloc(56, Buffer.from([0xde, 0x00]))),
+            'binary plist objects are larger than the file',
+        ],
+        [
+            'binary strings that overlap',
+            () => plistWithOverlappingObjects([0x5f, 0x10, 200], Buffer.alloc(200)),
+            'binary plist objects are larger than the file',
+        ],
+        [
+            'binary UTF-16 strings that overlap',
+            () => plistWithOverlappingObjects([0x6f, 0x10, 100], Buffer.alloc(200)),
+            'binary plist objects are larger than the file',
+        ],
+        [
+            'a binary length held in 16 bytes',
+            () => binaryPlist([Buffer.from([0x5f, 0x14, ...Buffer.alloc(16)])]),
+            'invalid binary plist length',
+        ],
+        [
+            'binary dictionaries nested past the limit',
+            () => plistNestedPastTheLimit(plistDict([[1, 2]])),
+            'levels deep',
+        ],
+        [
+            'binary dictionaries nested past the limit and read deepest first',
+            () =>
+                plistNestedPastTheLimit(
+                    plistDict(
+                        Array.from({ length: MAX_PLIST_DEPTH + 1 }, (_entry, index) => [1, MAX_PLIST_DEPTH + 2 - index])
+                    )
+                ),
+            'levels deep',
+        ],
+        [
+            'XML dictionaries and arrays nested past the limit',
+            () =>
+                Buffer.from(
+                    `${'<dict><key>a</key><array>'.repeat(MAX_PLIST_DEPTH / 2 + 1)}${'</array></dict>'.repeat(MAX_PLIST_DEPTH / 2 + 1)}`
+                ),
+            'levels deep',
+        ],
+        [
+            'more bytes than hog reads',
+            () => Buffer.from(`<plist><dict/></plist>${' '.repeat(MAX_INFO_PLIST_BYTES)}`),
+            'is larger than 4 MB',
+        ],
+    ])('an Info.plist with %s is refused', async (_name, build, message) => {
+        const folder = project({})
+        writeFileSync(join(folder, 'Info.plist'), build())
+
+        const result = await runHog(['et', 'release', '--info-plist', 'Info.plist'], {
+            env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error()).toMatchObject({ code: 'invalid_info_plist', message: expect.stringContaining(message) })
     })
 
     test.each([
