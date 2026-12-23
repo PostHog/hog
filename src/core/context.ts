@@ -138,9 +138,11 @@ export class Context {
     }
 
     catalog: ResolvedCatalog | undefined
+    // The MCP server that runs tools for this hog, or undefined when hog runs them all itself.
+    mcpServer: string | undefined
 
     private async loadApiTools(refresh: boolean): Promise<ApiToolLibrary> {
-        const { library, catalog } = await loadApiTools(this.runtime, {
+        const { library, catalog, mcpServer } = await loadApiTools(this.runtime, {
             host: (await this.apiHost()) ?? REGIONS.us,
             refresh,
             insecureTls: tlsVerificationOff(this.runtime.env, this.globals),
@@ -149,6 +151,7 @@ export class Context {
             telemetry: this.telemetry,
         })
         this.catalog = catalog
+        this.mcpServer = mcpServer
         return library
     }
 
