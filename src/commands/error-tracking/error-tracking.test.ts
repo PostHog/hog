@@ -1721,9 +1721,6 @@ describe('hog error-tracking upload', () => {
 
     const plistText = (text: string): Buffer => Buffer.from([0x5f, 0x10, text.length, ...Buffer.from(text, 'latin1')])
 
-    const plistUtf16 = (text: string): Buffer =>
-        Buffer.from([0x6f, 0x10, text.length, ...Buffer.from(text, 'utf16le').swap16()])
-
     function plistDict(entries: [key: number, value: number][]): Buffer {
         const refs = Buffer.alloc(entries.length * 4)
         entries.forEach(([key, value], index) => {
@@ -1754,25 +1751,57 @@ describe('hog error-tracking upload', () => {
         return Buffer.concat([Buffer.from('bplist00'), ...objects, table, trailer])
     }
 
-    test('an Info.plist whose dictionaries share the next one gives the release', async () => {
-        const strings = ['CFBundleIdentifier', 'com.example.shop', 'CFBundleShortVersionString', '3.4.0', 'a', 'b'].map(
-            plistText
-        )
-        const first = 1 + strings.length
+    // Refs 1 to 6 of the two files below: the release keys and values, then two more keys.
+    const RELEASE_STRINGS = [
+        'CFBundleIdentifier',
+        'com.example.shop',
+        'CFBundleShortVersionString',
+        '3.4.0',
+        'a',
+        'b',
+    ].map(plistText)
+    const RELEASE_ENTRIES: [number, number][] = [
+        [1, 2],
+        [3, 4],
+    ]
+    const FIRST_FREE_REF = 1 + RELEASE_STRINGS.length
+
+    function plistWithSharedChain(): Buffer {
         const chain = Array.from({ length: 64 }, (_dict, level) =>
             plistDict([
-                [5, first + level + 1],
-                [6, first + level + 1],
+                [5, FIRST_FREE_REF + level + 1],
+                [6, FIRST_FREE_REF + level + 1],
             ])
         )
+        const top = plistDict([...RELEASE_ENTRIES, [5, FIRST_FREE_REF], [6, FIRST_FREE_REF]])
+        return binaryPlist([top, ...RELEASE_STRINGS, ...chain, plistDict([])])
+    }
+
+    // After the release, every value of the top dictionary is a ref of its own, and each ref points
+    // at the same dictionary.
+    function plistWithManyRefsToOneDictionary(): Buffer {
+        const REFS = 2048
+        const shared = plistDict(Array.from({ length: 16 }, () => [5, 6]))
         const top = plistDict([
-            [1, 2],
-            [3, 4],
-            [5, first],
-            [6, first],
+            ...RELEASE_ENTRIES,
+            ...Array.from({ length: REFS }, (_entry, index): [number, number] => [5, FIRST_FREE_REF + index]),
         ])
+        const sharedObject = 1 + RELEASE_STRINGS.length
+        return binaryPlist(
+            [top, ...RELEASE_STRINGS, shared],
+            [
+                ...Array.from({ length: sharedObject }, (_ref, index) => index),
+                ...Array.from({ length: REFS }, () => sharedObject),
+            ]
+        )
+    }
+
+    test.each([
+        ['whose dictionaries share the next one', plistWithSharedChain],
+        ['with many refs to one dictionary', plistWithManyRefsToOneDictionary],
+    ])('an Info.plist %s gives the release', async (_name, build) => {
         const folder = project({})
-        writeFileSync(join(folder, 'Info.plist'), binaryPlist([top, ...strings, ...chain, plistDict([])]))
+        writeFileSync(join(folder, 'Info.plist'), build())
 
         const result = await runHog(['et', 'release', '--info-plist', 'Info.plist', '--dry-run'], {
             env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
@@ -1785,10 +1814,16 @@ describe('hog error-tracking upload', () => {
         expect(result.json()).toMatchObject({ id: null, project: 'com.example.shop', version: '3.4.0' })
     })
 
-    // The top dictionary has `count` values, each a ref of its own, and every one points at `shared`.
-    function plistWithManyRefsTo(shared: Buffer, count: number): Buffer {
-        const top = plistDict(Array.from({ length: count }, (_entry, index) => [1, 2 + index]))
-        return binaryPlist([top, plistText('a'), shared], [0, 1, ...Array.from({ length: count }, () => 2)])
+    // 64 objects that each start with `head` and read the bytes of the objects after them, then
+    // `tail`. Ref 222 is a string, because a dictionary made of 0xde 0x00 reads every ref as 0x00de.
+    function plistWithOverlappingObjects(head: number[], tail: Buffer): Buffer {
+        const COUNT = 64
+        const top = plistDict(Array.from({ length: COUNT }, (_entry, index) => [222, 1 + index]))
+        const objects = [top, ...Array.from({ length: COUNT }, () => Buffer.from(head)), tail, plistText('a')]
+        return binaryPlist(
+            objects,
+            Array.from({ length: 223 }, (_ref, index) => (index <= COUNT ? index : objects.length - 1))
+        )
     }
 
     test.each([
@@ -1798,18 +1833,18 @@ describe('hog error-tracking upload', () => {
             'invalid binary plist reference',
         ],
         [
-            'many refs to one binary dictionary',
-            () => plistWithManyRefsTo(plistDict(Array.from({ length: 2048 }, () => [1, 1])), 2048),
+            'binary dictionaries that overlap',
+            () => plistWithOverlappingObjects([0xde, 0x00], Buffer.alloc(56, Buffer.from([0xde, 0x00]))),
             'binary plist objects are larger than the file',
         ],
         [
-            'many refs to one binary string',
-            () => plistWithManyRefsTo(plistText('a'.repeat(255)), 64),
+            'binary strings that overlap',
+            () => plistWithOverlappingObjects([0x5f, 0x10, 200], Buffer.alloc(200)),
             'binary plist objects are larger than the file',
         ],
         [
-            'many refs to one binary UTF-16 string',
-            () => plistWithManyRefsTo(plistUtf16('a'.repeat(255)), 64),
+            'binary UTF-16 strings that overlap',
+            () => plistWithOverlappingObjects([0x6f, 0x10, 100], Buffer.alloc(200)),
             'binary plist objects are larger than the file',
         ],
         [

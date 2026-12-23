@@ -221,8 +221,7 @@ function readBinary(bytes: Buffer): PlistValue {
     }
     // The objects of a well-formed file do not overlap, so together they are no larger than the
     // file. Holding the decoded objects to that size keeps the work of decoding in proportion to the
-    // file when many refs in the offset table point at the same bytes, which the cache by ref does
-    // not catch.
+    // file when objects at different offsets overlap, which decoding each offset once does not catch.
     let claimed = 0
     const claim = (size: number): void => {
         claimed += size
@@ -241,22 +240,27 @@ function readBinary(bytes: Buffer): PlistValue {
         strings.set(text, text)
         return text
     }
-    // Dictionaries can share a ref, so each ref is decoded once, however many dictionaries hold it.
+    // Many refs can lead to one object, so each offset is decoded once, however many refs point at
+    // it and however many dictionaries hold them.
     const decoded = new Map<number, PlistValue>()
     const visiting = new Set<number>()
     const object = (ref: number): PlistValue => {
-        let value = decoded.get(ref)
+        if (ref >= count) {
+            throw new PlistError('invalid binary plist reference')
+        }
+        const start = uint(table + ref * offsetSize, offsetSize)
+        let value = decoded.get(start)
         if (value === undefined) {
-            value = decode(ref)
-            decoded.set(ref, value)
+            value = decode(start)
+            decoded.set(start, value)
         }
         return value
     }
-    const decode = (ref: number): PlistValue => {
-        if (ref >= count || visiting.has(ref)) {
+    const decode = (start: number): PlistValue => {
+        if (visiting.has(start)) {
             throw new PlistError('invalid binary plist reference')
         }
-        let at = uint(table + ref * offsetSize, offsetSize)
+        let at = start
         const marker = bytes[at]
         if (marker === undefined) {
             throw new PlistError('binary plist offset out of bounds')
@@ -294,7 +298,7 @@ function readBinary(bytes: Buffer): PlistValue {
                 if (visiting.size >= MAX_PLIST_DEPTH) {
                     throw new PlistError(`binary plist nested more than ${MAX_PLIST_DEPTH} levels deep`)
                 }
-                visiting.add(ref)
+                visiting.add(start)
                 const dict = new Map<string, PlistValue>()
                 for (let index = 0; index < length; index++) {
                     const key = object(uint(at + index * refSize, refSize))
@@ -303,7 +307,7 @@ function readBinary(bytes: Buffer): PlistValue {
                     }
                     dict.set(key, object(uint(at + (length + index) * refSize, refSize)))
                 }
-                visiting.delete(ref)
+                visiting.delete(start)
                 return dict
             }
             default:
