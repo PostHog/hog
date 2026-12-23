@@ -1,5 +1,17 @@
 # hog
 
+## 1.3.5 — 2026-12-23
+
+### Patch changes
+
+- [099eee8](https://github.com/PostHog/hog/commit/099eee8aeceb216c729538c4795c021957dbb518ddb5fa8d938516e604649aba) hog now warns once about a missing `--dotenv-file`. `hog api groups` printed the same warning twice. — Thanks @rafaeelaudibert!
+- [83111e9](https://github.com/PostHog/hog/commit/83111e9fb82db40bf247b207ace76cdf6220bdbc7031c7f408dcae8d84119270) `--info-plist` now fails with `invalid_info_plist` for an Info.plist larger than 4 MB or nested more than 512 levels deep. — Thanks @JamesPatrickGill!
+- [8250a50](https://github.com/PostHog/hog/commit/8250a504ef2e41ee98460ec11f27f7ebf26aae1d3146c748c004c1d4f20469c0) During product analytics setup, the coding agent now suggests one action you can try in your running app, and names the event it should send, before hog checks for events. — Thanks @fercgomes!
+- [f0bb817](https://github.com/PostHog/hog/commit/f0bb8175f92287ca8e65303c1b435f2e3afdee7db5afe3d46f2109c537f00867) Every command starts about 20 ms faster, because the hog binary holds code that is already compiled. The download is about 8 MB larger. — Thanks @rafaeelaudibert!
+- [e653cf7](https://github.com/PostHog/hog/commit/e653cf7455a2e6a0095e94807bf0ddfe28fc0a049f293c00fec02eff3ad6fdaf) A group without a command, such as `hog endpoints`, now names the commands you can choose from. With `-o json`, stderr holds only the error object, without the help text before it. — Thanks @rafaeelaudibert!
+- [eea6776](https://github.com/PostHog/hog/commit/eea6776e1ebf1f3fd311e585e4208c49edc23208ab6a6c8e67f2149d7e014971) `install.sh` now falls back to the GitHub mirror on macOS 27.3, where curl reports a failed download as successful. — Thanks @rafaeelaudibert!
+- [fea0c77](https://github.com/PostHog/hog/commit/fea0c7773f382842d1ef9decba59d9f5117f05538d84c75e3dbb21d242e47156) Every command starts in less than half the time, because hog loads its API tools and skills only when a command uses them. — Thanks @rafaeelaudibert!
+
 ## 1.3.4 — 2026-12-18
 
 ### Patch changes
