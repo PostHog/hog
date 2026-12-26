@@ -44,13 +44,14 @@ export async function readRepository(runtime: Runtime): Promise<Repository | und
 }
 
 // The host and path of a remote, the same for its SSH and HTTPS forms. Undefined for a remote on disk, because
-// unrelated projects can share a path such as /workspace/repo.
+// unrelated projects can share a path such as /workspace/repo. The port is left out, because one server has
+// different ports for SSH and HTTPS, and a local git proxy can take a new one for each job.
 export function remoteName(remote: string): string | undefined {
     const match =
         /^(?:https?|ssh|git):\/\/(?:[^@/]*@)?([^:/]+)(?::\d+)?\/(.+)$/i.exec(remote) ??
         /^(?:[^@:/\\]+@)?([^@:/\\]{2,}):(?!\/\/)(.+)$/.exec(remote)
     const path = match?.[2]?.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
-    return path ? `${match![1]}/${path}`.toLowerCase() : undefined
+    return path ? `${match![1]!.toLowerCase()}/${path}` : undefined
 }
 
 function pickProviderHint(): string {

@@ -248,15 +248,17 @@ describe('telemetry', () => {
             })
             return events(result)[0]!
         }
-        const https = await jobWith('https://x-access-token:SECRET@github.com/Example/shop.git')
+        const https = await jobWith('https://x-access-token:SECRET@GitHub.com/example/shop.git')
         const ssh = await jobWith('git@github.com:example/shop')
         const other = await jobWith('https://github.com/example/blog.git')
+        const otherCase = await jobWith('https://github.com/example/Shop.git')
         const onDisk = await jobWith('/workspace/repo')
         const onDiskElsewhere = await jobWith('/workspace/repo')
 
         expect(https.distinct_id).toMatch(/^ci_[0-9a-f]{32}$/)
         expect(ssh.distinct_id).toBe(https.distinct_id)
         expect(other.distinct_id).not.toBe(https.distinct_id)
+        expect(otherCase.distinct_id).not.toBe(https.distinct_id)
         expect(onDiskElsewhere.distinct_id).not.toBe(onDisk.distinct_id)
         expect(JSON.stringify(https)).not.toMatch(/SECRET|shop/)
     })
