@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
+import { readRepository, remoteName } from '@/ci/repository'
 import type { AccessKey } from '@/posthog/access-key'
 import {
     deliveries,
@@ -34,6 +35,8 @@ interface QueuedEvent {
 interface Sender {
     distinctId: string
     installId: string
+    // Every CI job of a project has the same install ID.
+    sharedInstall: boolean
     identified: boolean
     properties: Record<string, unknown>
     options: Record<string, unknown>
@@ -130,8 +133,8 @@ export class Telemetry {
         }
 
         const sender = await this.sender()
-        // Every CI job of a project shares one ID, so linking it would give them all to whoever logged in.
-        if (this.loggedIn && sender.identified && !ciProject(this.runtime.env)) {
+        // Linking a shared ID would give every CI job of the project to whoever logged in.
+        if (this.loggedIn && sender.identified && !sender.sharedInstall) {
             this.queue.unshift(this.queued('$identify', { $anon_distinct_id: sender.installId }))
         }
 
@@ -169,6 +172,7 @@ export class Telemetry {
             : {
                   distinctId: randomUUID(),
                   installId: '',
+                  sharedInstall: false,
                   identified: false,
                   properties: {
                       ...this.commonProperties(),
@@ -194,7 +198,8 @@ export class Telemetry {
     private async sender(): Promise<Sender> {
         const key = this.loggedIn ?? (await this.credentials?.().catch(() => undefined))?.key
         const identity = key ? await cloudIdentity(this.runtime, key) : undefined
-        const installId = await this.installId()
+        const projectId = await this.ciProjectId()
+        const installId = projectId ?? (await this.installId())
         const workload = key?.workload && isCloudHost(key.host) ? key.workload : undefined
         // Each CI run is a new machine, and the hash keeps the repository ID out of the event.
         const workloadId = key && workload && hashedId('workload', [key.host, workload.provider, workload.subject])
@@ -208,6 +213,7 @@ export class Telemetry {
         return {
             distinctId: identity?.distinctId ?? workloadId ?? installId,
             installId,
+            sharedInstall: projectId !== undefined,
             identified: identity?.distinctId !== undefined,
             properties: {
                 ...this.commonProperties(),
@@ -279,14 +285,24 @@ export class Telemetry {
         return this.installKind
     }
 
-    // A random ID kept next to the credentials, so usage counts machines instead of runs. It says
-    // nothing about the person. Without a home folder, each run counts on its own. Each CI job can be a
-    // new machine, so there the ID is a hash of the project the job builds.
-    private async installId(): Promise<string> {
-        const project = ciProject(this.runtime.env)
+    // Each CI job can be a new machine, so there the install ID is a hash of the project the job builds.
+    private async ciProjectId(): Promise<string | undefined> {
+        const { env } = this.runtime
+        if (!isRunningInCI(env)) {
+            return undefined
+        }
+        const project = ciProject(env)
         if (project) {
             return hashedId('ci', project)
         }
+        const repository = await readRepository(this.runtime).catch(() => undefined)
+        const name = repository?.remote && remoteName(repository.remote)
+        return name ? hashedId('ci', [detectCi(env).provider ?? 'unknown', name]) : undefined
+    }
+
+    // A random ID kept next to the credentials, so usage counts machines instead of runs. It says
+    // nothing about the person. Without a home folder, each run counts on its own.
+    private async installId(): Promise<string> {
         let path: string
         try {
             path = posthogFile(this.runtime, ID_FILE)

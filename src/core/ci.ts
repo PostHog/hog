@@ -9,7 +9,7 @@ const has =
 // First match wins. Platforms that also set the variables of another one come first: Depot CI
 // before GitHub Actions, Harness and Woodpecker before Drone. Vercel sets VERCEL outside builds too.
 // `project` names the variables that together identify the project in every build, by ID and not by name
-// where the provider has one. Without them, telemetry falls back to a random ID.
+// where the provider has one. Without them, telemetry identifies the project by its git remote.
 const CI_PROVIDERS: ReadonlyArray<readonly [provider: string, check: EnvCheck, project?: readonly string[]]> = [
     ['depot-ci', has('DEPOT_JOB_URL'), ['GITHUB_SERVER_URL', 'GITHUB_REPOSITORY_ID']],
     ['harness', has('HARNESS_BUILD_ID')],
@@ -22,7 +22,7 @@ const CI_PROVIDERS: ReadonlyArray<readonly [provider: string, check: EnvCheck, p
     ['travis', has('TRAVIS')],
     ['bitbucket', has('BITBUCKET_COMMIT'), ['BITBUCKET_REPO_UUID']],
     ['azure-pipelines', has('TF_BUILD'), ['SYSTEM_COLLECTIONID', 'BUILD_REPOSITORY_ID']],
-    ['aws-codebuild', has('CODEBUILD_BUILD_ARN')],
+    ['aws-codebuild', has('CODEBUILD_BUILD_ARN'), ['CODEBUILD_PROJECT_ARN']],
     ['google-cloud-build', has('BUILDER_OUTPUT')],
     ['vercel', (env) => Boolean(env.VERCEL && env.CI), ['VERCEL_PROJECT_ID']],
     ['netlify', has('NETLIFY'), ['SITE_ID']],

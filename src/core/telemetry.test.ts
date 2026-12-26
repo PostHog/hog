@@ -239,6 +239,28 @@ describe('telemetry', () => {
         expect(JSON.stringify(first)).not.toContain('project-one')
     })
 
+    test('jobs of a provider that names no project share an ID by git remote, in any form it takes', async () => {
+        const jobWith = async (remote: string) => {
+            const result = await runHog(['commands'], {
+                ...ON,
+                env: { ...AGENT, CI: 'true', WORKERS_CI: '1' },
+                files: { '/work/.git/config': `[remote "origin"]\n\turl = ${remote}\n` },
+            })
+            return events(result)[0]!
+        }
+        const https = await jobWith('https://x-access-token:SECRET@github.com/Example/shop.git')
+        const ssh = await jobWith('git@github.com:example/shop')
+        const other = await jobWith('https://github.com/example/blog.git')
+        const onDisk = await jobWith('/workspace/repo')
+        const onDiskElsewhere = await jobWith('/workspace/repo')
+
+        expect(https.distinct_id).toMatch(/^ci_[0-9a-f]{32}$/)
+        expect(ssh.distinct_id).toBe(https.distinct_id)
+        expect(other.distinct_id).not.toBe(https.distinct_id)
+        expect(onDiskElsewhere.distinct_id).not.toBe(onDisk.distinct_id)
+        expect(JSON.stringify(https)).not.toMatch(/SECRET|shop/)
+    })
+
     test.each([
         [
             'a run at a terminal or in an agent hands usage events to a background process',
