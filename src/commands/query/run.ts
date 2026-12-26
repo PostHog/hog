@@ -5,7 +5,14 @@ import type { ColumnKind } from '@/core/output'
 import { plural } from '@/core/text'
 import { ApiError, isTransient } from '@/posthog/api'
 import { parseQueryId, resumableQueryId, type QueryId } from '@/posthog/ids'
-import { startHogQL, waitForQuery, type HogQLResponse, type QueryState, type SettledState } from '@/posthog/query'
+import {
+    moreRowsHint,
+    startHogQL,
+    waitForQuery,
+    type HogQLResponse,
+    type QueryState,
+    type SettledState,
+} from '@/posthog/query'
 
 // ClickHouse returns 64-bit integers as JSON numbers and dates as strings, so the declared type
 // colors a column better than its values do.
@@ -22,10 +29,6 @@ function kindOf(clickhouseType: string | null): ColumnKind | undefined {
         [/^(Array|Map|Tuple|JSON|Object)/, 'json'],
     ]
     return kinds.find(([pattern]) => pattern.test(base))?.[1] ?? 'string'
-}
-
-function moreRowsHint(count: number): string {
-    return `Only the first ${plural(count, 'row')} came back. Add a LIMIT to the query to get more, up to 50000, or filter or aggregate it to need fewer.`
 }
 
 function resumeCommand(id: QueryId): string {

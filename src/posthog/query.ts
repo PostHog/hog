@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { HogError } from '@/core/errors'
 import type { Runtime } from '@/core/runtime'
 import type { Schema } from '@/core/schema'
+import { plural } from '@/core/text'
 
 import { ApiError, type PostHogApi } from './api'
 
@@ -15,6 +16,11 @@ const HogQLResponse = z.looseObject({
 })
 
 export type HogQLResponse = z.output<typeof HogQLResponse>
+
+// PostHog only sets `hasMore` on a HogQL query without a LIMIT, which it cuts off at 100 rows.
+export function moreRowsHint(count: number): string {
+    return `Only the first ${plural(count, 'row')} came back. Add a LIMIT to the query to get more, up to 50000, or filter or aggregate it to need fewer.`
+}
 
 // A query can join a run whose caller set its own `client_query_id`, which PostHog takes as free text
 // of any length. The status route matches `[^/.]+`, so an ID with `/` or `.` can't be polled. The

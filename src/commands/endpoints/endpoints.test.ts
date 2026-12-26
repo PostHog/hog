@@ -726,7 +726,55 @@ describe('hog endpoints', () => {
             url: `${BASE}endpoints/by-type/run/`,
             body: { variables: { a: '1', b: 'x=y' } },
         })
-        expect(result.stdout).toBe('[3]\n')
+        expect(result.json()).toEqual({ columns: [{ name: 'total', type: null }], hasMore: false, rows: [[3]] })
+    })
+
+    const CUT_OFF = {
+        columns: ['email', 'events'],
+        types: [
+            ['email', 'String'],
+            ['events', 'UInt64'],
+        ],
+        results: [['ada@example.com', 12]],
+        hasMore: true,
+    }
+    const CUT_OFF_SERIES = { results: [{ label: 'signed_up', count: 3 }], hasMore: true }
+    const COLUMNS = [
+        { name: 'email', type: 'String' },
+        { name: 'events', type: 'UInt64' },
+    ]
+
+    test.each([
+        [
+            'an endpoint',
+            ['by-type'],
+            CUT_OFF,
+            { columns: COLUMNS, rows: CUT_OFF.results },
+            'hog endpoints pull by-type',
+        ],
+        [
+            'a local file',
+            ['--file', 'by-type.yaml'],
+            CUT_OFF,
+            { columns: COLUMNS, rows: CUT_OFF.results },
+            'Add a LIMIT',
+        ],
+        ['an insight', ['weekly'], CUT_OFF_SERIES, { rows: CUT_OFF_SERIES.results }, 'breakdown_limit'],
+    ])('run says when PostHog cut off the results of %s', async (_name, argv, body, expected, hint) => {
+        const options = {
+            files: { '/work/by-type.yaml': 'name: by-type\nquery: SELECT email, count() FROM events GROUP BY email\n' },
+            respond: () => ({ status: 200, body }),
+        }
+        const agent = await runHog(['endpoints', 'run', ...argv], { ...options, env: AGENT })
+        const person = await runHog(['endpoints', 'run', ...argv], {
+            ...options,
+            env: TEST_CREDENTIALS,
+            stdoutIsTTY: true,
+        })
+
+        expect(agent.exitCode).toBe(EXIT_SUCCESS)
+        expect(agent.json()).toEqual({ ...expected, hasMore: true, hint: expect.stringContaining(hint) })
+        expect(person.stdout.replace(/\s+/g, ' ')).toContain(hint)
     })
 
     test('run --file puts variables in the query with their project IDs, and falls back to the file defaults', async () => {
