@@ -738,7 +738,7 @@ describe('hog endpoints', () => {
         results: [['ada@example.com', 12]],
         hasMore: true,
     }
-    const CUT_OFF_SERIES = { results: [{ label: 'signed_up', count: 3 }], hasMore: true }
+    const CUT_OFF_SERIES = { results: [{ breakdown_value: '$$_posthog_breakdown_other_$$', count: 3 }], hasMore: true }
     const COLUMNS = [
         { name: 'email', type: 'String' },
         { name: 'events', type: 'UInt64' },
@@ -760,7 +760,7 @@ describe('hog endpoints', () => {
             'Add a LIMIT',
         ],
         ['an insight', ['weekly'], CUT_OFF_SERIES, { rows: CUT_OFF_SERIES.results }, 'breakdown_limit'],
-    ])('run says when PostHog cut off the results of %s', async (_name, argv, body, expected, hint) => {
+    ])('run tells agents and people what PostHog left out of %s', async (_name, argv, body, expected, hint) => {
         const options = {
             files: { '/work/by-type.yaml': 'name: by-type\nquery: SELECT email, count() FROM events GROUP BY email\n' },
             respond: () => ({ status: 200, body }),

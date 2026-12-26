@@ -25,9 +25,10 @@ const ColumnType = z
     .catch(null)
 
 function moreResultsHint(result: RunResponse, name: string | undefined): string {
-    // PostHog drops `columns` from the results of an insight, which has no LIMIT to add.
+    // An insight's results have no `columns`. PostHog sets their `hasMore` when a breakdown has more
+    // values than its limit, and the values past it are usually still counted, under "Other".
     if (!result.columns) {
-        return 'Only part of the results came back. If the query has a breakdown, raise its `breakdown_limit` to get more values, or filter the query to need fewer.'
+        return 'PostHog grouped some breakdown values into "Other", or left them out if the query hides "Other". Raise the query\'s `breakdown_limit` to see more of them.'
     }
     const hint = moreRowsHint(result.results?.length ?? 0)
     return name === undefined
@@ -98,7 +99,7 @@ export default defineCommand({
     scopes: ['endpoint:read', 'query:read', 'insight_variable:read'],
     notes: [
         'Prints a table in a terminal. Agents and pipes get one JSON object: `columns` with the name and ClickHouse type of each, `rows` as arrays in column order, and `hasMore`. An endpoint for an insight has no `columns`, and its `rows` are the results of the insight.',
-        'When `hasMore` is true, PostHog cut the results off, and `hint` says how to get the rest. --raw prints the full response.',
+        "`hasMore` is true when PostHog cut the rows off, or when an insight has more breakdown values than its limit. `hint` then says how to get more. PostHog doesn't check for more rows when the query has its own LIMIT. --raw prints the full response.",
     ].join('\n'),
     examples: [
         'hog endpoints run daily-signups',
