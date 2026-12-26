@@ -16,7 +16,7 @@ import { detectInstallMethod, type InstallKind } from '@/updates/install-method'
 import { VERSION } from '@/version'
 
 import type { Mode } from './agent'
-import { detectCi, isRunningInCI } from './ci'
+import { ciProject, detectCi, isRunningInCI } from './ci'
 import type { Runtime } from './runtime'
 import { workerInput } from './telemetry-worker'
 
@@ -37,6 +37,10 @@ interface Sender {
     identified: boolean
     properties: Record<string, unknown>
     options: Record<string, unknown>
+}
+
+function hashedId(prefix: string, parts: readonly string[]): string {
+    return `${prefix}_${createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32)}`
 }
 
 function batchEvent(sender: Sender, { event, properties, timestamp }: QueuedEvent): BatchEvent {
@@ -126,7 +130,8 @@ export class Telemetry {
         }
 
         const sender = await this.sender()
-        if (this.loggedIn && sender.identified) {
+        // Every CI job of a project shares one ID, so linking it would give them all to whoever logged in.
+        if (this.loggedIn && sender.identified && !ciProject(this.runtime.env)) {
             this.queue.unshift(this.queued('$identify', { $anon_distinct_id: sender.installId }))
         }
 
@@ -192,9 +197,7 @@ export class Telemetry {
         const installId = await this.installId()
         const workload = key?.workload && isCloudHost(key.host) ? key.workload : undefined
         // Each CI run is a new machine, and the hash keeps the repository ID out of the event.
-        const workloadId =
-            workload &&
-            `workload_${createHash('sha256').update(`${key?.host}\n${workload.provider}\n${workload.subject}`).digest('hex').slice(0, 32)}`
+        const workloadId = key && workload && hashedId('workload', [key.host, workload.provider, workload.subject])
         const groups = Object.fromEntries(
             Object.entries({
                 organization: identity?.organization ?? workload?.organization,
@@ -277,8 +280,13 @@ export class Telemetry {
     }
 
     // A random ID kept next to the credentials, so usage counts machines instead of runs. It says
-    // nothing about the person. Without a home folder, each run counts on its own.
+    // nothing about the person. Without a home folder, each run counts on its own. Each CI job can be a
+    // new machine, so there the ID is a hash of the project the job builds.
     private async installId(): Promise<string> {
+        const project = ciProject(this.runtime.env)
+        if (project) {
+            return hashedId('ci', project)
+        }
         let path: string
         try {
             path = posthogFile(this.runtime, ID_FILE)

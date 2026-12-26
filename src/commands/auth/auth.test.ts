@@ -131,6 +131,32 @@ describe('hog auth login', () => {
         expect(requested.filter((scope) => scope.endsWith(':write'))).toEqual([])
     })
 
+    test.each([
+        ['on a machine ties its earlier events to the person', {}, ['$identify', 'posthog cli command run']],
+        [
+            "in CI leaves the project's shared ID alone",
+            { GITHUB_ACTIONS: 'true', GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY_ID: '1' },
+            ['posthog cli command run'],
+        ],
+    ])('a login %s', async (_name, env, expected) => {
+        const login = deviceFlow(0)
+        const result = await runHog(['auth', 'login', '--wait'], {
+            env: { CLAUDECODE: '1', ...env },
+            files: { [PENDING_FILE]: PENDING },
+            telemetryToken: 'phc_test',
+            respond: (url) =>
+                url.endsWith('/api/users/@me/') ? { status: 200, body: { distinct_id: 'user-1' } } : login(url),
+        })
+
+        const sent = result.requests
+            .filter((request) => request.url.endsWith('/i/v1/analytics/events'))
+            .flatMap((request) => (request.body as { batch: { event: string; distinct_id: string }[] }).batch)
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(sent.map((event) => [event.event, event.distinct_id])).toEqual(
+            expected.map((event) => [event, 'user-1'])
+        )
+    })
+
     test('an approval link on another origin than the host is replaced with the page on the host', async () => {
         const result = await runHog(['auth', 'login', '--region', 'eu'], {
             env: { CLAUDECODE: '1' },

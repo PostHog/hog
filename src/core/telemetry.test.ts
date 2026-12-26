@@ -220,6 +220,26 @@ describe('telemetry', () => {
     })
 
     test.each([
+        ['GitHub Actions', { GITHUB_ACTIONS: 'true', GITHUB_SERVER_URL: 'https://github.com' }, 'GITHUB_REPOSITORY_ID'],
+        ['Vercel', { VERCEL: '1', CI: '1' }, 'VERCEL_PROJECT_ID'],
+    ])('%s jobs of one project share an ID on fresh machines', async (_name, env, variable) => {
+        const jobOf = async (project: string | undefined) => {
+            const result = await runHog(['commands'], { ...ON, env: { ...AGENT, ...env, [variable]: project } })
+            return events(result)[0]!
+        }
+        const [first, second, other, unnamed, unnamedAgain] = await Promise.all(
+            ['project-one', 'project-one', 'project-two', undefined, undefined].map(jobOf)
+        )
+
+        expect(first!.distinct_id).toMatch(/^ci_[0-9a-f]{32}$/)
+        expect(first!.properties.install_id).toBe(first!.distinct_id)
+        expect(second!.distinct_id).toBe(first!.distinct_id)
+        expect(other!.distinct_id).not.toBe(first!.distinct_id)
+        expect(unnamedAgain!.distinct_id).not.toBe(unnamed!.distinct_id)
+        expect(JSON.stringify(first)).not.toContain('project-one')
+    })
+
+    test.each([
         [
             'a run at a terminal or in an agent hands usage events to a background process',
             ['commands'],

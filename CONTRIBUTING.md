@@ -472,6 +472,7 @@ With a PostHog Cloud key, events belong to your PostHog user, organization and p
 hog looks them up once per key with `/api/users/@me/` and `/api/projects/<id>/`, and keeps the answer in `~/.posthog/hog-telemetry-identity.json` for 30 days.
 A CI job that uses its OIDC token counts as its workload instead: events carry an ID hashed from the provider and the repository, the provider's name and your organization, and no person.
 Without a key, with a self-hosted PostHog, or with a key that can't read those, events belong to a random ID in `~/.posthog/hog-telemetry-id`.
+In CI, that ID is a hash of the provider and the ID it gives the project or repository, such as `GITHUB_REPOSITORY_ID` or `VERCEL_PROJECT_ID`, so all jobs of a project count as one. The events carry the hash and never the ID itself, but someone who knows the ID can compute the same hash. A provider that sets no such ID gets the random one, and a login in CI never ties the hash to a person.
 Usage events never carry argument or option values or API keys, except the setup answer above.
 `hog api call` adds the name of the tool it ran, also when the call fails.
 When you log in, hog ties the random ID's earlier events to your PostHog user, so what you did before logging in, such as the first `hog setup` answers, counts with your sign-up.
