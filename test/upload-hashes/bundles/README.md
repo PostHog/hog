@@ -1,6 +1,6 @@
 # Real bundler output
 
-The parity scenarios run both CLIs on these files, so hog is held to what posthog-cli does with real builds and not only with hand-written cases.
+The upload scenarios run on these files, so the hashes are checked on real builds and not only on hand-written cases.
 
 They were built from a small app (`index.js` importing `cart.js` and `ui/badge.js`, with a dynamic import of `reviews.js`) with:
 

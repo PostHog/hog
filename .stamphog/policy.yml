@@ -13,7 +13,7 @@ deny:
         exempt_author_teams:
             - 'team-growth'
     deps_toolchain:
-        rationale: 'Owner-only: team-growth bumps @posthog/sdk, which brings hog its API tools and skills, in an ordinary pull request that changes package.json and bun.lock. The crates that decide an uploaded byte are pinned in worker/Cargo.toml and guarded by upload_parity.'
+        rationale: 'Owner-only: team-growth bumps @posthog/sdk, which brings hog its API tools and skills, in an ordinary pull request that changes package.json and bun.lock. The crates that decide an uploaded byte are pinned in worker/Cargo.toml and guarded by upload_hashes.'
         exempt_author_teams:
             - 'team-growth'
     credential_handling:
@@ -32,12 +32,12 @@ deny:
             paths:
                 - '^src/updates/'
                 - '^release/'
-    upload_parity:
+    upload_hashes:
         description: "The goldens hog's uploads are compared with, and the crate pins that decide uploaded bytes."
-        rationale: 'The goldens come from the frozen posthog-cli, and an upload that differs from it fails with content_hash_mismatch for every customer who switches CLI. Changing a golden or a pin hides exactly that regression, so a person reviews it. A change that only adds lines, such as a new scenario, passes through edit_paths and still gets an agent review.'
+        rationale: 'The goldens hold the hash each test file must upload with. PostHog refuses a file it already stores under another hash with content_hash_mismatch. Changing a golden or a pin hides exactly that regression, so a person reviews it. A change that only adds lines, such as a new scenario, passes through edit_paths and still gets an agent review.'
         match:
             edit_paths:
-                - '^test/parity/'
+                - '^test/upload-hashes/'
                 - '^worker/cargo\.toml$'
     guardrails:
         description: "The semgrep rules that keep hog's typed boundaries."
@@ -62,6 +62,6 @@ deny_exceptions:
     auth:
         - path_prefixes: [evals/fixtures/, .sampo/changesets/]
     billing:
-        - path_prefixes: [evals/fixtures/, test/parity/native/src/]
+        - path_prefixes: [evals/fixtures/, test/upload-hashes/native/src/]
     crypto_secrets:
         - path_prefixes: [evals/fixtures/]

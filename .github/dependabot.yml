@@ -49,8 +49,8 @@ updates:
           default-days: 7
       ignore:
           # These crates are pinned with `=` because they decide the bytes hog uploads, and
-          # test/parity/worker-pins.test.ts holds them to posthog-cli's versions. Raising one needs
-          # team-error-tracking's and team-growth's agreement first.
+          # test/upload-hashes/worker-pins.test.ts holds them to the versions the goldens were
+          # recorded with. Raising one needs team-error-tracking's and team-growth's agreement first.
           - dependency-name: libz-sys
           - dependency-name: magic_string
           - dependency-name: posthog-symbol-data

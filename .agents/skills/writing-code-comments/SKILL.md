@@ -22,7 +22,7 @@ If the answer is "it restates what the code does", delete it. Rename the variabl
 
 A comment worth keeping answers a _why_ the code can't:
 
-- ✅ `// posthog-cli hashes the zstd output, not the input, so compress before hashing`
+- ✅ `// The content hash covers the zstd output, not the input, so compress before hashing`
 - ✅ `// Stripe sends the amount in cents; the rest of our system uses dollars`
 - ✅ `// Raise together with PROTOCOL in worker/src/main.rs`
 

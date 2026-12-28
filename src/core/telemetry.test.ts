@@ -9,7 +9,7 @@ import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS } from '@/core/errors'
 import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing'
 import { VERSION } from '@/version'
 
-import { SMALL_MAPPING } from '../../test/parity/fixtures'
+import { SMALL_MAPPING } from '../../test/upload-hashes/fixtures'
 import { detectCi } from './ci'
 import { parseJsonOrUndefined } from './json'
 import { WorkerInput } from './telemetry-worker'

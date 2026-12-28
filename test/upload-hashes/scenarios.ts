@@ -21,7 +21,7 @@ import { SYMBOL_SETS } from './symbol-set-fixtures'
 
 type Files = Record<string, string | Uint8Array>
 
-export interface ParityScenario {
+export interface UploadScenario {
     name: string
     server: Scenario
     files: () => Files
@@ -47,7 +47,7 @@ export interface ParityScenario {
     schemaConfig?: boolean
 }
 
-// The files posthog-cli left behind in another scenario: its inputs with the golden's changes.
+// The files the recording CLI left behind in another scenario: its inputs with the golden's changes.
 function filesFrom(name: string): () => Files {
     return () => {
         const scenario = SCENARIOS.find((candidate) => candidate.name === name)!
@@ -69,8 +69,8 @@ const release = ['--release-name', 'com.example.app', '--release-version', '1.0'
 const proguard = (
     name: string,
     server: Scenario,
-    options: Partial<ParityScenario> & { args?: string[]; file?: string } = {}
-): ParityScenario => {
+    options: Partial<UploadScenario> & { args?: string[]; file?: string } = {}
+): UploadScenario => {
     const file = options.file ?? 'mapping.txt'
     const args = options.args ?? []
     return {
@@ -83,7 +83,7 @@ const proguard = (
     }
 }
 
-export const SCENARIOS: ParityScenario[] = [
+export const SCENARIOS: UploadScenario[] = [
     proguard('fresh', 'fresh', { args: release }),
     proguard('no-release', 'fresh'),
     proguard('release-from-git', 'fresh', {
@@ -106,7 +106,7 @@ export const SCENARIOS: ParityScenario[] = [
 
 type JsCommand = 'inject' | 'upload' | 'process'
 
-// posthog-cli's `sourcemap <command> -d <path>` and hog's `error-tracking <command> <path>` take the
+// The recording CLI's `sourcemap <command> -d <path>` and hog's `error-tracking <command> <path>` take the
 // same flags after the path.
 const jsArgs = (command: JsCommand, path: string, args: string[]): { rust: string[]; hog: string[] } => ({
     rust: ['sourcemap', command, '-d', path, ...args],
@@ -117,12 +117,12 @@ const js = (
     name: string,
     command: JsCommand,
     files: () => Files,
-    options: Partial<Omit<ParityScenario, 'before'>> & {
+    options: Partial<Omit<UploadScenario, 'before'>> & {
         args?: string[]
         path?: string
         before?: [JsCommand, string[]][]
     } = {}
-): ParityScenario => ({
+): UploadScenario => ({
     name: `js-${name}`,
     server: options.server ?? 'fresh',
     files,
@@ -191,8 +191,8 @@ SCENARIOS.push(
         args: [...jsRelease, ...symbolSet, '--skip-on-conflict'],
         server: 'hash-mismatch',
     }),
-    // posthog-cli's inject breaks a Bun CommonJS bundle, so hog's process leaves it as it is and
-    // sends what posthog-cli's upload sends.
+    // Inject breaks a Bun CommonJS bundle, so hog's process leaves it as it is and sends what the
+    // recording CLI's upload sends.
     {
         name: 'js-process-bun-cjs',
         server: 'fresh',
@@ -203,7 +203,7 @@ SCENARIOS.push(
     }
 )
 
-// posthog-cli's `hermes inject|clone|upload` and the hog commands that replace them.
+// The recording CLI's `hermes inject|clone|upload` and the hog commands for the same steps.
 const hermesArgs = {
     inject: (path: string, args: string[] = []) => ({
         rust: ['hermes', 'inject', '-d', path, ...args],
@@ -223,8 +223,8 @@ const hermes = (
     name: string,
     step: { rust: string[]; hog: string[] },
     files: () => Files,
-    options: Partial<ParityScenario> = {}
-): ParityScenario => ({ name: `hermes-${name}`, server: 'fresh', files, ...step, snapshot: true, ...options })
+    options: Partial<UploadScenario> = {}
+): UploadScenario => ({ name: `hermes-${name}`, server: 'fresh', files, ...step, snapshot: true, ...options })
 
 const ANDROID_MAP = 'android/index.android.bundle.map'
 const ANDROID_COMPOSED = 'android/hbc/index.android.bundle.hbc.composed.map'
@@ -319,7 +319,7 @@ SCENARIOS.push(
     hermes('upload-no-chunk-id', hermesArgs.upload('android/hbc'), () => HERMES_BUILD)
 )
 
-// posthog-cli's `symbol-sets upload`, which takes ELF files, Mach-O files and dSYM bundles in one
+// The recording CLI's `symbol-sets upload`, which takes ELF files, Mach-O files and dSYM bundles in one
 // folder, and `hog error-tracking upload`. native/build.sh builds the binaries.
 const linux = (): Files => readTree(join(import.meta.dir, 'native', 'bin', 'linux'), 'linux')
 const apple = (): Files => readTree(join(import.meta.dir, 'native', 'bin', 'apple'), 'apple')
@@ -329,8 +329,8 @@ const native = (
     name: string,
     path: string,
     files: () => Files,
-    options: Partial<ParityScenario> & { args?: string[] } = {}
-): ParityScenario => ({
+    options: Partial<UploadScenario> & { args?: string[] } = {}
+): UploadScenario => ({
     name: `native-${name}`,
     server: 'fresh',
     files,
@@ -374,8 +374,8 @@ const sourced = (
     name: string,
     path: string,
     files: () => Files,
-    options: Partial<ParityScenario> & { args: string[] }
-): ParityScenario => {
+    options: Partial<UploadScenario> & { args: string[] }
+): UploadScenario => {
     const scenario = native(name, path, files, options)
     return { ...scenario, hog: [...scenario.hog, '--source-root', NATIVE_SOURCES] }
 }
@@ -405,8 +405,8 @@ SCENARIOS.push(
     })
 )
 
-// `posthog-cli release resolve --json` and `hog error-tracking release` send the same requests.
-const releaseScenario = (name: string, args: string[], files: () => Files = () => ({})): ParityScenario => ({
+// The recording CLI's `release resolve --json` and `hog error-tracking release` send the same requests.
+const releaseScenario = (name: string, args: string[], files: () => Files = () => ({})): UploadScenario => ({
     name: `release-${name}`,
     server: 'fresh',
     files,
@@ -414,8 +414,8 @@ const releaseScenario = (name: string, args: string[], files: () => Files = () =
     hog: ['error-tracking', 'release', ...args],
 })
 
-// `posthog-cli symbol-sets extract|download` and the hog commands write the same files.
-const extract = (file: string): ParityScenario => ({
+// The recording CLI's `symbol-sets extract|download` and the hog commands write the same files.
+const extract = (file: string): UploadScenario => ({
     name: `extract-${file.replaceAll('.', '-')}`,
     server: 'fresh',
     files: () => SYMBOL_SETS,
@@ -439,7 +439,7 @@ const STORED = (): StoredObject[] => [
     },
 ]
 
-const download = (name: string, rust: string[], hog: string[]): ParityScenario => ({
+const download = (name: string, rust: string[], hog: string[]): UploadScenario => ({
     name: `download-${name}`,
     server: 'fresh',
     files: () => ({}),
@@ -508,14 +508,14 @@ SCENARIOS.push(
     )
 )
 
-// `posthog-cli exp schema pull` and `hog schema pull` write the same module and posthog.json entry.
+// The recording CLI's `exp schema pull` and `hog schema pull` write the same module and posthog.json entry.
 const schema = (
     name: string,
     language: string,
     args: { rust: string[]; hog: string[] },
     files: () => Files = () => ({}),
     server: Scenario = 'fresh'
-): ParityScenario => ({
+): UploadScenario => ({
     name: `schema-pull-${name}`,
     server,
     files,

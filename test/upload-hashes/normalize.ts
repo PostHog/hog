@@ -7,12 +7,12 @@ import type { RecordedRequest } from './fake-server'
 // Rewrites only what is random by design, so the rest can be compared byte for byte:
 // - upload run and attempt ids (UUIDv7) become <run> and <attempt-n>,
 // - the keys of `content_hashes` and release `metadata`, which Rust writes in HashMap order, are sorted,
-// - `symbol_sets` lists are sorted by chunk id, because posthog-cli walks folders in file-system order,
+// - `symbol_sets` lists are sorted by chunk id, because the recording CLI walks folders in file-system order,
 // - object-storage uploads inside one batch are sorted by path and object key, because they run in parallel,
 // - the multipart boundary, the user agent and object-storage headers are dropped,
-// - /api/environments/<id>/ becomes /api/projects/<id>/, because hog calls the first and posthog-cli the second,
-//   and both reach the same project.
-// The user agent differs on purpose: hog sends `hog/<version>`, posthog-cli sends `posthog-cli`.
+// - /api/environments/<id>/ becomes /api/projects/<id>/, because hog calls the first and the recording CLI
+//   the second, and both reach the same project.
+// The user agent differs on purpose: hog sends `hog/<version>`, the recording CLI its own name.
 export interface NormalizedRequest {
     method: string
     path: string

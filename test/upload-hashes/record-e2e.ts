@@ -1,6 +1,6 @@
-// Records end-to-end goldens by running posthog-cli against the fake server. Run from hog/:
-//   (cd ../cli && cargo build --release)
-//   bun test/parity/record-e2e.ts <path to posthog-cli> [scenario name...]
+// Records end-to-end goldens by running the recording CLI against the fake server. README.md says how
+// to build it:
+//   bun test/upload-hashes/record-e2e.ts <path to the recording CLI> [scenario name...]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -9,7 +9,7 @@ import { SCENARIOS } from './scenarios'
 
 const [binary, ...only] = process.argv.slice(2)
 if (!binary) {
-    throw new Error('Pass the path to a posthog-cli binary built with `cargo build --release`.')
+    throw new Error('Pass the path to the recording CLI. README.md says how to build it.')
 }
 const folder = join(import.meta.dir, 'golden', 'e2e')
 mkdirSync(folder, { recursive: true })

@@ -4,7 +4,7 @@ import type { SymbolDataType } from '@/error-tracking/container'
 import { MAGIC } from '@/error-tracking/symbols'
 
 // Symbol sets for tests that only read them. hog-worker builds the symbol sets that upload, and
-// nothing holds these zips to posthog-cli's bytes.
+// nothing compares these zips with recorded bytes.
 
 const VERSION = 2
 const COMPRESSION_ZSTD = 1

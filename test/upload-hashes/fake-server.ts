@@ -3,9 +3,9 @@ import { z } from 'zod'
 
 import { readJson } from '@/testing'
 
-// A fake PostHog API plus object store that records every request. Parity tests run posthog-cli and
-// hog against it and compare the recordings. Server-side ids are derived from the request (UUIDv5),
-// so both CLIs see the same ids.
+// A fake PostHog API plus object store that records every request. The recorder runs the recording CLI
+// against it, the tests run hog, and the two recordings must be equal. Server-side ids are derived from
+// the request (UUIDv5), so both CLIs see the same ids.
 
 // `no-sdk` is a PostHog that predates `sdk` on event_definitions/typescript/: it ignores the query.
 export type Scenario =
@@ -138,7 +138,8 @@ export function startFakeServer(scenario: Scenario): FakeServer {
             const base = `http://127.0.0.1:${server.port}`
             let match: RegExpMatchArray | null
 
-            // hog reads event definitions through /api/environments/ and posthog-cli through /api/projects/.
+            // hog reads event definitions through /api/environments/ and the recording CLI through
+            // /api/projects/.
             if ((match = path.match(/^\/api\/(?:projects|environments)\/\d+\/event_definitions\/(\w+)$/))) {
                 const sdk = scenario === 'no-sdk' ? null : url.searchParams.get('sdk')
                 return respond(json(200, eventDefinitions(match[1]!, sdk, scenario !== 'no-sdk')))

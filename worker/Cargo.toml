@@ -1,5 +1,4 @@
-# hog-worker: the file work of `hog error-tracking`, in the Rust that posthog-cli runs. It ships
-# next to the hog binary. A workspace of its own, so it builds and releases without cli/.
+# hog-worker: the file work of `hog error-tracking`. It ships next to the hog binary.
 [workspace]
 members = ["."]
 resolver = "2"
@@ -14,20 +13,20 @@ publish = false
 name = "hog-worker"
 path = "src/main.rs"
 
-# The crates that decide a written byte are pinned with `=` to the versions in cli/Cargo.lock,
-# because a symbol set must hash the same from either CLI. test/parity/worker-pins.test.ts fails
-# until both sides name the same version.
+# The crates that decide a written byte are pinned with `=` to the versions in
+# test/upload-hashes/recording-cli.Cargo.lock, because the same file must always hash the same.
+# test/upload-hashes/worker-pins.test.ts fails when they differ.
 [dependencies]
 anyhow = "1.0.100"
 dunce = "1.0.5"
 # zip deflates through flate2's C zlib backend. Built from the source libz-sys carries, so every
 # platform deflates the same way and none needs a zlib of its own. Newer than the 1.1.25 in
-# cli/Cargo.lock for RUSTSEC-2026-0544. worker-pins.test.ts allows this crate to be newer.
+# recording-cli.Cargo.lock for RUSTSEC-2026-0544. worker-pins.test.ts allows this crate to be newer.
 libz-sys = { version = "=1.1.33", features = ["static"] }
 magic_string = "=0.3.4"
-# Newer than the 0.5.2 in cli/Cargo.lock, because only 0.6.0 writes JVM bundles and posthog-cli is
-# frozen. worker-pins.test.ts allows this crate to be newer, and the container goldens in
-# src/parity.rs check that the other symbol set types still come out the same.
+# Newer than the 0.5.2 in recording-cli.Cargo.lock, because only 0.6.0 writes JVM bundles.
+# worker-pins.test.ts allows this crate to be newer, and the container goldens in
+# src/upload_hashes.rs check that the other symbol set types still come out the same.
 posthog-symbol-data = "=0.6.0"
 proguard = "=5.7.0"
 rayon = "1.11.0"

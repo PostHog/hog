@@ -25,9 +25,9 @@ import { deriveBaseName } from '@/error-tracking/symbols'
 import { Worker } from '@/error-tracking/worker'
 import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TelemetryRequest, TEST_CREDENTIALS } from '@/testing'
 
-import { GIT_REPO, SMALL_MAPPING, SMALL_MAPPING_HASH } from '../../../test/parity/fixtures'
-import { HERMES_BUILD } from '../../../test/parity/hermes-fixtures'
-import { writeSymbolData, writeZip } from '../../../test/parity/symbol-set-writer'
+import { GIT_REPO, SMALL_MAPPING, SMALL_MAPPING_HASH } from '../../../test/upload-hashes/fixtures'
+import { HERMES_BUILD } from '../../../test/upload-hashes/hermes-fixtures'
+import { writeSymbolData, writeZip } from '../../../test/upload-hashes/symbol-set-writer'
 
 function project(files: Record<string, string>): string {
     const folder = mkdtempSync(join(tmpdir(), 'hog-et-'))
@@ -1060,7 +1060,7 @@ describe('hog error-tracking upload', () => {
     )
 
     test('a universal binary with a slice that does not parse keeps its other slices', async () => {
-        const slice = readFileSync(join(import.meta.dir, '../../../test/parity/native/bin/apple/Shop.dwarf'))
+        const slice = readFileSync(join(import.meta.dir, '../../../test/upload-hashes/native/bin/apple/Shop.dwarf'))
         const header = Buffer.alloc(48)
         header.writeUInt32BE(0xcafebabe, 0)
         header.writeUInt32BE(2, 4)
@@ -1149,7 +1149,7 @@ describe('hog error-tracking upload', () => {
         expect(real.error()).toMatchObject({ code: 'no_hermes_chunk_ids' })
     })
 
-    const NATIVE = join(import.meta.dir, '../../../test/parity/native/bin')
+    const NATIVE = join(import.meta.dir, '../../../test/upload-hashes/native/bin')
     const TRUNCATED_ELF = Buffer.concat([Buffer.from([0x7f]), Buffer.from('ELF and nothing an ELF header holds')])
 
     test.each([

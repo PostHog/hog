@@ -11,7 +11,7 @@
     // Files whose exact bytes matter to a test, an eval or the tool that writes them.
     "ignorePatterns": [
         // Recorded goldens, bundles and binaries. The TypeScript next to them is ordinary test code.
-        "test/parity/*/**",
+        "test/upload-hashes/*/**",
         // The apps that agents edit in the evals.
         "evals/fixtures/**",
         // Each line shows a shape the semgrep rules must match or leave alone, such as redundant parentheses.

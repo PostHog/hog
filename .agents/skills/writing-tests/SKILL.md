@@ -6,7 +6,7 @@ description: >
     assertion added to an existing block. Every test catches a realistic regression no existing test
     catches; extend the nearest test with your case; drive the real CLI with runHog and assert what a
     caller observes (output, exit code, requests, files); break the guarded line and watch the test go
-    red. Covers runHog and its fakes, temporary folders for error tracking, parity goldens, and
+    red. Covers runHog and its fakes, temporary folders for error tracking, upload goldens, and
     determinism (no sleeps, no real network, no unpinned dates).
 ---
 
@@ -61,7 +61,7 @@ A call to your own helper, its call count, or its arguments is not an outcome.
 - `env` sets the environment, such as an agent variable (`CLAUDECODE: '1'`) to get agent output, or CI variables for `src/ci/`.
 - `files`, `stdin`, `answers` (prompt answers, in order) and `keychain` set up what the command reads. `TEST_CREDENTIALS` stands in for a login. Never put a real token in a test or a fixture, even an expired one.
 - Code under `src/error-tracking/` walks real folders and hog-worker reads real files, so those tests write to a temporary folder and remove it afterwards.
-- `test/parity/` compares hog with goldens recorded from posthog-cli. A new upload scenario is recorded from posthog-cli, never written from hog's own output. Read `test/parity/README.md` first.
+- `test/upload-hashes/` guarantees that a change doesn't break the hashes hog uploads. A new upload scenario is recorded with the recording CLI its README names, never written from hog's own output. Read `test/upload-hashes/README.md` first.
 - hog-worker's own tests are `cargo test` in `worker/`. Prefer a hog test through `runHog` for anything a command does, and a worker test for byte-level behavior of one request.
 
 ## Tests that guard nothing

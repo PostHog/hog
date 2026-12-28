@@ -7,7 +7,7 @@ import { extractSymbolSet } from './symbols'
 import { MAX_FILE_SIZE } from './upload'
 import { Worker } from './worker'
 
-const BINARY = join(import.meta.dir, '../../test/parity/native/bin/linux/checkout')
+const BINARY = join(import.meta.dir, '../../test/upload-hashes/native/bin/linux/checkout')
 const SOURCE_PREFIX = 'Checkout/__source/'
 
 function containerPath(packed: Awaited<ReturnType<Worker['packNative']>>): string {
@@ -18,8 +18,8 @@ function containerPath(packed: Awaited<ReturnType<Worker['packNative']>>): strin
     return container.path
 }
 
-// The parity fixtures name no two sources alike and hold no symlinks, so these cases cover the
-// collision rounds and the read refusals that posthog-cli's own unit tests cover.
+// The upload-hashes fixtures name no two sources alike and hold no symlinks, so these cases cover the
+// collision rounds and the read refusals.
 describe('source bundles', () => {
     const worker = new Worker()
 
