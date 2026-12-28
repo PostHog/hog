@@ -314,12 +314,12 @@ fn compile_unit_files_from_dwarf<'data>(object: &impl DwarfObject<'data>) -> Com
             .attr_value(gimli::DW_AT_comp_dir)
             .ok()
             .flatten()
-            .and_then(&resolve);
+            .and_then(resolve);
         let name = root
             .attr_value(gimli::DW_AT_name)
             .ok()
             .flatten()
-            .and_then(&resolve);
+            .and_then(resolve);
         let path = match (folder, name) {
             // Swift writes units named `<swift-imported-modules>` next to a real folder. Joined,
             // the name would pass the synthetic-name filter and take over the project prefix.
