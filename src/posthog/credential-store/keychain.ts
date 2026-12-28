@@ -34,6 +34,12 @@ function keychainError(error: unknown): HogError {
     )
 }
 
+// Whether the keychain failed on its own, such as one that is locked or missing. A person who denied
+// hog access, or didn't answer the dialog, has other error codes.
+export function isKeychainUnavailable(error: unknown): error is HogError {
+    return error instanceof HogError && error.code === 'keychain_unavailable'
+}
+
 // Runs one keychain call. After a moment it tells the person a dialog may be waiting for them, and
 // after KEYCHAIN_TIMEOUT_MS it stops waiting. The dialog can still be answered after that, so `undo`
 // reverts a call that lands late.
