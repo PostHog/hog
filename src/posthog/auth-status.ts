@@ -63,6 +63,14 @@ export async function checkAuthStatus(ctx: Context): Promise<AuthStatus> {
             const { message, hint } = error
             return { authenticated: false, error: message, hint, next: 'hog auth login', config, login: null }
         }
+        if (error instanceof HogError && error.code === 'workload_no_matching_policy') {
+            return { authenticated: false, error: error.message, next: 'hog ci setup', config, login: null }
+        }
+        if (error instanceof HogError && error.code === 'workload_policy_request_pending') {
+            // Only the approval link in the hint moves the request on, and `hog ci setup --wait` works only where it started.
+            const text = [error.message, error.hint].filter(Boolean).join(' ')
+            return { authenticated: false, error: text, next: 'hog auth status', config, login: null }
+        }
         if (error instanceof ProjectMismatch) {
             const { host, projectId } = error.target
             const next = error.command

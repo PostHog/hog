@@ -261,6 +261,34 @@ describe('OAuth credentials', () => {
         expect(JSON.stringify(events)).not.toContain('/.config/hog')
     })
 
+    test.each([
+        ['a system error', denied(SETTINGS_FILE), 'EACCES'],
+        ['an error without an errno', new Error('Unexpected failure'), undefined],
+    ])('settings hog cannot read stop the command with login_unreadable: %s', async (_name, failure, errno) => {
+        const runtime = fakeRuntime({ ...stored('pha_old', 3_600_000), env: { CLAUDECODE: '1' } })
+        const readFile = runtime.readFile
+        runtime.readFile = async (path) => {
+            if (fakePath(path) === SETTINGS_FILE) {
+                throw failure
+            }
+            return readFile(path)
+        }
+
+        const exitCode = await run(['auth', 'status'], runtime)
+
+        expect(exitCode).toBe(EXIT_FAILURE)
+        const { error } = readJson(
+            runtime.stderr(),
+            z.object({ error: z.looseObject({ errno: z.string().optional() }) })
+        )
+        expect(error).toMatchObject({
+            code: 'login_unreadable',
+            message: expect.stringContaining(failure.message),
+            hint: expect.stringContaining(HOG_FOLDER),
+        })
+        expect(error.errno).toBe(errno)
+    })
+
     test('a login hog cannot read again under the lock stops with login_unreadable', async () => {
         const runtime = fakeRuntime(stored('pha_old', 30_000))
         const readFile = runtime.readFile

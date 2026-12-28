@@ -1,8 +1,9 @@
+import { constants } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { z } from 'zod'
 
 import type { Context } from '@/core/context'
-import { HogError } from '@/core/errors'
+import { EXIT_FAILURE, HogError } from '@/core/errors'
 import { parseJson, parseJsonOrUndefined } from '@/core/json'
 import { canonical } from '@/core/paths'
 import { FROM_SOURCE, type Runtime } from '@/core/runtime'
@@ -202,6 +203,28 @@ export interface Detected {
     macho: Set<string>
 }
 
+// The worker sends a system error's name inside its message, sometimes after the path of the build
+// file it was working on. Telemetry carries the name, so only one the system knows
+// counts, never a part of a path that looks like one.
+function errnoIn(message: string): string | undefined {
+    return [...message.matchAll(/(?:^|: )(E[A-Z0-9]+): /g)]
+        .map((match) => match[1]!)
+        .find((name) => Object.hasOwn(constants.errno, name))
+}
+
+function buildFileHint(errno: string | undefined): string {
+    switch (errno) {
+        case 'ENOSPC':
+            return 'Free up disk space, then run the command again.'
+        case 'EACCES':
+        case 'EPERM':
+        case 'EROFS':
+            return 'Make sure hog can read and write the file and its folder, then run the command again.'
+        default:
+            return 'Check the file, or build it again, then run the command again.'
+    }
+}
+
 async function* readLines(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
     const decoder = new TextDecoder()
     let buffered = ''
@@ -305,11 +328,18 @@ export class Worker {
         const failure = { code: 'worker_failed', context: 'hog-worker sent' }
         const message = parseJson(line.value, Answer, failure)
         if (!message.ok) {
-            // Every failure other than a bug in hog is a file the worker could not read or write.
+            // Every failure other than a bug in hog is a build file the worker could not read, change or write.
             if (message.error.code === 'bad_request') {
                 throw new HogError('worker_failed', `hog-worker refused a request: ${message.error.message}`)
             }
-            throw new Error(message.error.message)
+            const errno = errnoIn(message.error.message)
+            throw new HogError(
+                'build_file_failed',
+                message.error.message,
+                buildFileHint(errno),
+                EXIT_FAILURE,
+                errno === undefined ? undefined : { errno }
+            )
         }
         return parseOrThrow(result, message.result, failure)
     }

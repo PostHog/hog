@@ -1006,11 +1006,58 @@ describe('hog error-tracking upload', () => {
         const bundle = 'a();\n//# sourceMappingURL=a.js.map\n'
         const folder = project({ 'dist/a.js': bundle, 'dist/a.js.map': MAP })
         chmodSync(join(folder, 'dist/a.js.map'), 0o444)
-        const result = await runHog(['et', 'inject', 'dist'], { env: { CLAUDECODE: '1' }, cwd: folder, useDisk: true })
+        const result = await runHog(['et', 'inject', 'dist'], {
+            env: { CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+            telemetryToken: 'phc_test',
+        })
 
         expect(result.exitCode).toBe(EXIT_FAILURE)
         expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(bundle)
+        // hog-worker sends no error name on Windows.
+        const isWindows = process.platform === 'win32'
+        expect(result.error()).toMatchObject({
+            code: 'build_file_failed',
+            message: expect.stringContaining('a.js.map'),
+            hint: expect.stringContaining(isWindows ? 'Check the file' : 'read and write'),
+        })
+        const event = exception(result)
+        expect(event).toMatchObject({ error_code: 'build_file_failed', errno: isWindows ? null : 'EACCES' })
+        expect(JSON.stringify(event)).not.toContain('a.js.map')
     })
+
+    // Windows reads its temporary folder from TEMP.
+    test.skipIf(process.platform === 'win32')(
+        'an upload that cannot create its temporary folder names the folder',
+        async () => {
+            const folder = project({ 'dist/a.js': `a();\n//# debugId=${DEBUG_ID}\n`, 'dist/a.js.map': MAP })
+            const missing = join(folder, 'no-such-folder')
+            const before = process.env.TMPDIR
+            process.env.TMPDIR = missing
+
+            const result = await runHog(['et', 'upload', 'dist'], {
+                env: { ...TEST_CREDENTIALS, CLAUDECODE: '1' },
+                cwd: folder,
+                useDisk: true,
+                telemetryToken: 'phc_test',
+            }).finally(() => {
+                if (before === undefined) {
+                    delete process.env.TMPDIR
+                } else {
+                    process.env.TMPDIR = before
+                }
+            })
+
+            expect(result.exitCode).toBe(EXIT_FAILURE)
+            expect(result.error()).toMatchObject({
+                code: 'temp_folder_failed',
+                message: expect.stringContaining(missing),
+                hint: expect.stringContaining('TMPDIR'),
+            })
+            expect(exception(result)).toMatchObject({ error_code: 'temp_folder_failed', errno: 'ENOENT' })
+        }
+    )
 
     test('a universal binary with a slice that does not parse keeps its other slices', async () => {
         const slice = readFileSync(join(import.meta.dir, '../../../test/parity/native/bin/apple/Shop.dwarf'))

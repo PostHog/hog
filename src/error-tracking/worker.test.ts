@@ -3,6 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { HogError } from '@/core/errors'
+
 import { Worker, WORKER_PROTOCOL, workerPath } from './worker'
 
 const EXECUTABLE = 0o755
@@ -83,5 +85,22 @@ describe('starting hog-worker', () => {
         expect(await run.exited).toBe(2)
         expect(await new Response(run.stdout).text()).toBe('')
         expect(await new Response(run.stderr).text()).toContain('Use hog instead')
+    })
+})
+
+describe('a build file hog-worker could not handle', () => {
+    withScriptWorker.each([
+        ["ENOSPC: no space left on device, write '/build/a.js'", { errno: 'ENOSPC' }, 'Free up disk space'],
+        ["/build/a.js: EACCES: permission denied, open '/tmp/0.bin'", { errno: 'EACCES' }, 'read and write'],
+        ['/build/x: ESECRET: Chunk ID mismatch', undefined, 'Check the file'],
+    ])('%s', async (message, details, hint) => {
+        const greeting = JSON.stringify({ type: 'hello', protocol: WORKER_PROTOCOL, version: '1.0.0' })
+        const answer = JSON.stringify({ ok: false, error: { code: 'failed', message } })
+        const script = `cat <<'END'\n${greeting}\n${answer}\nEND\ncat > /dev/null`
+
+        const failure = await detect(program(script)).catch((error: unknown) => error)
+
+        expect(failure).toMatchObject({ code: 'build_file_failed', message, hint: expect.stringContaining(hint) })
+        expect((failure as HogError).details).toEqual(details)
     })
 })

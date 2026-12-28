@@ -1,11 +1,14 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 
+import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import type { Secrets } from '@/core/runtime'
 import { LOGIN_SCOPES } from '@/posthog/device-auth'
 import { HOG_CLIENT_ID } from '@/posthog/oauth'
-import { HOG_FOLDER, hostPath, readJson, runHog } from '@/testing'
+import { FAKE_WORKLOAD_PROVIDER, HOG_FOLDER, hostPath, readJson, runHog } from '@/testing'
 import { VERSION } from '@/version'
+
+mock.module('@/ci/providers/registry', () => ({ ...providers, WORKLOAD_PROVIDERS: [FAKE_WORKLOAD_PROVIDER] }))
 
 const EU = 'https://eu.posthog.com'
 const US = 'https://us.posthog.com'
@@ -972,6 +975,49 @@ describe('hog auth login', () => {
 
     test.each([
         [
+            'no trust policy matches',
+            {
+                error: 'invalid_grant',
+                error_description: 'No workload trust policy in project 42 matches this workload.',
+                error_code: 'workload_no_matching_policy',
+            },
+            {
+                authenticated: false,
+                error: 'No workload trust policy in project 42 matches this workload.',
+                next: 'hog ci setup',
+            },
+        ],
+        [
+            'the policy request waits for an admin',
+            {
+                error: 'invalid_grant',
+                error_description: 'A policy request for this job is waiting for approval.',
+                error_code: 'workload_policy_request_pending',
+                approval_url: `${US}/approve/1`,
+            },
+            {
+                authenticated: false,
+                error: `A policy request for this job is waiting for approval. Ask an organization admin to approve the request: ${US}/approve/1`,
+                next: 'hog auth status',
+            },
+        ],
+    ])('status in a CI job reports it as logged out when %s', async (_name, body, expected) => {
+        const result = await runHog(['auth', 'status'], {
+            env: {
+                CLAUDECODE: '1',
+                FAKE_CI: 'true',
+                FAKE_CI_TOKEN: 'eyJoZWFkZXIi.eyJwYXlsb2FkIi.c2lnbmF0dXJl',
+                HOG_PROJECT_ID: '42',
+            },
+            respond: () => ({ status: 400, body }),
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.json()).toMatchObject(expected)
+    })
+
+    test.each([
+        [
             'a stored key',
             { ...KEYCHAIN_LOGIN.files, [PENDING_FILE]: PENDING },
             {},
@@ -1138,6 +1184,26 @@ describe('hog auth login', () => {
             expect(readJson(unlocked.files[SETTINGS_FILE] ?? '{}')).toEqual({ logins: {} })
         }
     )
+
+    test('logout --all without the keychain keeps track of an item filed under its host alone', async () => {
+        const argv = ['auth', 'logout', '--all']
+        const env = { CLAUDECODE: '1' }
+        const locked = await runHog(argv, {
+            env,
+            files: { [SETTINGS_FILE]: JSON.stringify({ logins: { [EU]: keyRecord(EU) }, host: EU }) },
+            secrets: lockedKeychain,
+        })
+        expect(locked.json()).toMatchObject({ logins: [{ host: EU, projectId: '42', keychainLeftover: LOCKED }] })
+
+        const unlocked = await runHog(argv, {
+            env,
+            files: locked.files,
+            keychain: { [EU]: JSON.stringify({ apiKey: 'phx_secret' }) },
+        })
+
+        expect(unlocked.keychain).toEqual({})
+        expect(readJson(unlocked.files[SETTINGS_FILE] ?? '{}')).toEqual({ logins: {} })
+    })
 
     // A keychain that refuses every write and removal until `works.now` is true.
     function flakyKeychain(items: Map<string, string>): { secrets: Secrets; works: { now: boolean } } {

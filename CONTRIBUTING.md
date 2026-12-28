@@ -465,7 +465,7 @@ hog sends usage events to PostHog, so the team can see who uses which commands a
 
 - `posthog cli command run`, once per command, the same event posthog-cli sends: the command, exit code, duration, the names of the options passed, the detected agent, the CI provider and runner (such as GitHub Actions on Depot or Blacksmith), the OS, and counts from the result, such as rows returned or endpoints pushed.
 - `$mcp_tool_call`, once per `hog api call`, the event posthog-cli and PostHog's MCP server send for a tool call, so per-tool analytics count all three: the tool, its category, the duration, and whether it failed, with an error class and PostHog's error code. It never carries the input or the answer. For a tool that PostHog's MCP server runs, the server sends the event instead, with what it records for every MCP client, which can include the input and the answer with sensitive fields removed. With telemetry off, hog never uses that server.
-- `$exception` when a command fails, with the error code and HTTP status, and the stack for a crash, but never the message or hint. A command that stops for a person before PostHog refuses a request, such as when nobody is logged in, sends only its usage event.
+- `$exception` when a command fails, with the error code and HTTP status, and the stack for a crash, but never the message or hint. A command that stops for a person before PostHog refuses a request, such as when nobody is logged in, sends only its usage event. So does a command that needs `--confirm` or `--yes` before it changes anything.
 - `error_tracking_cli_sourcemaps_upload_started`, `_finished` and `_endpoint_fallback`, as in posthog-cli.
 - `cli notice shown`, once for each notice hog shows, with its ID and level, where it came from and whether it was a GitHub Actions annotation.
 - `hog setup started`, with what the project uses PostHog for, the products picked and the region, `hog setup step completed` with the step, and `hog setup completed`. The sources step sends the Wizard's `wizard: warehouse sources detected`, with the count, kinds and modes of the data warehouse sources it found, or `wizard: tool catalog unavailable` when no host served the catalog, so the sources both find count together. It also records the scan in the project, as the Wizard does, with the tools it found, the package names, `.env*` key names and script hosts that matched, the files they are in, and a hash of the repository's `origin` URL and the folder's path. PostHog uses it to offer those sources in the app. An agent writes the reason from the conversation and the code. With telemetry off, hog keeps it on your machine only.
@@ -580,6 +580,11 @@ A hog that can't use its worker stops before it changes a file:
 
 - `worker_missing`: no `hog-worker` sits next to `hog`, for example in an image that copied only the `hog` binary. Copy both files, or follow the hint, which names the command for your install, such as `hog upgrade`.
 - `worker_mismatch`: the `hog-worker` next to `hog` comes from another release, or is another program. Follow the hint, which names the command for your install. For a copy the install script put there, `hog upgrade` installs the same version again when the two don't match.
+
+Two more errors come from the files themselves, and both carry the system's error name, such as `ENOSPC`, as `errno` when there is one:
+
+- `build_file_failed`: `hog-worker` couldn't read, change or write a build file. The message names the file.
+- `temp_folder_failed`: `upload` or `process` couldn't create the temporary folder it prepares uploads in. Free up space, or set `TMPDIR` (`TEMP` on Windows) to another folder.
 
 hog uploads the same bytes and content hashes as posthog-cli, so either CLI can re-upload what the other uploaded. A few things differ on purpose:
 

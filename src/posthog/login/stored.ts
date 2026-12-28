@@ -364,6 +364,9 @@ export async function logoutAll(runtime: Runtime): Promise<LoggedOutLogin[]> {
             .map((item) => itemName(item.host, item.projectId))
     )
 
+    // The items `removeLogin` just queued because hog couldn't use the keychain. Their logins report them.
+    const queued = new Set<string>()
+
     const steps: {
         name: ItemName
         owner: LoginTarget<ProjectId | null>
@@ -383,19 +386,29 @@ export async function logoutAll(runtime: Runtime): Promise<LoggedOutLogin[]> {
                 revokes.push(revoked)
             }
 
+            if (removed?.leftover) {
+                const item = itemOf(removed.record)
+                queued.add(itemName(item.host, item.projectId))
+            }
+
             // A keychain login filed under its host alone can have a copy under its own name. A keychain
             // that just failed isn't asked again.
             const swept =
                 removed?.leftover || (removed?.record.store === 'keychain' && !removed.record.storedUnderHost)
                     ? { removed: false, error: removed.leftover }
-                    : await sweepKeychain(runtime, name, pendingInKeychain.has(name))
+                    : queued.has(name)
+                      ? { removed: false, error: null }
+                      : await sweepKeychain(runtime, name, pendingInKeychain.has(name))
             steps.push({ name, owner, revoked, swept })
         }
 
         const names = new Set<string>(owners.keys())
         return withFileLock(runtime, LOGINS_LOCK, async () => {
             const removed = await file.removeWhere((name) => names.has(name) || parseItemName(name) === undefined)
-            const failed = new Set<string>(steps.flatMap((step) => (step.swept.error ? [step.name] : [])))
+            const failed = new Set<string>([
+                ...queued,
+                ...steps.flatMap((step) => (step.swept.error ? [step.name] : [])),
+            ])
 
             const current = await readSettings(runtime)
             await writeSettings(runtime, {
