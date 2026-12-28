@@ -1015,13 +1015,15 @@ describe('hog error-tracking upload', () => {
 
         expect(result.exitCode).toBe(EXIT_FAILURE)
         expect(readFileSync(join(folder, 'dist/a.js'), 'utf8')).toBe(bundle)
+        // hog-worker sends no error name on Windows.
+        const isWindows = process.platform === 'win32'
         expect(result.error()).toMatchObject({
             code: 'build_file_failed',
-            message: expect.stringContaining('dist/a.js.map'),
-            hint: expect.stringContaining('read and write'),
+            message: expect.stringContaining('a.js.map'),
+            hint: expect.stringContaining(isWindows ? 'Check the file' : 'read and write'),
         })
         const event = exception(result)
-        expect(event).toMatchObject({ error_code: 'build_file_failed', errno: 'EACCES' })
+        expect(event).toMatchObject({ error_code: 'build_file_failed', errno: isWindows ? null : 'EACCES' })
         expect(JSON.stringify(event)).not.toContain('a.js.map')
     })
 
