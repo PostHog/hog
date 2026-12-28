@@ -2,18 +2,20 @@ import { z } from 'zod'
 
 import { defineCommand } from '@/core/command'
 import { EXIT_USAGE, HogError } from '@/core/errors'
+import { escapeControls } from '@/core/output'
 import { plural } from '@/core/text'
 import { findInsightVariables } from '@/endpoints/api'
 import { readEndpointFiles } from '@/endpoints/files'
 import { ApiError, type PostHogApi } from '@/posthog/api'
 import { listTooLong } from '@/posthog/pagination'
-import { moreRowsHint } from '@/posthog/query'
+import { moreRowsHint, readWarnings } from '@/posthog/query'
 
 const RunResponse = z.looseObject({
     columns: z.array(z.string()).nullish(),
     types: z.array(z.unknown()).nullish(),
     results: z.array(z.unknown()).nullish(),
     hasMore: z.boolean().nullish(),
+    warnings: z.array(z.unknown()).nullish(),
 })
 
 type RunResponse = z.infer<typeof RunResponse>
@@ -24,13 +26,13 @@ const ColumnType = z
     .nullable()
     .catch(null)
 
-function moreResultsHint(result: RunResponse, name: string | undefined): string {
+function moreResultsHint(result: RunResponse, name: string | undefined, rowLimit: string | undefined): string {
     // An insight's results have no `columns`. PostHog sets their `hasMore` when a breakdown has more
     // values than its limit, and the values past it are usually still counted, under "Other".
     if (!result.columns) {
         return 'PostHog grouped some breakdown values into "Other", or left them out if the query hides "Other". Raise the query\'s `breakdown_limit` to see more of them.'
     }
-    const hint = moreRowsHint(result.results?.length ?? 0)
+    const hint = moreRowsHint(result.results?.length ?? 0, rowLimit)
     return name === undefined
         ? hint
         : `${hint} To try that without changing the endpoint, run \`hog endpoints pull ${name}\`, edit the query in the file, and run it with \`hog endpoints run --file <path>\`.`
@@ -99,7 +101,7 @@ export default defineCommand({
     scopes: ['endpoint:read', 'query:read', 'insight_variable:read'],
     notes: [
         'Prints a table in a terminal. Agents and pipes get one JSON object: `columns` with the name and ClickHouse type of each, `rows` as arrays in column order, and `hasMore`. An endpoint for an insight has no `columns`, and its `rows` are the results of the insight.',
-        "`hasMore` is true when PostHog cut the rows off, or when an insight has more breakdown values than its limit. `hint` then says how to get more. PostHog doesn't check for more rows when the query has its own LIMIT. --raw prints the full response.",
+        '`hasMore` is true when PostHog cut the rows off, or when an insight has more breakdown values than its limit. `hint` then says how to get more. `warnings` lists other reasons the results can be incomplete or out of date. --raw prints the full response.',
     ].join('\n'),
     examples: [
         'hog endpoints run daily-signups',
@@ -168,22 +170,26 @@ export default defineCommand({
         } else {
             out.json(result.results ?? result)
         }
-        if (result.hasMore) {
-            out.notes({ notes: [moreResultsHint(result, args.name)] })
-        }
+        const { rowLimit, warnings } = readWarnings(result.warnings)
+        out.notes({
+            warnings: warnings.map(escapeControls),
+            notes: result.hasMore ? [escapeControls(moreResultsHint(result, args.name, rowLimit))] : [],
+        })
     },
 
     agent({ result, args, out }) {
         const hasMore = result.hasMore === true
+        const { rowLimit, warnings } = readWarnings(result.warnings)
         const columns = result.columns?.map((name, index) => ({ name, type: ColumnType.parse(result.types?.[index]) }))
         out.json(
             {
                 ...(columns ? { columns } : {}),
                 rows: result.results ?? [],
                 hasMore,
-                ...(hasMore ? { hint: moreResultsHint(result, args.name) } : {}),
+                ...(hasMore ? { hint: moreResultsHint(result, args.name, rowLimit) } : {}),
+                ...(warnings.length > 0 ? { warnings } : {}),
             },
-            { first: ['columns', 'hasMore', 'hint'] }
+            { first: ['columns', 'hasMore', 'hint', 'warnings'] }
         )
     },
 

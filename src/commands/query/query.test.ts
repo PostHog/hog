@@ -130,6 +130,32 @@ describe('hog query', () => {
         })
     })
 
+    test('run shows agents and people the warnings PostHog sent, and uses the row limit warning as the hint', async () => {
+        const rowLimit = 'Only the first 50,000 rows are included.'
+        const syncFailed = 'The last sync of stripe_charges failed.'
+        const body = {
+            ...ROWS,
+            hasMore: true,
+            warnings: [
+                { type: 'row_limit', limit: 50000, message: rowLimit },
+                { type: 'warehouse_sync', message: syncFailed },
+                { type: 'a_kind_without_a_message' },
+            ],
+        }
+        const respond = () => ({ status: 200, body })
+        const agent = await runHog(['query', 'run', 'select 1'], { env: TEST_CREDENTIALS, respond })
+        const person = await runHog(['query', 'run', 'select 1'], {
+            env: TEST_CREDENTIALS,
+            respond,
+            stdoutIsTTY: true,
+        })
+
+        expect(agent.json()).toMatchObject({ hasMore: true, hint: rowLimit, warnings: [syncFailed] })
+        expect(person.stdout).toContain(rowLimit)
+        expect(person.stdout).toContain(syncFailed)
+        expect(person.stdout).not.toContain('Add a LIMIT')
+    })
+
     test.each([
         [
             'an agent gets the results of a query that finishes within the minute',

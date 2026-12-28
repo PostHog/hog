@@ -739,6 +739,10 @@ describe('hog endpoints', () => {
         hasMore: true,
     }
     const CUT_OFF_SERIES = { results: [{ breakdown_value: '$$_posthog_breakdown_other_$$', count: 3 }], hasMore: true }
+    const OVER_MAXIMUM = {
+        ...CUT_OFF,
+        warnings: [{ type: 'row_limit', limit: 50000, message: 'Only the first 50,000 rows are included.' }],
+    }
     const COLUMNS = [
         { name: 'email', type: 'String' },
         { name: 'events', type: 'UInt64' },
@@ -758,6 +762,13 @@ describe('hog endpoints', () => {
             CUT_OFF,
             { columns: COLUMNS, rows: CUT_OFF.results },
             'Add a LIMIT',
+        ],
+        [
+            'an endpoint whose own LIMIT is above the maximum',
+            ['by-type'],
+            OVER_MAXIMUM,
+            { columns: COLUMNS, rows: CUT_OFF.results },
+            'Only the first 50,000 rows are included.',
         ],
         ['an insight', ['weekly'], CUT_OFF_SERIES, { rows: CUT_OFF_SERIES.results }, 'breakdown_limit'],
     ])('run tells agents and people what PostHog left out of %s', async (_name, argv, body, expected, hint) => {

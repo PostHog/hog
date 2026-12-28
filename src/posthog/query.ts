@@ -13,12 +13,29 @@ const HogQLResponse = z.looseObject({
     types: z.array(z.tuple([z.string(), z.string()])).nullish(),
     results: z.array(z.array(z.unknown())),
     hasMore: z.boolean().nullish(),
+    warnings: z.array(z.unknown()).nullish(),
 })
 
 export type HogQLResponse = z.output<typeof HogQLResponse>
 
-// PostHog only sets `hasMore` on a HogQL query without a LIMIT, which it cuts off at 100 rows.
-export function moreRowsHint(count: number): string {
+const QueryWarning = z.object({ type: z.string().nullish(), message: z.string() })
+
+// The row limit warning says why rows are missing, so it becomes the hint. The others say why the rows
+// PostHog did return can be wrong, such as a source that failed to sync.
+export function readWarnings(raw: readonly unknown[] | null | undefined): { rowLimit?: string; warnings: string[] } {
+    const parsed = (raw ?? []).flatMap((item) => QueryWarning.safeParse(item).data ?? [])
+    return {
+        rowLimit: parsed.find(({ type }) => type === 'row_limit')?.message,
+        warnings: [...new Set(parsed.filter(({ type }) => type !== 'row_limit').map(({ message }) => message))],
+    }
+}
+
+// PostHog sets `hasMore` without a row limit warning on a HogQL query without a LIMIT, which it cuts off
+// at 100 rows.
+export function moreRowsHint(count: number, rowLimit?: string): string {
+    if (rowLimit !== undefined) {
+        return rowLimit
+    }
     return `Only the first ${plural(count, 'row')} came back. Add a LIMIT to the query to get more, up to 50000, or filter or aggregate it to need fewer.`
 }
 
