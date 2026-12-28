@@ -28,7 +28,7 @@ permissions:
 env:
     # The bun that hog ships with. ci.yml and release/worker-cross.Dockerfile pin the same version, so CI
     # tests the bun that ships.
-    BUN_VERSION: 1.4.5
+    BUN_VERSION: 1.5.0
     # The Node that npm publishes with. Trusted publishing needs npm 11.5.1 or later, which the publish
     # step installs.
     NODE_VERSION: 26.15.1

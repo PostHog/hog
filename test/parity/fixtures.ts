@@ -16,6 +16,11 @@ export const SMALL_MAPPING = [
     '',
 ].join('\n')
 
+// The hash posthog-cli uploads SMALL_MAPPING with, as in golden/e2e/proguard-fresh.json. Tests compare with
+// this value because Bun's zstd can write other bytes than hog-worker's, so a hash computed here can differ.
+export const SMALL_MAPPING_HASH =
+    '72e221661b7a13caab866c5782dc0c99890c67d568fea7d4f9775d7917e1be3dbccca94b7e08ef7ed4ff6485f52db9c93f4fa209e9a82330bed1981bf99b495c'
+
 export function mappingOfSize(size: number): string {
     const lines = ['com.example.app.Big -> a.b:']
     let index = 0

@@ -15,7 +15,7 @@ permissions:
 
 env:
     # The bun that hog ships with, as BUN_VERSION in release.yml.
-    BUN_VERSION: 1.4.5
+    BUN_VERSION: 1.5.0
     # Pinned by digest, so a retagged image can't change what the rules check.
     SEMGREP_IMAGE: semgrep/semgrep:1.175.0@sha256:b94b53d02fd4a022f9eac4e2af1380f5c3c4c21400e79d3336bdff1d1db5e796
 
