@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { closeSync, openSync, readSync } from 'node:fs'
 
 import { HogError } from '@/core/errors'
 import type { Env } from '@/core/runtime'
@@ -11,6 +11,14 @@ import type { ReleaseFields } from './release'
 type PlistValue = string | { other: true } | Map<string, PlistValue>
 
 const OTHER = { other: true } as const
+
+// Far above an app's Info.plist, which is a few kilobytes. The limit bounds the memory and the
+// time that reading any other file can take.
+export const MAX_INFO_PLIST_BYTES = 4 * 1024 * 1024
+
+// Far above the nesting of a real Info.plist. Both readers call themselves once for each level, so
+// the limit also keeps them within the stack.
+export const MAX_PLIST_DEPTH = 512
 
 class PlistError extends Error {}
 
@@ -115,9 +123,12 @@ class XmlReader {
         }
     }
 
-    value(open = this.tag()): PlistValue {
+    value(open = this.tag(), depth = 0): PlistValue {
         if (open.closing) {
             throw new PlistError(`unexpected </${open.name}>`)
+        }
+        if (depth > MAX_PLIST_DEPTH) {
+            throw new PlistError(`nested more than ${MAX_PLIST_DEPTH} levels deep`)
         }
         switch (open.name) {
             case 'string':
@@ -136,7 +147,7 @@ class XmlReader {
                         throw new PlistError(`expected <key>, got <${key.name}>`)
                     }
                     const name = key.empty ? '' : this.content('key')
-                    dict.set(name, this.value())
+                    dict.set(name, this.value(this.tag(), depth + 1))
                 }
             }
             case 'array': {
@@ -148,7 +159,7 @@ class XmlReader {
                     if (item.closing && item.name === 'array') {
                         return OTHER
                     }
-                    this.value(item)
+                    this.value(item, depth + 1)
                 }
             }
             case 'true':
@@ -208,12 +219,56 @@ function readBinary(bytes: Buffer): PlistValue {
         }
         return value
     }
+    // The objects of a well-formed file do not overlap, so together they are no larger than the
+    // file. Holding the decoded objects to that size keeps the work of decoding in proportion to the
+    // file when objects at different offsets overlap, which decoding each offset once does not catch.
+    let claimed = 0
+    const claim = (size: number): void => {
+        claimed += size
+        if (claimed > bytes.length) {
+            throw new PlistError('binary plist objects are larger than the file')
+        }
+    }
+    // Equal strings at different offsets become one string. A dictionary that repeats a long key
+    // then matches it by identity, and does not compare the text again for every entry.
+    const strings = new Map<string, string>()
+    const shared = (text: string): string => {
+        const known = strings.get(text)
+        if (known !== undefined) {
+            return known
+        }
+        strings.set(text, text)
+        return text
+    }
+    // Many refs can lead to one object, so each offset is decoded once, however many refs point at
+    // it and however many dictionaries hold them.
+    const decoded = new Map<number, PlistValue>()
     const visiting = new Set<number>()
+    // How many levels of dictionaries a decoded dictionary holds, itself included. A dictionary that
+    // is already decoded is not read again, so its levels are added to the ones open above it. One
+    // with no dictionary inside is a single level and is not stored.
+    const levels = new Map<Map<string, PlistValue>, number>()
+    const levelsOf = (value: PlistValue): number => (value instanceof Map ? (levels.get(value) ?? 1) : 0)
     const object = (ref: number): PlistValue => {
-        if (ref >= count || visiting.has(ref)) {
+        if (ref >= count) {
             throw new PlistError('invalid binary plist reference')
         }
-        let at = uint(table + ref * offsetSize, offsetSize)
+        const start = uint(table + ref * offsetSize, offsetSize)
+        let value = decoded.get(start)
+        if (value === undefined) {
+            value = decode(start)
+            decoded.set(start, value)
+        }
+        if (visiting.size + levelsOf(value) > MAX_PLIST_DEPTH) {
+            throw new PlistError(`binary plist nested more than ${MAX_PLIST_DEPTH} levels deep`)
+        }
+        return value
+    }
+    const decode = (start: number): PlistValue => {
+        if (visiting.has(start)) {
+            throw new PlistError('invalid binary plist reference')
+        }
+        let at = start
         const marker = bytes[at]
         if (marker === undefined) {
             throw new PlistError('binary plist offset out of bounds')
@@ -223,7 +278,7 @@ function readBinary(bytes: Buffer): PlistValue {
         let length = marker & 0xf
         if (length === 0xf && [0x4, 0x5, 0x6, 0xa, 0xd].includes(kind)) {
             const intMarker = bytes[at]
-            if (intMarker === undefined || intMarker >> 4 !== 0x1) {
+            if (intMarker === undefined || intMarker >> 4 !== 0x1 || (intMarker & 0xf) > 3) {
                 throw new PlistError('invalid binary plist length')
             }
             const size = 1 << (intMarker & 0xf)
@@ -235,26 +290,35 @@ function readBinary(bytes: Buffer): PlistValue {
                 if (at + length > bytes.length) {
                     throw new PlistError('binary plist string out of bounds')
                 }
-                return bytes.toString('latin1', at, at + length)
+                claim(length)
+                return shared(bytes.toString('latin1', at, at + length))
             case 0x6: {
                 if (at + length * 2 > bytes.length) {
                     throw new PlistError('binary plist string out of bounds')
                 }
+                claim(length * 2)
                 const swapped = Buffer.from(bytes.subarray(at, at + length * 2))
                 swapped.swap16()
-                return swapped.toString('utf16le')
+                return shared(swapped.toString('utf16le'))
             }
             case 0xd: {
-                visiting.add(ref)
+                claim(length * 2 * refSize)
+                visiting.add(start)
                 const dict = new Map<string, PlistValue>()
+                let below = 0
                 for (let index = 0; index < length; index++) {
                     const key = object(uint(at + index * refSize, refSize))
                     if (typeof key !== 'string') {
                         throw new PlistError('binary plist dictionary key is not a string')
                     }
-                    dict.set(key, object(uint(at + (length + index) * refSize, refSize)))
+                    const value = object(uint(at + (length + index) * refSize, refSize))
+                    below = Math.max(below, levelsOf(value))
+                    dict.set(key, value)
                 }
-                visiting.delete(ref)
+                visiting.delete(start)
+                if (below > 0) {
+                    levels.set(dict, below + 1)
+                }
                 return dict
             }
             default:
@@ -264,12 +328,39 @@ function readBinary(bytes: Buffer): PlistValue {
     return object(top)
 }
 
+// Stops one byte past the limit, so that neither a larger file nor a device that never ends is
+// read whole.
+function readUpToLimit(path: string): Buffer {
+    const file = openSync(path, 'r')
+    try {
+        const bytes = Buffer.allocUnsafe(MAX_INFO_PLIST_BYTES + 1)
+        let length = 0
+        while (length < bytes.length) {
+            const read = readSync(file, bytes, length, bytes.length - length, null)
+            if (read === 0) {
+                break
+            }
+            length += read
+        }
+        return bytes.subarray(0, length)
+    } finally {
+        closeSync(file)
+    }
+}
+
 export function readInfoPlist(path: string): Map<string, PlistValue> {
     let bytes: Buffer
     try {
-        bytes = readFileSync(path)
+        bytes = readUpToLimit(path)
     } catch {
         throw new HogError('info_plist_not_found', `Info.plist not found at ${path}`, 'Check the --info-plist path.')
+    }
+    if (bytes.length > MAX_INFO_PLIST_BYTES) {
+        throw new HogError(
+            'invalid_info_plist',
+            `Info.plist at ${path} is larger than ${MAX_INFO_PLIST_BYTES / (1024 * 1024)} MB`,
+            'Check the --info-plist path.'
+        )
     }
     let value: PlistValue
     try {

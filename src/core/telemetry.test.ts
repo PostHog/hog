@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
+import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS } from '@/core/errors'
 import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing'
 import { VERSION } from '@/version'
 
@@ -220,6 +220,50 @@ describe('telemetry', () => {
     })
 
     test.each([
+        ['GitHub Actions', { GITHUB_ACTIONS: 'true', GITHUB_SERVER_URL: 'https://github.com' }, 'GITHUB_REPOSITORY_ID'],
+        ['Vercel', { VERCEL: '1', CI: '1' }, 'VERCEL_PROJECT_ID'],
+    ])('%s jobs of one project share an ID on fresh machines', async (_name, env, variable) => {
+        const jobOf = async (project: string | undefined) => {
+            const result = await runHog(['commands'], { ...ON, env: { ...AGENT, ...env, [variable]: project } })
+            return events(result)[0]!
+        }
+        const [first, second, other, unnamed, unnamedAgain] = await Promise.all(
+            ['project-one', 'project-one', 'project-two', undefined, undefined].map(jobOf)
+        )
+
+        expect(first!.distinct_id).toMatch(/^ci_[0-9a-f]{32}$/)
+        expect(first!.properties.install_id).toBe(first!.distinct_id)
+        expect(second!.distinct_id).toBe(first!.distinct_id)
+        expect(other!.distinct_id).not.toBe(first!.distinct_id)
+        expect(unnamedAgain!.distinct_id).not.toBe(unnamed!.distinct_id)
+        expect(JSON.stringify(first)).not.toContain('project-one')
+    })
+
+    test('jobs of a provider that names no project share an ID by git remote, in any form it takes', async () => {
+        const jobWith = async (remote: string) => {
+            const result = await runHog(['commands'], {
+                ...ON,
+                env: { ...AGENT, CI: 'true', WORKERS_CI: '1' },
+                files: { '/work/.git/config': `[remote "origin"]\n\turl = ${remote}\n` },
+            })
+            return events(result)[0]!
+        }
+        const https = await jobWith('https://x-access-token:SECRET@GitHub.com/example/shop.git')
+        const ssh = await jobWith('git@github.com:example/shop')
+        const other = await jobWith('https://github.com/example/blog.git')
+        const otherCase = await jobWith('https://github.com/example/Shop.git')
+        const onDisk = await jobWith('/workspace/repo')
+        const onDiskElsewhere = await jobWith('/workspace/repo')
+
+        expect(https.distinct_id).toMatch(/^ci_[0-9a-f]{32}$/)
+        expect(ssh.distinct_id).toBe(https.distinct_id)
+        expect(other.distinct_id).not.toBe(https.distinct_id)
+        expect(otherCase.distinct_id).not.toBe(https.distinct_id)
+        expect(onDiskElsewhere.distinct_id).not.toBe(onDisk.distinct_id)
+        expect(JSON.stringify(https)).not.toMatch(/SECRET|shop/)
+    })
+
+    test.each([
         [
             'a run at a terminal or in an agent hands usage events to a background process',
             ['commands'],
@@ -329,6 +373,22 @@ describe('telemetry', () => {
         expect(events(result).map((event) => [event.event, event.properties.error_code])).toEqual([
             ['$exception', 'invalid_config'],
             ['posthog cli command run', 'invalid_config'],
+        ])
+    })
+
+    test.each([
+        ['a missing login', ['et', 'release', '--release-name', 'app', '--release-version', '1'], 'not_authenticated'],
+        ['a region only a person can pick', ['auth', 'login'], 'region_required'],
+    ])('%s sends its code with the usage event, and no exception', async (_name, argv, code) => {
+        const result = await runHog(argv, {
+            ...ON,
+            env: { CLAUDECODE: '1' },
+            respond: () => ({ status: 200, body: {} }),
+        })
+
+        expect(result.exitCode).toBe(EXIT_NEEDS_PERSON)
+        expect(events(result).map((event) => [event.event, event.properties.error_code])).toEqual([
+            ['posthog cli command run', code],
         ])
     })
 
