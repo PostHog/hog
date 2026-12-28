@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 import type { ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
-import { EXIT_USAGE, HogError } from '@/core/errors'
+import { errnoDetails, EXIT_USAGE, HogError, wrapFailure } from '@/core/errors'
 import { absolutePath, canonical, findGitRoot, isInside, realPath } from '@/core/paths'
 
 import {
@@ -181,6 +181,21 @@ async function proguardUpload(
     )
 }
 
+function makeContainerFolder(): string {
+    const parent = tmpdir()
+    try {
+        return mkdtempSync(join(parent, CONTAINER_FOLDER_PREFIX))
+    } catch (error) {
+        throw wrapFailure(
+            'temp_folder_failed',
+            `hog couldn't create a temporary folder in ${parent}`,
+            error,
+            'Make sure the disk has free space and hog can write to that folder, or set TMPDIR (TEMP on Windows) to another folder.',
+            errnoDetails(error)
+        )
+    }
+}
+
 export async function upload(
     ctx: Context,
     selection: Selection,
@@ -188,7 +203,7 @@ export async function upload(
     session: Session = new Session(ctx),
     injected?: InjectedPairs
 ): Promise<UploadReport> {
-    const folder = options.dryRun ? null : mkdtempSync(join(tmpdir(), CONTAINER_FOLDER_PREFIX))
+    const folder = options.dryRun ? null : makeContainerFolder()
     try {
         return await uploadFrom(ctx, selection, options, session, injected, folder)
     } finally {

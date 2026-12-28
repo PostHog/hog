@@ -581,6 +581,11 @@ A hog that can't use its worker stops before it changes a file:
 - `worker_missing`: no `hog-worker` sits next to `hog`, for example in an image that copied only the `hog` binary. Copy both files, or follow the hint, which names the command for your install, such as `hog upgrade`.
 - `worker_mismatch`: the `hog-worker` next to `hog` comes from another release, or is another program. Follow the hint, which names the command for your install. For a copy the install script put there, `hog upgrade` installs the same version again when the two don't match.
 
+Two more errors come from the files themselves, and both carry the system's error name, such as `ENOSPC`, as `errno` when there is one:
+
+- `build_file_failed`: `hog-worker` couldn't read, change or write a build file. The message names the file.
+- `temp_folder_failed`: `upload` or `process` couldn't create the temporary folder it prepares uploads in. Free up space, or set `TMPDIR` (`TEMP` on Windows) to another folder.
+
 hog uploads the same bytes and content hashes as posthog-cli, so either CLI can re-upload what the other uploaded. A few things differ on purpose:
 
 - `posthog-cli sourcemap`, `hermes`, `proguard`, `dsym` and `symbol-sets upload` are `hog error-tracking`, with paths as arguments instead of `--directory` and `--path`
