@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import type { Context } from '@/core/context'
 import { HogError } from '@/core/errors'
+import { isKeychainUnavailable } from '@/posthog/credential-store/keychain'
 import type { StoreChoice } from '@/posthog/credential-store/types'
 
 import type { AccessKeyStatus } from './access-key'
@@ -14,6 +15,8 @@ export type AuthStatus = (
           authenticated: false
           next: string
           error?: string
+          // What to do when `next` isn't the only way out.
+          hint?: string
           host?: string
           projectId?: string
           source?: CredentialSource
@@ -55,6 +58,10 @@ export async function checkAuthStatus(ctx: Context): Promise<AuthStatus> {
         }
         if (error instanceof HogError && error.code === 'session_expired') {
             return { authenticated: false, error: error.message, next: 'hog auth login', config, login: null }
+        }
+        if (isKeychainUnavailable(error)) {
+            const { message, hint } = error
+            return { authenticated: false, error: message, hint, next: 'hog auth login', config, login: null }
         }
         if (error instanceof ProjectMismatch) {
             const { host, projectId } = error.target

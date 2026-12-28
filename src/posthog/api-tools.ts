@@ -13,6 +13,7 @@ import { withoutPosthogPrefix } from '@/core/text'
 import { VERSION } from '@/version'
 
 import { ApiError, rejectedKeyHint, stepUpRequired } from './api'
+import { isKeychainUnavailable } from './credential-store/keychain'
 import type { Credentials } from './credentials'
 import type { OrganizationId, ProjectId } from './ids'
 import { addToKeyHint, canStepUp, isScopeName, workloadScopesHint } from './scope-challenge'
@@ -249,7 +250,7 @@ export async function grantedScopes(ctx: Context, library: ApiToolLibrary): Prom
     try {
         connection = await apiConnection(ctx)
     } catch (error) {
-        if (error instanceof HogError && error.code === 'not_authenticated') {
+        if (isKeychainUnavailable(error) || (error instanceof HogError && error.code === 'not_authenticated')) {
             return undefined
         }
         throw error

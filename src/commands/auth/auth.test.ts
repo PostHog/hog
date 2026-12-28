@@ -1072,6 +1072,73 @@ describe('hog auth login', () => {
         expect(result.keychain).toEqual({})
     })
 
+    const LOCKED = "hog couldn't use the keychain: User interaction is not allowed"
+    const lockedKeychain = (): Secrets => {
+        const fail = async (): Promise<never> => {
+            throw Object.assign(new Error('User interaction is not allowed'), { code: 'ERR_SECRETS_PLATFORM_ERROR' })
+        }
+        return { get: fail, set: fail, delete: fail }
+    }
+
+    test('status with a keychain hog cannot use says so and how to go on, instead of failing', async () => {
+        const result = await runHog(['auth', 'status'], {
+            env: { CLAUDECODE: '1' },
+            files: OAUTH_LOGIN.files,
+            secrets: lockedKeychain,
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.json()).toMatchObject({
+            authenticated: false,
+            error: LOCKED,
+            hint: expect.stringContaining('Unlock the keychain'),
+            next: 'hog auth login',
+        })
+    })
+
+    const LOGOUTS = [
+        ['logout', ['auth', 'logout']],
+        ['logout --all', ['auth', 'logout', '--all']],
+    ] as const
+    const KEYS_URL = `${EU}/settings/user-api-keys`
+
+    test.each(
+        LOGOUTS.flatMap(([command, argv]) => [
+            [`${command} of an OAuth login`, argv, OAUTH_LOGIN, { revoked: false, revokeUrl: null }] as const,
+            [`${command} of a personal API key`, argv, KEYCHAIN_LOGIN, { revoked: null, revokeUrl: KEYS_URL }] as const,
+        ])
+    )(
+        '%s works without the keychain, and logout --all removes the item later',
+        async (_name, argv, stored, outcome) => {
+            const env = { CLAUDECODE: '1' }
+            const leftover = { ...outcome, host: EU, projectId: '42', keychainLeftover: LOCKED }
+            const locked = await runHog([...argv], { env, files: stored.files, secrets: lockedKeychain })
+
+            expect(locked.exitCode).toBe(EXIT_SUCCESS)
+            expect(locked.json()).toMatchObject({
+                status: 'logged_out',
+                ...(argv.length > 2 ? { logins: [leftover] } : leftover),
+            })
+            expect(readJson(locked.files[SETTINGS_FILE] ?? '{}')).toMatchObject({ logins: {} })
+
+            const stillLocked = await runHog(['auth', 'logout', '--all'], {
+                env,
+                files: locked.files,
+                secrets: lockedKeychain,
+            })
+            expect(stillLocked.json()).toMatchObject({ logins: [{ keychainLeftover: LOCKED }] })
+
+            const unlocked = await runHog(['auth', 'logout', '--all'], {
+                env,
+                files: stillLocked.files,
+                keychain: stored.keychain,
+            })
+            expect(unlocked.json()).toMatchObject({ logins: [{ keychainLeftover: null }] })
+            expect(unlocked.keychain).toEqual({})
+            expect(readJson(unlocked.files[SETTINGS_FILE] ?? '{}')).toEqual({ logins: {} })
+        }
+    )
+
     // A keychain that refuses every write and removal until `works.now` is true.
     function flakyKeychain(items: Map<string, string>): { secrets: Secrets; works: { now: boolean } } {
         const keychainWorks = { now: false }

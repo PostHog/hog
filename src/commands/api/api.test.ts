@@ -126,6 +126,33 @@ describe('hog api', () => {
         )
     })
 
+    test('tools lists every tool when hog cannot use the keychain that holds the login', async () => {
+        const HOST = 'https://us.posthog.com'
+        const record = { store: 'keychain', type: 'personal_api_key', projectId: '7', host: HOST }
+        const fail = async (): Promise<never> => {
+            throw new Error('User interaction is not allowed')
+        }
+        const result = await runHog(['api', 'tools'], {
+            env: { CLAUDECODE: '1' },
+            files: {
+                '/home/test/.config/hog/settings.json': JSON.stringify({
+                    logins: { [HOST]: { '7': record } },
+                    host: HOST,
+                }),
+            },
+            secrets: () => ({ get: fail, set: fail, delete: fail }),
+            apiTools: fakeLibrary(['query:read']),
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        const rows = result.stdout
+            .trim()
+            .split('\n')
+            .map((line) => readJson(line))
+        expect(rows).toHaveLength(TOOLS.length)
+        expect(rows[0]).toMatchObject({ usable: null, missingScopes: null })
+    })
+
     test('schema asks for the tool and the field by name', async () => {
         const library: ApiToolLibrary = {
             ...fakeLibrary([]),

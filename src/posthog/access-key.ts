@@ -93,6 +93,11 @@ const KeyScopes = z.object({
         .catch([]),
 })
 
+// Where a person deletes a personal API key, which hog can't revoke.
+export function personalApiKeysUrl(host: Host): string {
+    return hostUrl(host, 'settings/user-api-keys').toString()
+}
+
 export class PersonalAPIKey implements AccessKey {
     readonly host: Host
     readonly projectId: ProjectId
@@ -171,7 +176,7 @@ export class PersonalAPIKey implements AccessKey {
     async logout(): Promise<LogoutOutcome> {
         return {
             revoked: null,
-            revokeUrl: hostUrl(this.host, 'settings/user-api-keys').toString(),
+            revokeUrl: personalApiKeysUrl(this.host),
         }
     }
 

@@ -1,10 +1,15 @@
-import { HogError } from '@/core/errors'
 import { withFileLock } from '@/core/file-lock'
 import type { Runtime } from '@/core/runtime'
-import { accessKeyFromStorage, type AccessKey, type AccessKeyStorage, type LogoutOutcome } from '@/posthog/access-key'
+import {
+    accessKeyFromStorage,
+    personalApiKeysUrl,
+    type AccessKey,
+    type AccessKeyStorage,
+    type LogoutOutcome,
+} from '@/posthog/access-key'
 import { FileStore } from '@/posthog/credential-store/file'
 import { itemName, parseItemName, type ItemName, type LoginTarget } from '@/posthog/credential-store/item-name'
-import { KeychainStore } from '@/posthog/credential-store/keychain'
+import { isKeychainUnavailable, KeychainStore } from '@/posthog/credential-store/keychain'
 import { openStore } from '@/posthog/credential-store/open'
 import type { StoreChoice } from '@/posthog/credential-store/types'
 import { sameHost } from '@/posthog/host'
@@ -28,7 +33,7 @@ const LOGINS_LOCK = 'logins.lock'
 const STORES: readonly StoreChoice[] = ['keychain', 'file']
 
 export interface LoggedOut extends LogoutOutcome {
-    // Why hog couldn't remove an older keychain item of the login's host. Null when none is left.
+    // Why hog couldn't remove a keychain item of the login's host. Null when none is left.
     keychainLeftover: string | null
 }
 
@@ -190,11 +195,29 @@ export async function writeLogin(
     })
 }
 
+interface Removal {
+    removed: boolean
+    error: string | null
+}
+
+async function removeUnlessUnavailable(store: KeychainStore | FileStore, name: ItemName): Promise<Removal> {
+    try {
+        return { removed: await store.remove(name), error: null }
+    } catch (error) {
+        if (isKeychainUnavailable(error)) {
+            return { removed: false, error: error.message }
+        }
+        throw error
+    }
+}
+
 interface RemovedLogin {
     record: LoginRecord
     // Undefined when hog couldn't read the secret, so it can't revoke the login.
     key: AccessKey | undefined
     removed: boolean
+    // Why the secret is still in a keychain hog couldn't use. Null when it isn't.
+    leftover: string | null
 }
 
 // Removes a login's secret and its record. Under the renewal lock, so a renewal in another hog process
@@ -202,6 +225,8 @@ interface RemovedLogin {
 // a key an older hog accepted, and it goes too.
 // A removal that fails once the secret is read revokes the login before it throws, because the
 // secret can be gone already and a retry couldn't revoke it.
+// A keychain hog can't use doesn't stop the logout, because it would leave no way to log out. The
+// secret becomes a pending removal instead.
 async function removeLogin(runtime: Runtime, target: LoginTarget): Promise<RemovedLogin | undefined> {
     let loaded: AccessKey | undefined
 
@@ -213,7 +238,12 @@ async function removeLogin(runtime: Runtime, target: LoginTarget): Promise<Remov
                 return undefined
             }
 
-            const login = await readLogin(runtime, settings, target)
+            const login = await readLogin(runtime, settings, target).catch((error: unknown) => {
+                if (isKeychainUnavailable(error)) {
+                    return undefined
+                }
+                throw error
+            })
             loaded = login?.key
 
             // Reading the login can have moved its secret, so the record comes from settings.json again.
@@ -221,7 +251,10 @@ async function removeLogin(runtime: Runtime, target: LoginTarget): Promise<Remov
                 const current = await readSettings(runtime)
                 const stored = loginFor(current, target) ?? record
                 const { host, projectId } = itemOf(stored)
-                const removed = await openStore(runtime, stored.store).remove(itemName(host, projectId))
+                const { removed, error: leftover } = await removeUnlessUnavailable(
+                    openStore(runtime, stored.store),
+                    itemName(host, projectId)
+                )
 
                 // A move that copied the secret to the login's own item but failed to save settings.json
                 // leaves that copy behind, so it becomes a pending removal.
@@ -230,10 +263,10 @@ async function removeLogin(runtime: Runtime, target: LoginTarget): Promise<Remov
                     : []
                 await writeSettings(runtime, {
                     ...withLogin(current, target, undefined),
-                    pendingRemovals: [...current.pendingRemovals, ...copy],
+                    pendingRemovals: [...current.pendingRemovals, ...copy, ...(leftover ? [itemOf(stored)] : [])],
                 })
 
-                return { record: stored, key: login?.key, removed }
+                return { record: stored, key: login?.key, removed, leftover }
             })
         })
     } catch (error) {
@@ -254,9 +287,15 @@ async function afterRevokes<T>(revokes: readonly Promise<unknown>[], work: () =>
 }
 
 // Outside the renewal lock: once the login is gone, no renewal can rotate the refresh token this revokes.
-function revoke(runtime: Runtime, { record, key }: RemovedLogin): Promise<LogoutOutcome> {
+async function revoke(runtime: Runtime, { record, key, leftover }: RemovedLogin): Promise<LogoutOutcome> {
+    if (key) {
+        return key.logout(runtime)
+    }
     // hog can't revoke an OAuth login it can't read, so logout says the session may still work.
-    return key?.logout(runtime) ?? Promise.resolve({ revoked: record.type === 'oauth' ? false : null, revokeUrl: null })
+    if (record.type === 'oauth') {
+        return { revoked: false, revokeUrl: null }
+    }
+    return { revoked: null, revokeUrl: leftover ? personalApiKeysUrl(record.host) : null }
 }
 
 // Logs this machine out of one login: hog removes its stored copy and every pending removal it can,
@@ -285,18 +324,14 @@ export async function logout(runtime: Runtime, target: LoginTarget): Promise<Log
     return { ...outcome, keychainLeftover: leftover?.error ?? null }
 }
 
-interface Sweep {
-    removed: boolean
-    error: string | null
-}
-
-// For an item settings.json doesn't name. A machine without a usable keychain can't hold one, so
-// only a refused or abandoned removal counts as a failure.
-async function sweepKeychain(runtime: Runtime, name: ItemName): Promise<Sweep> {
+// Removes a keychain item that no login in settings.json uses. When settings.json doesn't name the
+// item as a pending removal either, a keychain hog can't use most likely never held it, so only a
+// refused or abandoned removal counts as a failure.
+async function sweepKeychain(runtime: Runtime, name: ItemName, pending: boolean): Promise<Removal> {
     try {
         return { removed: await new KeychainStore(runtime).remove(name), error: null }
     } catch (error) {
-        if (error instanceof HogError && error.code === 'keychain_unavailable') {
+        if (isKeychainUnavailable(error) && !pending) {
             return { removed: false, error: null }
         }
         return { removed: false, error: errorMessage(error) }
@@ -323,11 +358,17 @@ export async function logoutAll(runtime: Runtime): Promise<LoggedOutLogin[]> {
         }
     }
 
+    const pendingInKeychain = new Set(
+        settings.pendingRemovals
+            .filter((item) => item.store === 'keychain')
+            .map((item) => itemName(item.host, item.projectId))
+    )
+
     const steps: {
         name: ItemName
         owner: LoginTarget<ProjectId | null>
         revoked: Promise<LogoutOutcome> | undefined
-        swept: Sweep
+        swept: Removal
     }[] = []
     const revokes: Promise<LogoutOutcome>[] = []
     const fromFile = await afterRevokes(revokes, async () => {
@@ -337,16 +378,17 @@ export async function logoutAll(runtime: Runtime): Promise<LoggedOutLogin[]> {
                 projectId !== null && loginFor(settings, { host, projectId })
                     ? await removeLogin(runtime, { host, projectId })
                     : undefined
-            const revoked = removed?.removed ? revoke(runtime, removed) : undefined
+            const revoked = removed?.removed || removed?.leftover ? revoke(runtime, removed) : undefined
             if (revoked) {
                 revokes.push(revoked)
             }
 
-            // A keychain login filed under its host alone can have a copy under its own name.
+            // A keychain login filed under its host alone can have a copy under its own name. A keychain
+            // that just failed isn't asked again.
             const swept =
-                removed?.record.store === 'keychain' && !removed.record.storedUnderHost
-                    ? { removed: false, error: null }
-                    : await sweepKeychain(runtime, name)
+                removed?.leftover || (removed?.record.store === 'keychain' && !removed.record.storedUnderHost)
+                    ? { removed: false, error: removed.leftover }
+                    : await sweepKeychain(runtime, name, pendingInKeychain.has(name))
             steps.push({ name, owner, revoked, swept })
         }
 

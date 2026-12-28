@@ -16,7 +16,7 @@ interface LogoutResult {
     revoked: boolean | null
     // Where to delete a personal API key, which keeps working after logout.
     revokeUrl: string | null
-    // Why hog couldn't remove the keychain item a file login left behind. Null when there was none.
+    // Why hog couldn't remove a keychain item of the login. Null when none is left.
     keychainLeftover: string | null
     // Every login `--all` removed. Null without `--all`.
     logins: LoggedOutLogin[] | null
@@ -88,12 +88,13 @@ export default defineCommand({
         for (const login of loggedOut) {
             if (login.revoked === false) {
                 warnings.push(
-                    `${about(login)}hog couldn't reach PostHog to revoke the login, so it still works. Revoke it in PostHog under Settings > Connected applications.`
+                    `${about(login)}hog couldn't revoke the login, so it still works. Revoke it in PostHog under Settings > Connected applications.`
                 )
             }
             if (login.keychainLeftover) {
+                const reason = escapeControls(login.keychainLeftover).replace(/\.$/, '')
                 warnings.push(
-                    `${about(login)}hog couldn't remove an older copy of the key from the keychain: ${login.keychainLeftover} Delete the hog item for ${escapeControls(login.host ?? '')} from the keychain.`
+                    `${about(login)}The login is still in the keychain. ${reason}. Delete the hog item for ${escapeControls(login.host ?? '')} from the keychain.`
                 )
             }
             if (login.revokeUrl) {

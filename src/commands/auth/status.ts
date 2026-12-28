@@ -74,8 +74,8 @@ export default defineCommand({
         if (!result.authenticated) {
             out.report({
                 status: 'failed',
-                result: result.error ? `Not logged in: ${result.error}` : 'Not logged in',
-                notes: [`Run ${out.style(result.next, 'bold')} next.`],
+                result: result.error ? `Not logged in: ${escapeControls(result.error)}` : 'Not logged in',
+                notes: [result.hint ?? `Run ${out.style(result.next, 'bold')} next.`],
             })
             return
         }
