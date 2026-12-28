@@ -1,4 +1,20 @@
 version: 2
+
+multi-ecosystem-groups:
+    # One pull request a week for every ecosystem that names this group. Two stay out: bun, so that
+    # @posthog/sdk can update daily, and rust-toolchain, because a new Rust brings new clippy lints
+    # that can fail CI and would hold up the other updates.
+    weekly:
+        schedule:
+            interval: weekly
+            day: monday
+            time: '09:00'
+            timezone: UTC
+        commit-message:
+            prefix: chore(deps)
+        labels:
+            - dependencies
+
 updates:
     - package-ecosystem: bun
       directory: /
@@ -27,20 +43,10 @@ updates:
 
     - package-ecosystem: cargo
       directory: /worker
-      schedule:
-          interval: weekly
-          day: monday
-          time: '09:00'
-          timezone: UTC
+      patterns: ['*']
+      multi-ecosystem-group: weekly
       cooldown:
           default-days: 7
-      commit-message:
-          prefix: chore(deps)
-      labels:
-          - dependencies
-      groups:
-          cargo-non-major:
-              update-types: [minor, patch]
       ignore:
           # These crates are pinned with `=` because they decide the bytes hog uploads, and
           # test/parity/worker-pins.test.ts holds them to posthog-cli's versions. Raising one needs
@@ -75,48 +81,21 @@ updates:
 
     - package-ecosystem: docker
       directory: /release
-      schedule:
-          interval: weekly
-          day: monday
-          time: '09:00'
-          timezone: UTC
+      patterns: ['*']
+      multi-ecosystem-group: weekly
       cooldown:
           default-days: 7
-      commit-message:
-          prefix: chore(deps)
-      labels:
-          - dependencies
 
     - package-ecosystem: pip
       directory: /release
-      schedule:
-          interval: weekly
-          day: monday
-          time: '09:00'
-          timezone: UTC
+      patterns: ['*']
+      multi-ecosystem-group: weekly
       cooldown:
           default-days: 7
-      commit-message:
-          prefix: chore(deps)
-      labels:
-          - dependencies
-      groups:
-          worker-cross-build-tools:
-              patterns: ['*']
 
     - package-ecosystem: github-actions
       directory: /
-      schedule:
-          interval: weekly
-          day: monday
-          time: '09:00'
-          timezone: UTC
+      patterns: ['*']
+      multi-ecosystem-group: weekly
       cooldown:
           default-days: 7
-      commit-message:
-          prefix: chore(deps)
-      labels:
-          - dependencies
-      groups:
-          github-actions:
-              patterns: ['*']
