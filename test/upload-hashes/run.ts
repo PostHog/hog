@@ -12,10 +12,10 @@ import { readJson } from '@/testing'
 import { startFakeServer } from './fake-server'
 import { write } from './fixtures'
 import { normalize } from './normalize'
-import type { ParityScenario } from './scenarios'
+import type { UploadScenario } from './scenarios'
 
 // Strict, so a golden with a field hog doesn't produce fails the comparison instead of losing it.
-const ParityResultSchema = z.strictObject({
+const RunResultSchema = z.strictObject({
     exitCode: z.number(),
     requests: z.array(
         z.strictObject({
@@ -38,22 +38,22 @@ const ParityResultSchema = z.strictObject({
     files: z.record(z.string(), z.string().nullable()).optional(),
 })
 
-export type ParityResult = z.output<typeof ParityResultSchema>
+export type RunResult = z.output<typeof RunResultSchema>
 
-export function readGolden(name: string): ParityResult {
-    return readJson(readFileSync(join(import.meta.dir, 'golden', 'e2e', `${name}.json`), 'utf8'), ParityResultSchema)
+export function readGolden(name: string): RunResult {
+    return readJson(readFileSync(join(import.meta.dir, 'golden', 'e2e', `${name}.json`), 'utf8'), RunResultSchema)
 }
 
-// posthog-cli reads the POSTHOG_CLI_ names and hog the HOG_ ones, so both CLIs get the same credentials.
+// The recording CLI reads the POSTHOG_CLI_ names and hog the HOG_ ones, so both get the same credentials.
 function environment(serverUrl: string, home: string): Record<string, string> {
     return {
         HOME: home,
         POSTHOG_HOME: home,
         HOG_HOME: home,
-        POSTHOG_CLI_API_KEY: 'phx_parity',
+        POSTHOG_CLI_API_KEY: 'phx_upload_hashes',
         POSTHOG_CLI_PROJECT_ID: '1',
         POSTHOG_CLI_HOST: serverUrl,
-        HOG_PERSONAL_API_KEY: 'phx_parity',
+        HOG_PERSONAL_API_KEY: 'phx_upload_hashes',
         HOG_PROJECT_ID: '1',
         HOG_HOST: serverUrl,
         // hog runs on the real process runtime here, so without this every scenario would send usage
@@ -123,7 +123,7 @@ function changedFiles(
 }
 
 // The CLIs write posthog.json in their own format: hog keeps the file's other keys and adds `$schema` and a
-// final newline, and posthog-cli writes keys in HashMap order. Each also stamps its own `updated_at`. So the
+// final newline, and the recording CLI writes keys in HashMap order. Each also stamps its own `updated_at`. So the
 // file is compared by its content, with sorted keys, and only the generated module byte for byte.
 function schemaConfig(text: string): string {
     const sorted = (value: unknown): unknown =>
@@ -188,9 +188,9 @@ async function invoke(
     return child.exited
 }
 
-export async function runScenario(scenario: ParityScenario, cli: { rust: string } | 'hog'): Promise<ParityResult> {
-    const folder = mkdtempSync(join(tmpdir(), 'hog-parity-'))
-    const home = mkdtempSync(join(tmpdir(), 'hog-parity-home-'))
+export async function runScenario(scenario: UploadScenario, cli: { rust: string } | 'hog'): Promise<RunResult> {
+    const folder = mkdtempSync(join(tmpdir(), 'hog-upload-hashes-'))
+    const home = mkdtempSync(join(tmpdir(), 'hog-upload-hashes-home-'))
     const inputs = scenario.files()
     write(folder, inputs)
     scenario.setup?.()
@@ -230,7 +230,7 @@ const UUID_V7 = /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 
 // Symbol-set mode mints random UUIDv7 chunk ids. They become <v7-n>, numbered by first appearance in
 // path order, so two runs compare equal when they put the same kind of id in the same places.
-export function withoutRandomIds(result: ParityResult): ParityResult {
+export function withoutRandomIds(result: RunResult): RunResult {
     const names = new Map<string, string>()
     const rename = (text: string): string =>
         text.replace(UUID_V7, (id) => {

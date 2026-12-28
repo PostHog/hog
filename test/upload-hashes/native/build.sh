@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the native fixtures from src/. Run from this folder on macOS with Xcode's clang and an
-# ld.lld on PATH. The DWARF records /tmp/hog-parity-native as the build folder, so the parity
+# ld.lld on PATH. The DWARF records /tmp/hog-parity-native as the build folder, so the upload
 # tests can put the sources there for --include-source.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -16,7 +16,7 @@ ELF=(clang --target=x86_64-linux-gnu -g -O0 -ffreestanding -nostdlib -fuse-ld=ll
 "${ELF[@]}" -Wl,--build-id=none checkout.c -o checkout-no-build-id
 clang --target=x86_64-linux-gnu -g0 -O0 -ffreestanding -nostdlib -fuse-ld=lld -Wl,--build-id=sha1 checkout.c -o checkout-no-debug
 clang --target=x86_64-linux-gnu -g -O0 -c badge.c -o badge.o
-# Two files with one build ID: hog and posthog-cli keep the larger one.
+# Two files with one build ID: the upload keeps the larger one.
 "${ELF[@]}" -Wl,--build-id=0x00112233445566778899aabbccddeeff00112233 checkout.c -o same-id-small
 "${ELF[@]}" -Wl,--build-id=0x00112233445566778899aabbccddeeff00112233 -Wl,-z,separate-code checkout.c -o same-id-large
 mv checkout libbadge.so checkout-no-build-id checkout-no-debug badge.o same-id-small same-id-large "$OLDPWD/$OUT/linux/"

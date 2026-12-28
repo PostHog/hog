@@ -1,4 +1,4 @@
-// Deterministic inputs for parity goldens. The recorder and the tests generate the same bytes from
+// Deterministic inputs for the container goldens. The recorder and the tests generate the same bytes from
 // (generator, seed, size), so large inputs never need to be checked in.
 export type Generator = 'ascii' | 'lines' | 'bytes'
 

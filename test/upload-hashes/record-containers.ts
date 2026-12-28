@@ -1,6 +1,5 @@
-// Records container goldens from the Rust oracle. Run from hog/ after building the oracle:
-//   (cd ../cli && cargo build --release --example hog_parity_oracle)
-//   bun test/parity/record-containers.ts <path to hog_parity_oracle>
+// Records container goldens from the Rust oracle. README.md says how to build it:
+//   bun test/upload-hashes/record-containers.ts <path to hog_parity_oracle>
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +13,7 @@ const oracle = process.argv[2]
 if (!oracle) {
     throw new Error('Pass the path to the hog_parity_oracle binary.')
 }
-const folder = mkdtempSync(join(tmpdir(), 'hog-parity-'))
+const folder = mkdtempSync(join(tmpdir(), 'hog-upload-hashes-'))
 const golden = CONTAINER_CASES.map((testCase) => {
     const file = join(folder, 'input')
     writeFileSync(file, generateInput(testCase.input))

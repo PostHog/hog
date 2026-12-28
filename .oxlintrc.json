@@ -6,5 +6,5 @@
         "no-control-regex": "off"
     },
     // Recorded bundles, the apps that agents edit in the evals, and the examples the semgrep rules are tested on.
-    "ignorePatterns": ["test/parity/*/**", "evals/fixtures/**", ".semgrep/hog-typed-boundaries.test.ts"]
+    "ignorePatterns": ["test/upload-hashes/*/**", "evals/fixtures/**", ".semgrep/hog-typed-boundaries.test.ts"]
 }

@@ -2,8 +2,8 @@ import { join } from 'node:path'
 
 import { readTree } from './fixtures'
 
-// JavaScript bundles and maps for the parity scenarios. Each case sits in its own folder, because
-// posthog-cli walks folders in file-system order, and only cases with one bundle per folder give
+// JavaScript bundles and maps for the upload scenarios. Each case sits in its own folder, because
+// the recording CLI walks folders in file-system order, and only cases with one bundle per folder give
 // the same result on every machine.
 
 const map = (fields: Record<string, unknown> = {}): string =>
@@ -13,7 +13,7 @@ const ref = (name: string): string => `\n//# sourceMappingURL=${name}`
 
 const DEBUG_ID = '11111111-2222-4333-8444-555555555555'
 
-// Edge cases from the posthog-cli source: line endings, map lookup, map field types and numbers.
+// Edge cases: line endings, map lookup, map field types and numbers.
 export const EDGE_CASES: Record<string, string | Uint8Array> = {
     'nonl/a.js': `a();\nb();${ref('a.js.map')}`,
     'nonl/a.js.map': map({ mappings: 'AAAA,EAAE;AACA;AACA;AACA', sourcesContent: ['x'] }),
@@ -97,7 +97,7 @@ export const EDGE_CASES: Record<string, string | Uint8Array> = {
     'reference-not-last/a.js.map': map({ mappings: 'AAAA;AACA' }),
 }
 
-// A map whose debugId is not a UUID fails the whole posthog-cli run before any file is written.
+// A map whose debugId is not a UUID fails the whole run before any file is written.
 export const MALFORMED_MAP_DEBUG_ID: Record<string, string> = {
     'ok/a.js': `a();${ref('a.js.map')}\n`,
     'ok/a.js.map': map(),

@@ -1,13 +1,13 @@
-// Each golden comes from posthog-cli's own container code (cli/examples/hog_parity_oracle.rs). A
-// mismatch means hog would upload different bytes than posthog-cli, and PostHog would reject a
-// re-upload of the same file with `content_hash_mismatch`.
+// Each golden is the recorded content hash of a container. A mismatch means hog would upload
+// different bytes for the same file, and PostHog would reject the re-upload with
+// `content_hash_mismatch`.
 
 use posthog_symbol_data::{write_symbol_data, AppleDsym, ElfDebugInfo, HermesMap, ProguardMapping};
 use serde::Deserialize;
 
 use crate::upload::content_hash;
 
-const GOLDEN: &str = include_str!("../../test/parity/golden/containers.json");
+const GOLDEN: &str = include_str!("../../test/upload-hashes/golden/containers.json");
 const LINE_WORDS: [&str; 7] = [
     "com.example.app.Model",
     "getValue",
@@ -34,7 +34,7 @@ struct Input {
     size: usize,
 }
 
-// test/parity/inputs.ts, which the recorder used: xorshift32 from the same seed.
+// test/upload-hashes/inputs.ts, which the recorder used: xorshift32 from the same seed.
 fn generate(input: &Input) -> Vec<u8> {
     let mut state = if input.seed == 0 { 1 } else { input.seed };
     let mut next = move || {
@@ -83,7 +83,7 @@ fn container(kind: &str, data: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn containers_match_posthog_cli_byte_for_byte() {
+fn containers_keep_their_recorded_hashes() {
     let cases: Vec<Case> = serde_json::from_str(GOLDEN).expect("the goldens parse");
     assert!(!cases.is_empty());
 

@@ -5,9 +5,9 @@ description: >
     file work of `hog error-tracking`. Use before writing, fixing, or reviewing any code in this
     repository: commands, output, errors, login and credentials, CI tokens, query, endpoints, schema,
     setup, skills, updates, symbol and source map uploads (dSYM, Hermes, ProGuard), hog-worker and its
-    protocol, releases and changesets. Carries the upload parity rules, the test and lint commands, the
+    protocol, releases and changesets. Carries the upload hash rules, the test and lint commands, the
     changeset rules, and what a pull request shows. Trigger terms: hog, hog-worker, bun, cargo,
-    defineCommand, runHog, upload.ts, parity golden, content_hash_mismatch, sampo changeset, release.
+    defineCommand, runHog, upload.ts, upload golden, content_hash_mismatch, sampo changeset, release.
 ---
 
 # Developing hog
@@ -15,16 +15,16 @@ description: >
 Read `AGENTS.md` before the first edit. It holds the layout, the steps to add a command, and the rules for output, errors, typed boundaries, hog-worker and its protocol.
 This skill adds the workflow around them: what to check before you change uploads, how to test, how a change ships, and what the pull request shows.
 
-## Uploads must match posthog-cli
+## Uploads must keep their hashes
 
-posthog-cli, the Rust CLI in the `cli/` folder of [PostHog/posthog](https://github.com/PostHog/posthog), is deprecated and frozen.
-Projects move to hog while their older builds still run posthog-cli, so both upload the same chunks.
-hog must send the same bytes, content hashes and requests as posthog-cli, or the second upload fails with `content_hash_mismatch`.
+PostHog stores a content hash for each chunk ID, and a project uploads the same chunks again from later builds.
+hog must keep sending the same bytes, content hashes and requests for the same files, or the second upload fails with `content_hash_mismatch`.
+`test/upload-hashes/` guarantees that: it compares every upload with a recorded golden.
 
-- Read `test/parity/README.md` before changing anything that reaches an upload. The goldens there came from posthog-cli, so they stay the reference: an upload change that breaks one is a bug in the change, not in the golden.
-- The symbol code in `worker/src/` started as a copy of posthog-cli's, and each copied file names its `cli/` source in its first comment. `worker/src/` is now the only copy that changes. Don't port a change back to posthog-cli.
-- A crate that decides a written byte, such as `sourcemap` or `posthog-symbol-data`, is pinned with `=` in `worker/Cargo.toml` to its version in `test/parity/posthog-cli.Cargo.lock`, and `test/parity/worker-pins.test.ts` fails when they differ. Keep those pins. Raising one changes what hog uploads, so it needs team-error-tracking's and team-growth's agreement first.
-- A new artifact type or flag that posthog-cli also has adds parity scenarios recorded from posthog-cli. posthog-cli never gains a new one.
+- Read `test/upload-hashes/README.md` before changing anything that reaches an upload. The goldens there are the reference: an upload change that breaks one is a bug in the change, not in the golden.
+- Some symbol code in `worker/src/` is a copy, and each copied file names its `cli/` source in its first comment. `worker/src/` is the only copy that changes. Don't port a change back.
+- A crate that decides a written byte, such as `sourcemap` or `posthog-symbol-data`, is pinned with `=` in `worker/Cargo.toml` to its version in `test/upload-hashes/recording-cli.Cargo.lock`, and `test/upload-hashes/worker-pins.test.ts` fails when they differ. Keep those pins. Raising one changes what hog uploads, so it needs team-error-tracking's and team-growth's agreement first.
+- A new artifact type or flag that the recording CLI also has adds scenarios recorded with it. That CLI is frozen, so it never gains a new one.
 
 Stamphog never approves a change to an existing golden or pin: a person reviews it.
 
@@ -44,7 +44,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-`cargo test` checks the container goldens. hog's tests and `test/parity/` run the worker through the real CLI, so a worker change is tested there too.
+`cargo test` checks the container goldens. hog's tests and `test/upload-hashes/` run the worker through the real CLI, so a worker change is tested there too.
 Tests drive the real CLI with `runHog` from `src/testing.ts`. Its `respond` option fakes PostHog and object storage, so a test can cover a failure without a server.
 Use `/writing-tests` before you add or change a test.
 
@@ -78,7 +78,7 @@ When agent output (`-o json`) changed, show that too.
 
 ## Before you report done
 
-- `bun run unit`, `bun run typecheck`, `bun run format:check` and `bun run lint` pass, `test/parity/` is green, and the worker's `cargo fmt`, `cargo clippy` and `cargo test` pass when `worker/` changed.
+- `bun run unit`, `bun run typecheck`, `bun run format:check` and `bun run lint` pass, `test/upload-hashes/` is green, and the worker's `cargo fmt`, `cargo clippy` and `cargo test` pass when `worker/` changed.
 - A user-visible change has a named changeset.
 - The PR description follows `.github/pull_request_template.md` and shows the terminal for each changed case.
 - The PR title is a conventional commit, such as `feat(query): wait for a running query`.

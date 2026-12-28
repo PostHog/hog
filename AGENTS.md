@@ -4,13 +4,13 @@
 
 Load the skill for your task before you start. Each one lives in `.agents/skills/` (`.claude/skills/` links there):
 
-| Skill                       | Use it before                                                                          |
-| --------------------------- | -------------------------------------------------------------------------------------- |
-| `/developing-hog`           | Any change to hog or hog-worker: uploads and parity, tests, changesets, the PR mockups |
-| `/writing-tests`            | Adding or changing what a test asserts or sets up                                      |
-| `/writing-user-facing-copy` | Any string a person reads: help, errors, hints, notes, prompts, changesets, docs       |
-| `/writing-code-comments`    | Writing or editing a code comment                                                      |
-| `/writing-pr-descriptions`  | Writing or editing a PR body                                                           |
+| Skill                       | Use it before                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------- |
+| `/developing-hog`           | Any change to hog or hog-worker: uploads and their hashes, tests, changesets, the PR mockups |
+| `/writing-tests`            | Adding or changing what a test asserts or sets up                                            |
+| `/writing-user-facing-copy` | Any string a person reads: help, errors, hints, notes, prompts, changesets, docs             |
+| `/writing-code-comments`    | Writing or editing a code comment                                                            |
+| `/writing-pr-descriptions`  | Writing or editing a PR body                                                                 |
 
 ## Commands
 
@@ -42,7 +42,7 @@ From `worker/`: `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- 
 | `src/brand/`          | PostHog's colors for people at a terminal: the strip and spinner frames (`draw.ts`), the logomark (`logo.ts`, cells in `logo-art.ts`), and asking the terminal for its background                                                                 |
 | `worker/`             | hog-worker, the Rust program that reads, rewrites and writes build output for `hog error-tracking`. The comment at the top of `src/main.rs` describes every request                                                                               |
 | `release/`            | The release scripts the `Release` workflow runs (compile, build-worker, package), `install.sh`, `install.ps1` and the npm launcher. CONTRIBUTING.md, "Releases", has the flow                                                                     |
-| `test/parity/`        | Goldens recorded from posthog-cli and the tests that hold hog to them. Read its README before changing anything that reaches an upload                                                                                                            |
+| `test/upload-hashes/` | Recorded goldens and the tests that guarantee a change doesn't break the hashes hog uploads. Read its README before changing anything that reaches an upload                                                                                      |
 | `evals/`              | Agent evals that run `hog setup` and `hog skills` in StuntHog against a fake PostHog. Read its README to run them after changing setup output or skills                                                                                           |
 | `src/cli/`            | Runs hog. `index.ts` is one run from start to finish, `program.ts` turns the command tree into a commander program, `execute.ts` runs one command, `errors.ts` maps errors to exit codes, and `usage-events.ts` builds the run's telemetry events |
 | `src/testing.ts`      | `runHog` and a fake runtime, so tests run the real CLI without a process or a network                                                                                                                                                             |
@@ -114,10 +114,10 @@ export default defineCommand({
 - Commands reach the outside world only through `ctx` (`ctx.posthog()`, `ctx.runtime`), so tests can fake it. Do not read `process` or call `fetch` directly.
 - Import heavy dependencies inside `run` with `await import()`. Every command module loads on every call, so a top-level import of a large library slows down all commands.
 - Declare `scopes`. `hog commands` lists them for agents, and a 403 names them in its hint.
-- `hog error-tracking` must upload the same bytes, content hashes and requests as posthog-cli, or re-uploads fail with `content_hash_mismatch`. A change to anything that reaches an upload keeps `test/parity/` green, and a new artifact type or flag that posthog-cli also has adds parity scenarios recorded from posthog-cli. posthog-cli is frozen, so it never gains one.
+- `hog error-tracking` must keep uploading the same bytes, content hashes and requests for the same files, or re-uploads fail with `content_hash_mismatch`. A change to anything that reaches an upload keeps `test/upload-hashes/` green, and a new artifact type or flag that the recording CLI also has adds scenarios recorded with it. That CLI is frozen, so it never gains one.
 - hog-worker does the file work of `inject`, `clone`, `upload` and `process`: it reads and rewrites bundles and maps, parses mappings and binaries, and writes each symbol set. hog keeps flags, ignore globs, releases, HTTP and all output. Put a change to what is read from or written to build output in `worker/`, not in TypeScript.
 - A change to a worker request or answer raises `PROTOCOL` in `worker/src/main.rs` and `WORKER_PROTOCOL` in `src/error-tracking/worker.ts` together, and updates the comment at the top of `main.rs`.
-- The crates in `worker/Cargo.toml` that decide a written byte are pinned with `=` to the versions in `test/parity/posthog-cli.Cargo.lock`, a copy of frozen posthog-cli's `cli/Cargo.lock`, and `test/parity/worker-pins.test.ts` fails when they differ.
+- The crates in `worker/Cargo.toml` that decide a written byte are pinned with `=` to the versions in `test/upload-hashes/recording-cli.Cargo.lock`, the lockfile of the CLI the goldens were recorded with, and `test/upload-hashes/worker-pins.test.ts` fails when they differ.
 - hog starts only the `hog-worker` next to its own binary, and never one from `PATH`. A run from source starts the one `bun run build:worker` builds.
 - Code under `src/error-tracking/` walks real folders with `node:fs` and the worker reads real files, so its tests use temporary folders instead of `ctx.runtime` files.
 - Every string a person reads follows `/writing-user-facing-copy`: sentence case, no em dashes.
@@ -132,9 +132,9 @@ export default defineCommand({
 
 ## Review and ownership
 
-- `owners.yaml` files name the team that owns each path. Ask the resolver rather than reading them: `uvx owners-yaml who <path>`. team-error-tracking owns the upload code with team-growth (`src/error-tracking/`, `src/commands/error-tracking/`, `worker/`, `test/parity/`), and team-growth owns the rest. Give a new directory its own `owners.yaml` when another team owns it.
+- `owners.yaml` files name the team that owns each path. Ask the resolver rather than reading them: `uvx owners-yaml who <path>`. team-error-tracking owns the upload code with team-growth (`src/error-tracking/`, `src/commands/error-tracking/`, `worker/`, `test/upload-hashes/`), and team-growth owns the rest. Give a new directory its own `owners.yaml` when another team owns it.
 - `.github/CODEOWNERS` makes team-growth a required reviewer of `CHANGELOG.md`, `.sampo/config.toml`, `release/` and `.github/`.
-- Comment `@posthog stamp` on a PR to ask Stamphog for a review. `.stamphog/policy.yml` lists what always needs a person (credential storage and token exchange, self-update and the install scripts, changed parity goldens and pins, workflows) and what Stamphog approves only for team-growth's own changes (the login flow, dependency bumps, the semgrep rules, owners files). `.stamphog/steering.md` holds the review norms. Both are read from main, so a PR cannot change the rules that review it.
+- Comment `@posthog stamp` on a PR to ask Stamphog for a review. `.stamphog/policy.yml` lists what always needs a person (credential storage and token exchange, self-update and the install scripts, changed upload goldens and pins, workflows) and what Stamphog approves only for team-growth's own changes (the login flow, dependency bumps, the semgrep rules, owners files). `.stamphog/steering.md` holds the review norms. Both are read from main, so a PR cannot change the rules that review it.
 
 ## Public repository
 
