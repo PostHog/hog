@@ -5,7 +5,7 @@ FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f1456
 
 # This image brings rustup. The Rust that builds hog-worker is the one worker/rust-toolchain.toml
 # names, which rustup installs below when the image holds another.
-FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
