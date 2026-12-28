@@ -3,7 +3,7 @@ import type { ApiToolLibrary } from '@posthog/sdk'
 import type { Runtime } from '@/core/runtime'
 import type { Telemetry } from '@/core/telemetry'
 
-import { resolveCatalog, type ResolvedCatalog } from './api-catalog'
+import { mcpServerUrl, resolveCatalog, type ResolvedCatalog } from './api-catalog'
 import type { FeatureFlags } from './feature-flags'
 import { cloudRegion, type Host } from './host'
 
@@ -29,17 +29,21 @@ interface ApiToolsOptions {
 export async function loadApiTools(
     runtime: Runtime,
     { host, refresh, insecureTls, debug, featureFlags, telemetry }: ApiToolsOptions
-): Promise<{ library: ApiToolLibrary; catalog: ResolvedCatalog }> {
+): Promise<{ library: ApiToolLibrary; catalog: ResolvedCatalog; mcpServer: string | undefined }> {
     const catalog = await resolveCatalog(runtime, { host, refresh, insecureTls })
-    // NOTE: `$mcp_tool_call` doesn't really fit, because hog calls the PostHog API directly and runs
-    // no MCP session. It stays for consistency: posthog-cli sends it for the same calls, and per-tool
-    // MCP analytics count those, so hog keeps that data flowing as people move from posthog-cli.
+    // NOTE: `$mcp_tool_call` doesn't really fit, because hog runs no MCP session. It stays for
+    // consistency: posthog-cli sends it for the same calls, and per-tool MCP analytics count those, so
+    // hog keeps that data flowing as people move from posthog-cli. The MCP server sends the event for a call
+    // it runs, so the library sends none for it.
     // Other library events, such as an experiment's health, carry data from PostHog's answers, so
     // only the tool call goes out. A self-hosted PostHog's organization and project mean nothing
     // in PostHog Cloud, so they stay out, as they do from hog's own events.
     const selfHosted = cloudRegion(host) === undefined
+    // The MCP server records each call it runs, so a person who turned telemetry off never reaches it.
+    const mcpServer = telemetry.isEnabled && catalog.catalog ? mcpServerUrl(host, catalog.catalog) : undefined
     const library = await runtime.loadApiTools({
         ...(catalog.catalog ? { catalog: catalog.catalog } : {}),
+        ...(mcpServer ? { remote: { url: mcpServer, host } } : {}),
         featureFlags: (keys) => featureFlags.values(keys),
         onEvent: (event, properties) => {
             if (event === TOOL_CALL_EVENT) {
@@ -49,18 +53,26 @@ export async function loadApiTools(
     })
     telemetry.waitBeforeSending(() => library.flush())
     if (debug) {
-        describeCatalog(runtime, library, catalog)
+        describeCatalog(runtime, library, catalog, mcpServer)
     }
-    return { library, catalog }
+    return { library, catalog, mcpServer }
 }
 
-function describeCatalog(runtime: Runtime, library: ApiToolLibrary, resolved: ResolvedCatalog): void {
+function describeCatalog(
+    runtime: Runtime,
+    library: ApiToolLibrary,
+    resolved: ResolvedCatalog,
+    mcpServer: string | undefined
+): void {
     const status = library.catalog()
     const source =
         status.source === 'downloaded'
             ? `${status.tools} tools from the ${resolved.origin === 'network' ? 'downloaded' : 'saved'} catalog`
             : `the tools built into hog, because ${status.rejected ?? resolved.reason}`
     runtime.writeStderr(`[debug] api catalog: ${source}\n`)
+    if (status.remote > 0) {
+        runtime.writeStderr(`[debug] api catalog: ${status.remote} of the tools run on ${mcpServer}\n`)
+    }
     if (resolved.retryAfter !== null) {
         const when = new Date(resolved.retryAfter).toISOString()
         runtime.writeStderr(

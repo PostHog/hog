@@ -20,7 +20,7 @@
     },
     "dependencies": {
         "@clack/prompts": "1.9.0",
-        "@posthog/sdk": "^1.1.0",
+        "@posthog/sdk": "^1.2.0",
         "cli-table3": "0.6.5",
         "commander": "15.1.0",
         "diff": "9.0.0",

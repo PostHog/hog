@@ -61,7 +61,14 @@ function fakeLibrary(scopes: string[], options: FakeLibraryOptions = {}): FakeLi
     return {
         calls,
         tools: () => TOOLS,
-        catalog: () => ({ source: 'bundled', build: null, tools: 0, dropped: [], rejected: null }),
+        catalog: () => ({
+            source: 'bundled',
+            build: null,
+            tools: 0,
+            remote: 0,
+            dropped: [],
+            rejected: null,
+        }),
         search: async (query) => ({
             names: TOOLS.filter((t) => t.name.includes(query)).map((t) => t.name),
             truncated: false,
@@ -386,7 +393,14 @@ describe('hog api', () => {
     ])('a call to %s says how to get it', async (_name, dropped, code, hint) => {
         const library = {
             ...fakeLibrary(['*']),
-            catalog: () => ({ source: 'downloaded' as const, build: 'abc', tools: 3, dropped, rejected: null }),
+            catalog: () => ({
+                source: 'downloaded' as const,
+                build: 'abc',
+                tools: 3,
+                remote: 0,
+                dropped,
+                rejected: null,
+            }),
         }
         const result = await runHog(['api', 'call', 'flag-forecast', '{}'], {
             env: TEST_CREDENTIALS,
@@ -533,25 +547,33 @@ function cached(
 function catalogLibrary(dropped: ApiCatalogDroppedTool[] = []): {
     build: (options: ApiToolLibraryOptions) => ApiToolLibrary
     received: () => unknown
+    remote: () => string | undefined
 } {
-    let received: unknown
+    let received: ApiToolLibraryOptions = {}
     return {
-        received: () => received,
+        received: () => received.catalog,
+        remote: () => received.remote?.url,
         build: (options) => {
-            received = options.catalog
-            const tools = (options.catalog as { tools?: unknown[]; build?: string } | undefined)?.tools
+            received = options
+            const bundled = fakeLibrary([])
+            const { tools, remoteTools, build } = (options.catalog ?? {}) as {
+                tools?: unknown[]
+                remoteTools?: unknown[]
+                build?: string
+            }
             return {
-                ...fakeLibrary([]),
+                ...bundled,
                 catalog: () =>
                     tools
                         ? {
                               source: 'downloaded',
-                              build: (options.catalog as { build: string }).build,
+                              build: build ?? null,
                               tools: tools.length - dropped.length,
+                              remote: options.remote ? (remoteTools?.length ?? 0) : 0,
                               dropped,
                               rejected: null,
                           }
-                        : { source: 'bundled', build: null, tools: 0, dropped: [], rejected: null },
+                        : bundled.catalog(),
             }
         },
     }
@@ -848,6 +870,59 @@ describe('hog api tool catalog', () => {
         expect(result.stderr).toContain(`[debug] api catalog: the tools built into hog, because ${reason}`)
     })
 
+    test.each([
+        ['US Cloud', US, undefined, 'https://mcp.us.posthog.com/mcp'],
+        ['EU Cloud', 'https://eu.posthog.com', undefined, 'https://mcp.eu.posthog.com/mcp'],
+        ['Cloud, whatever the catalog says', US, 'https://elsewhere.example.com/mcp', 'https://mcp.us.posthog.com/mcp'],
+        ['a self-hosted PostHog', SELF_HOSTED, 'https://mcp.example.com/mcp', 'https://mcp.example.com/mcp'],
+        ['a self-hosted PostHog without one', SELF_HOSTED, undefined, undefined],
+        ['a self-hosted PostHog that names plain http', SELF_HOSTED, 'http://mcp.example.com/mcp', undefined],
+        ['a self-hosted PostHog that names this computer', SELF_HOSTED, 'http://localhost:8787/mcp', undefined],
+        ['a local PostHog', 'http://localhost:8010', 'http://localhost:8787/mcp', 'http://localhost:8787/mcp'],
+    ])('picks the MCP server that gets the credential for %s', async (_name, host, remoteUrl, expected) => {
+        const library = catalogLibrary()
+        await runHog(['api', 'groups'], {
+            env: { CLAUDECODE: '1', HOG_HOST: host },
+            apiTools: library.build,
+            telemetryToken: 'phc_test',
+            respond: () => ({
+                status: 200,
+                body: catalog(['flag-list'], remoteUrl ? { remoteUrl } : {}),
+            }),
+        })
+
+        expect(library.received()).toBeDefined()
+        expect(library.remote()).toBe(expected)
+    })
+
+    test.each([
+        ['--no-telemetry', ['--no-telemetry'], {}, {}],
+        ['HOG_NO_TELEMETRY', [], { HOG_NO_TELEMETRY: '1' }, {}],
+        ['DO_NOT_TRACK', [], { DO_NOT_TRACK: '1' }, {}],
+        ['posthog.json', [], {}, { '/work/posthog.json': '{"cli":{"telemetry":false}}' }],
+        [
+            'posthog.json, with HOG_NO_TELEMETRY=0',
+            [],
+            { HOG_NO_TELEMETRY: '0' },
+            { '/work/posthog.json': '{"cli":{"telemetry":false}}' },
+        ],
+    ])(
+        'never uses the MCP server, which records its calls, with telemetry off by %s',
+        async (_name, flags, env, files) => {
+            const library = catalogLibrary()
+            await runHog(['api', 'groups', ...flags], {
+                env: { CLAUDECODE: '1', ...env },
+                apiTools: library.build,
+                telemetryToken: 'phc_test',
+                files,
+                respond: () => ({ status: 200, body: catalog(['flag-list']) }),
+            })
+
+            expect(library.received()).toBeDefined()
+            expect(library.remote()).toBeUndefined()
+        }
+    )
+
     test('--debug names the source and each tool hog kept built in', async () => {
         const library = catalogLibrary([{ name: 'flag-new', reason: 'unknown field response.redact', builtIn: true }])
         const result = await runHog(['api', 'groups', '--debug'], {
@@ -898,6 +973,7 @@ describe('hog api tool catalog', () => {
             expect(result.json()).toEqual({
                 status: 'updated',
                 tools: 2,
+                remote: 0,
                 build: 'def456',
                 fetchedAt: '2026-01-01T00:00:00.000Z',
                 added: ['flag-new'],
@@ -910,6 +986,55 @@ describe('hog api tool catalog', () => {
                     },
                 ],
             })
+        })
+
+        test.each([
+            ['not when the saved catalog is from before remote tools', {}, []],
+            ['when the saved catalog lists other ones', { remoteTools: [{ name: 'sql-run' }] }, ['sql-new']],
+        ])('reports a remote tool as new %s', async (_name, saved, added) => {
+            const remoteTools = [{ name: 'sql-run' }, { name: 'sql-new' }]
+            const result = await runHog(['api', 'refresh'], {
+                env: { CLAUDECODE: '1' },
+                apiTools: catalogLibrary().build,
+                telemetryToken: 'phc_test',
+                files: cached(['flag-list'], HOUR, saved),
+                respond: () => ({
+                    status: 200,
+                    body: catalog(['flag-list'], { build: 'def456', remoteTools }),
+                }),
+            })
+
+            expect(result.json()).toMatchObject({ remote: 2, added, removed: [] })
+        })
+
+        test('reports the last remote tool as removed', async () => {
+            const result = await runHog(['api', 'refresh'], {
+                env: { CLAUDECODE: '1' },
+                apiTools: catalogLibrary().build,
+                telemetryToken: 'phc_test',
+                files: cached(['flag-list'], HOUR, { remoteTools: [{ name: 'sql-run' }] }),
+                respond: () => ({
+                    status: 200,
+                    body: catalog(['flag-list'], { build: 'def456', remoteTools: [] }),
+                }),
+            })
+
+            expect(result.json()).toMatchObject({ remote: 0, added: [], removed: ['sql-run'] })
+        })
+
+        test('leaves out remote tools with telemetry off, because this hog never runs them', async () => {
+            const result = await runHog(['api', 'refresh', '--no-telemetry'], {
+                env: { CLAUDECODE: '1' },
+                apiTools: catalogLibrary().build,
+                telemetryToken: 'phc_test',
+                files: cached(['flag-list'], HOUR, { remoteTools: [] }),
+                respond: () => ({
+                    status: 200,
+                    body: catalog(['flag-list'], { build: 'def456', remoteTools: [{ name: 'sql-new' }] }),
+                }),
+            })
+
+            expect(result.json()).toMatchObject({ remote: 0, added: [] })
         })
 
         test('says the catalog is up to date when nothing changed', async () => {

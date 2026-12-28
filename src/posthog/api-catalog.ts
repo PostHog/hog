@@ -6,7 +6,7 @@ import { hogFile } from '@/core/paths'
 import type { Runtime } from '@/core/runtime'
 import { VERSION } from '@/version'
 
-import { type Host, hostUrl, INGESTION_HOSTS, REGION_IDS, REGIONS, sameHost } from './host'
+import { type Host, hostUrl, INGESTION_HOSTS, MCP_SERVERS, REGION_IDS, regionOf, REGIONS, sameHost } from './host'
 
 const CATALOG_PATH = 'api/cli/catalog.json'
 const CACHE_FILE = 'api-catalog.json'
@@ -19,6 +19,9 @@ const CatalogEnvelopeSchema = z.object({
     minHogVersion: z.string(),
     build: z.string().nullable(),
     tools: z.array(z.unknown()),
+    // The tools that need the server's code, and where a self-hosted PostHog runs its MCP server.
+    remoteTools: z.array(z.unknown()).optional(),
+    remoteUrl: z.string().nullish(),
 })
 
 type CatalogEnvelope = z.output<typeof CatalogEnvelopeSchema>
@@ -48,12 +51,34 @@ export function catalogUrl(host: Host): string {
     return hostUrl(catalogHost(host), CATALOG_PATH).toString()
 }
 
+function isLoopback({ hostname }: URL): boolean {
+    return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname)
+}
+
+function isSafeTransport(url: URL): boolean {
+    return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopback(url))
+}
+
 // Anyone on the network can change a catalog sent over plain http, so only a local PostHog may use it.
 function plainHttpReason(host: Host): string | undefined {
     const url = new URL(host)
-    const loopback =
-        url.hostname === 'localhost' || url.hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(url.hostname)
-    return url.protocol === 'https:' || loopback ? undefined : `${url.origin} doesn't use https`
+    return isSafeTransport(url) ? undefined : `${url.origin} doesn't use https`
+}
+
+// The MCP server that runs the tools hog can't run from the catalog. It gets the person's credential, so
+// PostHog Cloud's addresses are fixed in hog, and a self-hosted PostHog's must be as safe as the PostHog itself.
+export function mcpServerUrl(host: Host, catalog: Pick<CatalogEnvelope, 'remoteUrl'>): string | undefined {
+    const app = catalogHost(host)
+    const region = regionOf(app)
+    if (region) {
+        return MCP_SERVERS[region]
+    }
+    const url = URL.parse(catalog.remoteUrl ?? '')
+    if (!url || !isSafeTransport(url)) {
+        return undefined
+    }
+    // A server on this computer is only for a PostHog on this computer.
+    return isLoopback(url) && !isLoopback(new URL(app)) ? undefined : url.toString()
 }
 
 export type CatalogOrigin = 'network' | 'cache' | 'bundled'
