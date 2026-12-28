@@ -27,8 +27,7 @@ export function writeSymbolData(type: SymbolDataType, payload: Uint8Array): Buff
     header.writeUInt32LE(type, MAGIC.length + 4)
     header.writeUInt8(COMPRESSION_ZSTD, MAGIC.length + 8)
 
-    // The pledged size puts the content size in the frame header, as posthog-symbol-data does, so a
-    // small container hashes like the one hog-worker writes.
+    // The pledged size puts the content size in the frame header, as posthog-symbol-data does.
     const compressed = zstdCompressSync(payload, {
         pledgedSrcSize: payload.length,
         params: { [constants.ZSTD_c_compressionLevel]: ZSTD_LEVEL },

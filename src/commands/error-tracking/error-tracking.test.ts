@@ -17,7 +17,7 @@ import { z } from 'zod'
 
 import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
-import { contentHash, SymbolDataType } from '@/error-tracking/container'
+import { SymbolDataType } from '@/error-tracking/container'
 import { MAX_INFO_PLIST_BYTES, MAX_PLIST_DEPTH } from '@/error-tracking/plist'
 import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING } from '@/error-tracking/run'
 import { MISSING_RELEASE_WARNING } from '@/error-tracking/session'
@@ -25,7 +25,7 @@ import { deriveBaseName } from '@/error-tracking/symbols'
 import { Worker } from '@/error-tracking/worker'
 import { FAKE_WORKLOAD_PROVIDER, type HogRun, runHog, TelemetryRequest, TEST_CREDENTIALS } from '@/testing'
 
-import { GIT_REPO, SMALL_MAPPING } from '../../../test/parity/fixtures'
+import { GIT_REPO, SMALL_MAPPING, SMALL_MAPPING_HASH } from '../../../test/parity/fixtures'
 import { HERMES_BUILD } from '../../../test/parity/hermes-fixtures'
 import { writeSymbolData, writeZip } from '../../../test/parity/symbol-set-writer'
 
@@ -196,9 +196,7 @@ describe('hog error-tracking upload', () => {
                     path: normalize('build/mapping.txt'),
                     kind: 'proguard',
                     chunkId,
-                    contentHash: contentHash(
-                        writeSymbolData(SymbolDataType.ProguardMapping, Buffer.from(SMALL_MAPPING))
-                    ),
+                    contentHash: SMALL_MAPPING_HASH,
                     size: expect.any(Number),
                     status: 'planned',
                 },
