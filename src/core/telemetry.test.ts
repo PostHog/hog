@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { EXIT_FAILURE, EXIT_SUCCESS } from '@/core/errors'
+import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS } from '@/core/errors'
 import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing'
 import { VERSION } from '@/version'
 
@@ -329,6 +329,22 @@ describe('telemetry', () => {
         expect(events(result).map((event) => [event.event, event.properties.error_code])).toEqual([
             ['$exception', 'invalid_config'],
             ['posthog cli command run', 'invalid_config'],
+        ])
+    })
+
+    test.each([
+        ['a missing login', ['et', 'release', '--release-name', 'app', '--release-version', '1'], 'not_authenticated'],
+        ['a region only a person can pick', ['auth', 'login'], 'region_required'],
+    ])('%s sends its code with the usage event, and no exception', async (_name, argv, code) => {
+        const result = await runHog(argv, {
+            ...ON,
+            env: { CLAUDECODE: '1' },
+            respond: () => ({ status: 200, body: {} }),
+        })
+
+        expect(result.exitCode).toBe(EXIT_NEEDS_PERSON)
+        expect(events(result).map((event) => [event.event, event.properties.error_code])).toEqual([
+            ['posthog cli command run', code],
         ])
     })
 

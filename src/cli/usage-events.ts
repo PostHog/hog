@@ -1,4 +1,4 @@
-import { EXIT_FAILURE, errnoCode, HogError } from '@/core/errors'
+import { EXIT_FAILURE, EXIT_NEEDS_PERSON, errnoCode, HogError } from '@/core/errors'
 import type { Telemetry } from '@/core/telemetry'
 import { ApiError } from '@/posthog/api'
 
@@ -40,6 +40,12 @@ function errnoOf(error: HogError, cause: unknown): string | null {
     return typeof errno === 'string' ? errno : null
 }
 
+// hog itself stopped for a person, such as to log in, so nothing is broken. A request PostHog refused also
+// exits with EXIT_NEEDS_PERSON, but it still counts as a failure, because the fault can be PostHog's.
+function waitsForPerson(error: HogError): boolean {
+    return error.exitCode === EXIT_NEEDS_PERSON && httpStatus(error) === undefined
+}
+
 // Messages and hints can hold paths, setting values and API response text, so like posthog-cli the
 // event carries only the error code, its HTTP details, PostHog's error code, a system error's code
 // and, for a bug, the stack.
@@ -49,6 +55,10 @@ export function captureFailure(
     error: HogError,
     cause: unknown
 ): void {
+    // The usage event of the run still carries the error code.
+    if (waitsForPerson(error)) {
+        return
+    }
     const status = httpStatus(error)
     const bug = !(cause instanceof HogError)
     telemetry.capture('$exception', {
