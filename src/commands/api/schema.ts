@@ -1,5 +1,5 @@
 import { defineCommand } from '@/core/command'
-import { findTool } from '@/posthog/api-tools'
+import { findTool, withInputErrors } from '@/posthog/api-tools'
 
 export default defineCommand({
     description: "Print an API tool's input schema, or one field of it",
@@ -11,6 +11,9 @@ export default defineCommand({
 
     async run({ args, ctx }) {
         const library = await ctx.apiTools()
-        return library.schema(findTool(library, args.tool).name, args.field)
+        const { name } = findTool(library, args.tool)
+        return withInputErrors(`Run \`hog api schema ${name}\` to see its fields.`, () =>
+            library.schema(name, args.field)
+        )
     },
 })
