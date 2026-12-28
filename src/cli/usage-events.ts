@@ -46,6 +46,9 @@ function waitsForPerson(error: HogError): boolean {
     return error.exitCode === EXIT_NEEDS_PERSON && httpStatus(error) === undefined
 }
 
+// The codes hog throws when it refuses to change something until the caller passes --confirm or --yes.
+const CONFIRMATION_CODES: readonly string[] = ['needs_confirmation', 'confirmation_required']
+
 // Messages and hints can hold paths, setting values and API response text, so like posthog-cli the
 // event carries only the error code, its HTTP details, PostHog's error code, a system error's code
 // and, for a bug, the stack.
@@ -56,7 +59,7 @@ export function captureFailure(
     cause: unknown
 ): void {
     // The usage event of the run still carries the error code.
-    if (waitsForPerson(error)) {
+    if (waitsForPerson(error) || CONFIRMATION_CODES.includes(error.code)) {
         return
     }
     const status = httpStatus(error)
