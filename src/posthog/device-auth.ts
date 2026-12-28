@@ -347,6 +347,16 @@ async function refuseWithoutRequiredScopes(
     )
 }
 
+// Telemetry sends these details, and a proxy can answer in PostHog's place, so only an `error` shaped like an
+// OAuth code goes in, and never the description.
+function refusalDetails(status: number, body: OAuthError | undefined): Record<string, unknown> {
+    const code = body?.error
+    return {
+        http_status: status,
+        ...(code !== undefined && /^[a-z_]{1,64}$/.test(code) ? { api_error_code: code } : {}),
+    }
+}
+
 // One poll of the token endpoint, read the way RFC 8628 section 3.5 describes.
 export async function pollDeviceLogin(
     runtime: Runtime,
@@ -397,6 +407,8 @@ export async function pollDeviceLogin(
     throw new HogError(
         'login_failed',
         `PostHog rejected the login with HTTP ${response.status}.`,
-        `Run \`${command}\` to start again.`
+        `Run \`${command}\` to start again.`,
+        undefined,
+        refusalDetails(response.status, body)
     )
 }

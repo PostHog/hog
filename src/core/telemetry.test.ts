@@ -341,6 +341,48 @@ describe('telemetry', () => {
         expect(run!.properties).toMatchObject({ success: false, error_code: code, exit_code: EXIT_FAILURE })
     })
 
+    test.each([
+        [
+            'an OAuth refusal',
+            { error: 'invalid_grant', error_description: 'Private detail' },
+            { api_error_code: 'invalid_grant' },
+        ],
+        ['an answer whose error is no OAuth code', { error: 'Private detail /Users/me/app' }, {}],
+    ])('a login that ends with %s sends the status and only a code', async (_name, body, details) => {
+        const pending = {
+            host: 'https://eu.posthog.com',
+            deviceCode: 'device-code',
+            userCode: 'BCDF-GHJK',
+            url: 'https://eu.posthog.com/device?code=BCDF-GHJK',
+            expiresAt: Date.UTC(2026, 0, 1) + 1_800_000,
+            intervalSeconds: 5,
+            scopes: ['openid'],
+        }
+        const result = await runHog(['auth', 'login', '--wait'], {
+            ...ON,
+            env: { CLAUDECODE: '1' },
+            files: { '/home/test/.config/hog/pending-auth-login.json': JSON.stringify(pending) },
+            respond: (url) => (url.endsWith('/oauth/token/') ? { status: 400, body } : { status: 200, body: {} }),
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error()).toEqual({
+            code: 'login_failed',
+            message: 'PostHog rejected the login with HTTP 400.',
+            hint: 'Run `hog auth login` to start again.',
+            feedback: expect.any(String),
+            http_status: 400,
+            ...details,
+        })
+        expect(events(result)[0]!.properties).toMatchObject({
+            $exception_fingerprint: 'hog:auth login:login_failed:400',
+            http_status: 400,
+            api_error_code: null,
+            ...details,
+        })
+        expect(JSON.stringify(events(result))).not.toContain('Private detail')
+    })
+
     test('a crash sends its stack with file names only, and never the message', async () => {
         const result = await runHog(['skills', 'list'], {
             ...ON,
