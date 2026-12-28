@@ -3,6 +3,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createApiToolLibrary } from '@posthog/sdk'
+
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS } from '@/core/errors'
 import { runHog, telemetryReply, TEST_CREDENTIALS, type HogRun } from '@/testing'
 import { VERSION } from '@/version'
@@ -377,16 +379,38 @@ describe('telemetry', () => {
     })
 
     test.each([
-        ['a missing login', ['et', 'release', '--release-name', 'app', '--release-version', '1'], 'not_authenticated'],
-        ['a region only a person can pick', ['auth', 'login'], 'region_required'],
-    ])('%s sends its code with the usage event, and no exception', async (_name, argv, code) => {
+        [
+            'a missing login',
+            ['et', 'release', '--release-name', 'app', '--release-version', '1'],
+            {},
+            'not_authenticated',
+            EXIT_NEEDS_PERSON,
+        ],
+        ['a region only a person can pick', ['auth', 'login'], {}, 'region_required', EXIT_NEEDS_PERSON],
+        [
+            'a destructive tool without --confirm',
+            ['api', 'call', 'delete-feature-flag', '{"id":1}'],
+            TEST_CREDENTIALS,
+            'needs_confirmation',
+            EXIT_FAILURE,
+        ],
+        [
+            'a push without --yes',
+            ['endpoints', 'push', 'new.yaml'],
+            TEST_CREDENTIALS,
+            'confirmation_required',
+            EXIT_FAILURE,
+        ],
+    ])('%s sends its code with the usage event, and no exception', async (_name, argv, credentials, code, exitCode) => {
         const result = await runHog(argv, {
             ...ON,
-            env: { CLAUDECODE: '1' },
-            respond: () => ({ status: 200, body: {} }),
+            env: { ...credentials, CLAUDECODE: '1' },
+            files: { '/work/new.yaml': 'name: new\nquery: SELECT 1\n' },
+            apiTools: createApiToolLibrary,
+            respond: () => ({ status: 200, body: { results: [], next: null } }),
         })
 
-        expect(result.exitCode).toBe(EXIT_NEEDS_PERSON)
+        expect(result.exitCode).toBe(exitCode)
         expect(events(result).map((event) => [event.event, event.properties.error_code])).toEqual([
             ['posthog cli command run', code],
         ])
