@@ -570,7 +570,7 @@ jobs:
                   fi
 
             - name: Configure AWS credentials for the release bucket
-              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+              uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
               with:
                   role-to-assume: ${{ vars.AWS_HOG_RELEASES_ROLE_ARN }}
                   # The bucket and its distribution live in the prod-us account, us-east-1.
@@ -820,7 +820,7 @@ jobs:
             # Credentials as step outputs rather than job env, so setup-node and npm never see them.
             - name: Configure AWS credentials for the release bucket
               id: aws
-              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+              uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
               with:
                   role-to-assume: ${{ vars.AWS_HOG_RELEASES_ROLE_ARN }}
                   aws-region: us-east-1
@@ -1027,7 +1027,7 @@ jobs:
             # workflows permission, and main can change workflows while a release signs and publishes.
             - name: Get the hog releaser token for the release tag
               id: release-token
-              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
               with:
                   client-id: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_APP_ID }}
                   private-key: ${{ secrets.GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY }}
@@ -1105,7 +1105,7 @@ jobs:
             - name: Get the hog releaser token for the Homebrew tap
               id: tap-token
               if: steps.latest.outputs.latest == 'true'
-              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
               with:
                   client-id: ${{ vars.GH_APP_POSTHOG_HOG_RELEASER_APP_ID }}
                   private-key: ${{ secrets.GH_APP_POSTHOG_HOG_RELEASER_PRIVATE_KEY }}
