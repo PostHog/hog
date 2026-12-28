@@ -998,7 +998,7 @@ describe('hog auth login', () => {
             {
                 authenticated: false,
                 error: `A policy request for this job is waiting for approval. Ask an organization admin to approve the request: ${US}/approve/1`,
-                next: 'hog ci setup --wait',
+                next: 'hog auth status',
             },
         ],
     ])('status in a CI job reports it as logged out when %s', async (_name, body, expected) => {
