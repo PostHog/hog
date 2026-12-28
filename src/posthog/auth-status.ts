@@ -56,6 +56,14 @@ export async function checkAuthStatus(ctx: Context): Promise<AuthStatus> {
         if (error instanceof HogError && error.code === 'session_expired') {
             return { authenticated: false, error: error.message, next: 'hog auth login', config, login: null }
         }
+        if (error instanceof HogError && error.code === 'workload_no_matching_policy') {
+            return { authenticated: false, error: error.message, next: 'hog ci setup', config, login: null }
+        }
+        if (error instanceof HogError && error.code === 'workload_policy_request_pending') {
+            // The hint holds the approval link, which `next` can't carry.
+            const text = [error.message, error.hint].filter(Boolean).join(' ')
+            return { authenticated: false, error: text, next: 'hog ci setup --wait', config, login: null }
+        }
         if (error instanceof ProjectMismatch) {
             const { host, projectId } = error.target
             const next = error.command
