@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
+import { readRepository, remoteName } from '@/ci/repository'
 import type { AccessKey } from '@/posthog/access-key'
 import {
     deliveries,
@@ -16,7 +17,7 @@ import { detectInstallMethod, type InstallKind } from '@/updates/install-method'
 import { VERSION } from '@/version'
 
 import type { Mode } from './agent'
-import { detectCi, isRunningInCI } from './ci'
+import { ciProject, detectCi, isRunningInCI } from './ci'
 import type { Runtime } from './runtime'
 import { workerInput } from './telemetry-worker'
 
@@ -34,9 +35,15 @@ interface QueuedEvent {
 interface Sender {
     distinctId: string
     installId: string
+    // Every CI job of a project has the same install ID.
+    sharedInstall: boolean
     identified: boolean
     properties: Record<string, unknown>
     options: Record<string, unknown>
+}
+
+function hashedId(prefix: string, parts: readonly string[]): string {
+    return `${prefix}_${createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 32)}`
 }
 
 function batchEvent(sender: Sender, { event, properties, timestamp }: QueuedEvent): BatchEvent {
@@ -126,7 +133,8 @@ export class Telemetry {
         }
 
         const sender = await this.sender()
-        if (this.loggedIn && sender.identified) {
+        // Linking a shared ID would give every CI job of the project to whoever logged in.
+        if (this.loggedIn && sender.identified && !sender.sharedInstall) {
             this.queue.unshift(this.queued('$identify', { $anon_distinct_id: sender.installId }))
         }
 
@@ -164,6 +172,7 @@ export class Telemetry {
             : {
                   distinctId: randomUUID(),
                   installId: '',
+                  sharedInstall: false,
                   identified: false,
                   properties: {
                       ...this.commonProperties(),
@@ -189,12 +198,11 @@ export class Telemetry {
     private async sender(): Promise<Sender> {
         const key = this.loggedIn ?? (await this.credentials?.().catch(() => undefined))?.key
         const identity = key ? await cloudIdentity(this.runtime, key) : undefined
-        const installId = await this.installId()
+        const projectId = await this.ciProjectId()
+        const installId = projectId ?? (await this.installId())
         const workload = key?.workload && isCloudHost(key.host) ? key.workload : undefined
         // Each CI run is a new machine, and the hash keeps the repository ID out of the event.
-        const workloadId =
-            workload &&
-            `workload_${createHash('sha256').update(`${key?.host}\n${workload.provider}\n${workload.subject}`).digest('hex').slice(0, 32)}`
+        const workloadId = key && workload && hashedId('workload', [key.host, workload.provider, workload.subject])
         const groups = Object.fromEntries(
             Object.entries({
                 organization: identity?.organization ?? workload?.organization,
@@ -205,6 +213,7 @@ export class Telemetry {
         return {
             distinctId: identity?.distinctId ?? workloadId ?? installId,
             installId,
+            sharedInstall: projectId !== undefined,
             identified: identity?.distinctId !== undefined,
             properties: {
                 ...this.commonProperties(),
@@ -274,6 +283,21 @@ export class Telemetry {
             () => null
         )
         return this.installKind
+    }
+
+    // Each CI job can be a new machine, so there the install ID is a hash of the project the job builds.
+    private async ciProjectId(): Promise<string | undefined> {
+        const { env } = this.runtime
+        if (!isRunningInCI(env)) {
+            return undefined
+        }
+        const project = ciProject(env)
+        if (project) {
+            return hashedId('ci', project)
+        }
+        const repository = await readRepository(this.runtime).catch(() => undefined)
+        const name = repository?.remote && remoteName(repository.remote)
+        return name ? hashedId('ci', [detectCi(env).provider ?? 'unknown', name]) : undefined
     }
 
     // A random ID kept next to the credentials, so usage counts machines instead of runs. It says
