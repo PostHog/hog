@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
+import { errnoDetails, wrapFailure } from '@/core/errors'
 import { parseJsonOrUndefined } from '@/core/json'
-import { hogFile } from '@/core/paths'
+import { hogDirHint, hogFile } from '@/core/paths'
 import type { Runtime } from '@/core/runtime'
 import { itemName, type LoginTarget } from '@/posthog/credential-store/item-name'
 import { StoreChoiceSchema } from '@/posthog/credential-store/types'
@@ -131,14 +132,21 @@ function parseOrigin(origin: string, value: unknown): Pick<HogSettings, 'logins'
 // A missing or broken file means hog has no settings yet. Any other read failure stops the command,
 // because a later write would replace every login with an empty file.
 export async function readSettings(runtime: Runtime): Promise<HogSettings> {
+    const path = settingsPath(runtime)
     let text: string
     try {
-        text = await runtime.readFile(settingsPath(runtime))
+        text = await runtime.readFile(path)
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             return { logins: [], pendingRemovals: [] }
         }
-        throw error
+        throw wrapFailure(
+            'login_unreadable',
+            "hog couldn't read your login",
+            error,
+            hogDirHint(runtime),
+            errnoDetails(error)
+        )
     }
 
     const raw = parseJsonOrUndefined(text, SettingsFileSchema) ?? {}
