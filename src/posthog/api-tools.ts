@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 import type {
     ApiConnection,
     ApiKeyAccess,
@@ -8,7 +10,7 @@ import type {
 } from '@posthog/sdk'
 
 import type { Context } from '@/core/context'
-import { EXIT_FAILURE, EXIT_NEEDS_PERSON, HogError } from '@/core/errors'
+import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_USAGE, HogError } from '@/core/errors'
 import { withoutPosthogPrefix } from '@/core/text'
 import { VERSION } from '@/version'
 
@@ -219,6 +221,24 @@ export function toHogError(error: ApiToolError, tool?: string, credentials?: Cre
         }
         case 'tool_error':
             return new HogError(error.code, error.message)
+    }
+}
+
+// The SDK doesn't export the error its `search` and `schema` throw, so it is known by its name and reason.
+const RejectedInput = z.object({
+    name: z.literal('ExecCommandError'),
+    reason: z.enum(['usage', 'invalid_regex']),
+    message: z.string(),
+})
+
+// The library's `search` and `schema` throw when they reject their input, where `call` returns the error.
+// Any other error is a bug, so it passes through and keeps its stack.
+export async function withInputErrors<T>(hint: string, work: () => Promise<T>): Promise<T> {
+    try {
+        return await work()
+    } catch (error) {
+        const rejected = RejectedInput.safeParse(error)
+        throw rejected.success ? new HogError('invalid_input', rejected.data.message, hint, EXIT_USAGE) : error
     }
 }
 

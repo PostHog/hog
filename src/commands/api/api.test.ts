@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test'
 import { z } from 'zod'
 
+import { createApiToolLibrary } from '@posthog/sdk'
 import type {
     ApiCatalogDroppedTool,
     ApiConnection,
@@ -135,6 +136,44 @@ describe('hog api', () => {
         const result = await runHog(['api', 'schema', 'flag-list', 'filters.groups'], { apiTools: library })
 
         expect(result.json()).toEqual({ title: 'flag-list filters.groups' })
+    })
+
+    // The real library, because the error it throws is not exported and only its shape tells it from a bug.
+    test.each([
+        ['search with a broken regular expression', ['search', '('], 'Invalid regex pattern: "("'],
+        ['search with only quotes', ['search', '""'], 'The search pattern is empty.'],
+        ['search with a pattern that is too long', ['search', 'flag '.repeat(1000)], 'Search pattern too long'],
+        [
+            'schema with an unknown field',
+            ['schema', 'feature-flag-get-all', 'nope'],
+            'Unknown path "nope". Available: active,',
+        ],
+    ])('%s is a usage error, not a crash', async (_name, argv, message) => {
+        const result = await runHog(['api', ...argv], { ...TELEMETRY_ON, apiTools: () => createApiToolLibrary() })
+
+        expect(result.exitCode).toBe(EXIT_USAGE)
+        expect(result.error()).toMatchObject({
+            code: 'invalid_input',
+            message: expect.stringContaining(message),
+            hint: expect.stringContaining(`hog api ${argv[0]}`),
+        })
+        expect(telemetryEvents(result).map(({ event, properties }) => [event, properties.error_code])).toEqual([
+            ['posthog cli command run', 'invalid_input'],
+        ])
+    })
+
+    test('any other error from the library is still reported as a crash', async () => {
+        const library: ApiToolLibrary = {
+            ...fakeLibrary([]),
+            search: async () => {
+                throw new TypeError('Broken library')
+            },
+        }
+
+        const result = await runHog(['api', 'search', 'flag'], { apiTools: library })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error().code).toBe('internal_error')
     })
 
     test.each([
