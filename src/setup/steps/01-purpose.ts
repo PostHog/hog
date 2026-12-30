@@ -45,10 +45,12 @@ export const purpose: Step = {
         if (reason === undefined || products === undefined) {
             if ([reason, products, region].some((answer) => answer !== undefined)) {
                 const missing = reason === undefined ? '--reason' : '--products'
+                // Without the region, an agent that runs the suggested command logs in to the wrong cloud.
+                const command = region === undefined ? COMMAND : `${COMMAND} --region ${region}`
                 throw new HogError(
                     'setup_needs_answers',
                     `Pass ${missing} too.`,
-                    `Run \`${COMMAND}\` with both. Product IDs: ${PRODUCT_IDS.join(', ')}.`,
+                    `Run \`${command}\` with both. Product IDs: ${PRODUCT_IDS.join(', ')}.`,
                     EXIT_USAGE
                 )
             }
