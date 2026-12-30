@@ -11,6 +11,7 @@ const KIND_LABELS: Record<ExtractReport['kind'], string> = {
     hermes: 'Hermes',
     proguard: 'ProGuard',
     elf: 'ELF',
+    pdb: 'PDB',
     dsym: 'dSYM',
 }
 

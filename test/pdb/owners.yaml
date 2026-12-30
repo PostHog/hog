@@ -1,0 +1,3 @@
+# The PDB fixtures of the symbol upload tests. team-growth keeps hog itself and its releases.
+version: 1
+owners: [team-error-tracking, team-growth]

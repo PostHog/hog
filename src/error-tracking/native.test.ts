@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 
@@ -84,6 +84,55 @@ describe('source bundles', () => {
         const { files } = extractSymbolSet(container, 'Checkout', 'out', folder, true)
         expect(files).toContain(join('out', SOURCE_PREFIX, 'secret'))
         expect(files).not.toContain(join('out', SOURCE_PREFIX, 'legit.go'))
+    })
+})
+
+describe('PDB files', () => {
+    const worker = new Worker()
+
+    afterAll(() => worker.close())
+
+    test('a PDB packs its own bytes and only the sources of the project', async () => {
+        const PDB = join(import.meta.dir, '../../test/pdb/bin/app.pdb')
+        // As many bytes as the folder in the fixture, so swapping it in keeps every offset valid.
+        const [builtIn, sources] = ['C:\\src\\app\\', '/tmp/hogap/']
+        const pdb = Buffer.from(readFileSync(PDB).toString('latin1').replaceAll(builtIn, sources), 'latin1')
+        const folder = mkdtempSync(join(tmpdir(), 'hog-pdb-'))
+        writeFileSync(join(folder, 'app.pdb'), pdb)
+        mkdirSync(sources, { recursive: true })
+        writeFileSync(`${sources}cart.c`, 'cart')
+        writeFileSync(`${sources}main.cpp`, 'main')
+
+        try {
+            const [file] = await worker.nativeCandidates([join(folder, 'app.pdb')])
+            if (!file || !('candidates' in file) || !file.candidates[0] || !('id' in file.candidates[0])) {
+                throw new Error('The fixture PDB gave no candidate.')
+            }
+            const { id, debugId } = file.candidates[0]
+            const [found] = await worker.sourcePaths([id])
+            // The fixture also names files of Rust's standard library, the Windows SDK and MSVC.
+            expect(found).toEqual({ paths: [`${sources}cart.c`, `${sources}main.cpp`] })
+
+            const packed = await worker.packNative(
+                [[`${sources}cart.c`, `${sources}main.cpp`]],
+                [{ id, sources: 0, chunkId: debugId, bundle: null }],
+                folder,
+                MAX_FILE_SIZE
+            )
+
+            expect(packed.unreadable).toEqual([[]])
+            const extracted = extractSymbolSet(readFileSync(containerPath(packed)), 'app', 'out', folder)
+            expect(extracted.kind).toBe('pdb')
+            expect(extracted.files.map((path) => path.replaceAll(sep, '/'))).toEqual([
+                'out/app/dwarf',
+                'out/app/__source/manifest.json',
+                'out/app/__source/cart.c',
+                'out/app/__source/main.cpp',
+            ])
+            expect(readFileSync(join(folder, 'out/app/dwarf')).equals(pdb)).toBe(true)
+        } finally {
+            rmSync(sources, { recursive: true, force: true })
+        }
     })
 })
 

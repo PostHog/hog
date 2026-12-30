@@ -56,6 +56,8 @@ export interface Selection {
     artifacts: Artifact[]
     // Paths given on their own that hold nothing to upload, such as a bundle without a sourcemap.
     skipped: Skip[]
+    // Each .exe and .dll in the paths. hog uploads none of them, because their symbols are in a PDB.
+    windowsPrograms: string[]
     roots: Root[]
     cwd: string
 }

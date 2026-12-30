@@ -19,7 +19,7 @@ import type { ReleaseMode } from './session'
 
 // Must equal PROTOCOL in worker/src/main.rs. hog and the worker are two files, so an upgrade
 // that replaced only one of them is caught here instead of in a request the other can't read.
-export const WORKER_PROTOCOL = 5
+export const WORKER_PROTOCOL = 6
 
 // A first run of a signed binary can wait on the system's notarization check.
 const WORKER_CHECK_TIMEOUT_MS = 30_000
@@ -74,6 +74,8 @@ const Detected = z.object({
     mapping: z.array(z.number()),
     elf: z.array(z.number()),
     macho: z.array(z.number()),
+    pdb: z.array(z.number()),
+    windowsPrograms: z.array(z.number()),
 })
 const Pairs = z.object({
     pairs: z.array(
@@ -111,13 +113,15 @@ const NativeProblem = z.enum([
     'missing_uuid',
     'compressed_dwarf',
     'unparseable_slice',
+    'no_pdb_functions',
+    'no_pdb_guid',
 ])
 export type NativeProblem = z.output<typeof NativeProblem>
 
 const NativeBinary = z.object({
     id: z.number(),
     debugId: z.string(),
-    format: z.enum(['elf', 'macho']),
+    format: z.enum(['elf', 'macho', 'pdb']),
     size: z.number(),
 })
 export type NativeBinary = z.output<typeof NativeBinary>
@@ -194,13 +198,19 @@ interface DetectCandidate {
 
 export interface Detected {
     sourcemap: Set<string>
-    missingSourcemap: Set<string>
     composed: Set<string>
     // Each map that uploads alone, with the file name of the compiled Bun program beside it.
     mapOnly: Map<string, string>
     mapping: Set<string>
     elf: Set<string>
     macho: Set<string>
+    pdb: Set<string>
+    // Files hog recognizes but uploads nothing from, so that it can say why.
+    notUploaded: {
+        missingSourcemap: Set<string>
+        // Each .exe and .dll that `bun build --compile` did not write. Their symbols are in a PDB.
+        windowsPrograms: Set<string>
+    }
 }
 
 // The worker sends a system error's name inside its message, sometimes after the path of the build
@@ -351,17 +361,31 @@ export class Worker {
         const found = await this.call(
             { op: 'detect', files: asked, publicPathPrefix: publicPathPrefix ?? null },
             Detected,
-            { sourcemap: [], missingSourcemap: [], composed: [], mapOnly: [], mapping: [], elf: [], macho: [] }
+            {
+                sourcemap: [],
+                missingSourcemap: [],
+                composed: [],
+                mapOnly: [],
+                mapping: [],
+                elf: [],
+                macho: [],
+                pdb: [],
+                windowsPrograms: [],
+            }
         )
         const paths = (indices: number[]): Set<string> => new Set(indices.map((index) => asked[index]!.path))
         return {
             sourcemap: paths(found.sourcemap),
-            missingSourcemap: paths(found.missingSourcemap),
             composed: paths(found.composed),
             mapOnly: new Map(found.mapOnly.map(({ index, executable }) => [asked[index]!.path, executable])),
             mapping: paths(found.mapping),
             elf: paths(found.elf),
             macho: paths(found.macho),
+            pdb: paths(found.pdb),
+            notUploaded: {
+                missingSourcemap: paths(found.missingSourcemap),
+                windowsPrograms: paths(found.windowsPrograms),
+            },
         }
     }
 

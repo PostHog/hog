@@ -65,7 +65,7 @@
                             "kind": {
                                 "description": "The artifact type. hog detects it from the files when this is not set. Set `jvm` on a folder of Java or Kotlin source files, which hog never detects, so it uploads source code only when asked to.",
                                 "type": "string",
-                                "enum": ["js", "hermes", "proguard", "dsym", "elf", "jvm"]
+                                "enum": ["js", "hermes", "proguard", "dsym", "elf", "pdb", "jvm"]
                             },
                             "ignore": {
                                 "description": "Glob patterns of files to skip, relative to `path`.",

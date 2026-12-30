@@ -1,5 +1,4 @@
 import { defineCommand } from '@/core/command'
-import { HogError } from '@/core/errors'
 import { plural } from '@/core/text'
 import { removeMeta } from '@/error-tracking/jvm'
 import { jvmSourceRoots, processArtifacts, select } from '@/error-tracking/run'
@@ -7,6 +6,7 @@ import { jvmSourceRoots, processArtifacts, select } from '@/error-tracking/run'
 import {
     DRY_RUN_OPTION,
     MAPPING_OPTION,
+    nothingFound,
     PATHS_OR_STDIN,
     readOptions,
     RELEASE_OPTIONS,
@@ -37,11 +37,7 @@ export default defineCommand({
         removeMeta(settings)
         const selection = await select(ctx, args.paths ?? [], settings)
         if (selection.artifacts.length === 0 && jvmSourceRoots(selection).length === 0) {
-            throw new HogError(
-                'nothing_to_upload',
-                'hog found no artifacts to process in those paths.',
-                'Check the paths, or pass --kind.'
-            )
+            throw nothingFound('process', selection)
         }
         if (!settings.dryRun) {
             await ctx.ensureScopes(UPLOAD_SCOPES)
