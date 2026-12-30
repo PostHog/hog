@@ -681,6 +681,58 @@ describe('hog error-tracking upload', () => {
         return Buffer.concat([dosHeader, Buffer.from('PE\0\0'), coffHeader, section, bun])
     }
 
+    const PDB_FIXTURES = join(import.meta.dir, '../../../test/pdb/bin')
+    const PORTABLE_PDB = 'BSJB and the rest of a PDB that .NET wrote'
+
+    // A PE file whose only section is not Bun's.
+    function windowsProgram(): Buffer {
+        const program = compiledBunWindowsProgram()
+        program.write('.text\0\0\0', program.indexOf('.bun'))
+        return program
+    }
+
+    test('upload finds the native PDBs in a folder, and leaves out programs and portable PDBs', async () => {
+        const folder = project({ 'build/dotnet.pdb': PORTABLE_PDB })
+        cpSync(PDB_FIXTURES, join(folder, 'build'), { recursive: true })
+        writeFileSync(join(folder, 'build/app.exe'), windowsProgram())
+
+        const result = await runHog(['et', 'upload', 'build', '--dry-run'], {
+            env: { CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+        })
+
+        expect(result.exitCode).toBe(EXIT_SUCCESS)
+        expect(result.json(UploadOutput)).toMatchObject({
+            symbolSets: [
+                { path: normalize('build/app.pdb'), kind: 'pdb', chunkId: '0f70451f-4758-ef89-4c4c-44205044422e-1' },
+            ],
+            skipped: [
+                { path: normalize('build/resources.pdb'), reason: expect.stringContaining('it names no functions') },
+            ],
+        })
+    })
+
+    test.each([
+        ['a folder with a program and no PDB', ['build'], 'nothing_to_upload', 'app.exe from the .pdb file'],
+        ['a program on its own', ['build/app.exe'], 'nothing_to_upload', 'app.exe from the .pdb file'],
+        ['a program with --kind pdb', ['build/app.exe', '--kind', 'pdb'], 'nothing_to_upload', '.pdb file'],
+        ['a compiled Bun program on its own', ['build/bun.exe'], 'unknown_artifact', '--kind'],
+    ])('upload names the PDB to pass for %s, unless Bun wrote it', async (_name, args, code, hint) => {
+        const folder = project({ 'build/dotnet.pdb': PORTABLE_PDB })
+        writeFileSync(join(folder, 'build/app.exe'), windowsProgram())
+        writeFileSync(join(folder, 'build/bun.exe'), compiledBunWindowsProgram())
+
+        const result = await runHog(['et', 'upload', '--dry-run', ...args], {
+            env: { CLAUDECODE: '1' },
+            cwd: folder,
+            useDisk: true,
+        })
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error()).toMatchObject({ code, hint: expect.stringContaining(hint) })
+    })
+
     // The plain Bun runtime has the section too, but empty.
     function ordinaryElfBinary(): Buffer {
         return elfWithBunSection(Buffer.alloc(64))

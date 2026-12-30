@@ -69,6 +69,17 @@ const NATIVE_EXCLUDED: &[&str] = &[
     "/.rustup/toolchains/",
     "/vendor/",
 ];
+// Windows compares paths without case, and a PDB can spell them in lowercase, so these are matched
+// against a lowercase copy with `/` separators, as are the ones in NATIVE_EXCLUDED. The last three are
+// where Microsoft built the C runtime, whose sources every statically linked program names.
+const PDB_EXCLUDED: &[&str] = &[
+    "/windows kits/",
+    "/microsoft visual studio/",
+    "/vc/tools/msvc/",
+    "/vctools/crt/",
+    "/minkernel/crts/",
+    "/externalapis/windows/",
+];
 // Every Go binary compiles in the runtime package, so a folder whose `src/runtime/` holds all of
 // these is a GOROOT, wherever the toolchain was installed.
 const GOROOT_WITNESSES: &[&str] = &[
@@ -85,6 +96,15 @@ const GO_MODULE_CACHE: &str = "/pkg/mod/";
 pub enum Filter {
     Dsym,
     Native,
+    Pdb,
+}
+
+// Which characters separate the folders in a source path, for the zip names made from it. An ELF or
+// Mach-O file keeps `Slash` on every platform, because the names decide its content hash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Separators {
+    Slash,
+    SlashAndBackslash,
 }
 
 #[derive(Serialize)]
@@ -115,8 +135,23 @@ pub fn extract(data: &[u8], filter: Filter) -> Result<Vec<String>> {
         .filter(|path| match filter {
             Filter::Dsym => true,
             Filter::Native => !NATIVE_EXCLUDED.iter().any(|sub| path.contains(sub)),
+            Filter::Pdb => is_pdb_user_source(path),
         })
         .collect())
+}
+
+// A PDB has no compilation folder to complete a relative path with, and it also names things that are
+// not files, such as `predefined C++ types (compiler internal)`, so only absolute paths count.
+fn is_pdb_user_source(path: &str) -> bool {
+    let on_share = path.starts_with(r"\\");
+    let normalized = path.replace('\\', "/").to_lowercase();
+
+    (is_absolute(path) || on_share)
+        && !has_dot_components(path)
+        && !NATIVE_EXCLUDED
+            .iter()
+            .chain(PDB_EXCLUDED)
+            .any(|sub| normalized.contains(sub))
 }
 
 // A walk over compile units alone misses files that Swift whole-module optimization inlines into
@@ -170,17 +205,21 @@ fn extract_source_paths(data: &[u8]) -> Result<Vec<String>> {
 // absolute path with a Go source extension and no dot components keeps the files read to sources,
 // and keeps `..` out of the zip names derived from it.
 fn is_bundleable_go_source(path: &str) -> bool {
+    is_absolute(path) && !has_dot_components(path) && is_go_source(path)
+}
+
+fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
-    let absolute = path.starts_with('/')
+    path.starts_with('/')
         || (bytes.len() > 2
             && bytes[0].is_ascii_alphabetic()
             && bytes[1] == b':'
-            && matches!(bytes[2], b'/' | b'\\'));
-    let normalized = !path
-        .split(['/', '\\'])
-        .any(|component| component == "." || component == "..");
+            && matches!(bytes[2], b'/' | b'\\'))
+}
 
-    absolute && normalized && is_go_source(path)
+fn has_dot_components(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|component| component == "." || component == "..")
 }
 
 fn is_go_source(path: &str) -> bool {
@@ -472,7 +511,21 @@ fn read_regular_file(path: &Path, follow_symlinks: bool, limit: u64) -> Result<V
 
 // Dot components never tell two files apart, and a `..` would land in a zip entry name, where a
 // crafted DWARF path could leave `__source/` when the zip is extracted.
-fn zip_relative_paths(paths: &[String]) -> Vec<String> {
+fn zip_relative_paths(paths: &[String], separators: Separators) -> Vec<String> {
+    let windows_paths: Vec<String>;
+    let paths = match separators {
+        Separators::Slash => paths,
+        // Without the colon, a drive stays a folder that tells two files apart, and no part of the
+        // name can select a drive when the zip is extracted on Windows.
+        Separators::SlashAndBackslash => {
+            windows_paths = paths
+                .iter()
+                .map(|path| path.replace('\\', "/").replace(':', ""))
+                .collect();
+            &windows_paths
+        }
+    };
+
     let mut names: Vec<String> = paths
         .iter()
         .map(|path| {
@@ -510,12 +563,12 @@ fn zip_relative_paths(paths: &[String]) -> Vec<String> {
 }
 
 // The manifest is written even when every read failed.
-pub fn collect(paths: &[String]) -> (SourceFiles, Vec<Unreadable>) {
+pub fn collect(paths: &[String], separators: Separators) -> (SourceFiles, Vec<Unreadable>) {
     let mut files = BTreeMap::new();
     let mut contents = BTreeMap::new();
     let mut unreadable = Vec::new();
 
-    for (path, relative) in paths.iter().zip(zip_relative_paths(paths)) {
+    for (path, relative) in paths.iter().zip(zip_relative_paths(paths, separators)) {
         match read_source_file(Path::new(path), MAX_SOURCE_FILE_BYTES) {
             Ok(data) => {
                 let zip_path = format!("{SOURCE_FOLDER}/{relative}");
@@ -552,4 +605,68 @@ pub fn add_to_zip<W: Write + Seek>(
         zip.write_all(data)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_pdb_user_source, zip_relative_paths, Separators};
+
+    #[test]
+    fn a_pdb_keeps_the_project_sources_and_drops_the_toolchain_and_system_ones() {
+        for (path, kept) in [
+            (r"C:\src\app\cart.c", true),
+            (r"\\build\share\app\cart.c", true),
+            ("/home/dev/app/cart.c", true),
+            (r"\rustc\0123456789abcdef\library\core\src\option.rs", false),
+            ("/rustc/0123456789abcdef/library/core/src/option.rs", false),
+            (
+                r"C:\Users\dev\.cargo\registry\src\index\serde-1.0.0\src\lib.rs",
+                false,
+            ),
+            (
+                r"c:\users\dev\.rustup\toolchains\stable\lib\rustlib\src\lib.rs",
+                false,
+            ),
+            (
+                r"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\um\winbase.h",
+                false,
+            ),
+            (
+                r"c:\program files\microsoft visual studio\2022\vc\tools\msvc\14.40\include\vector",
+                false,
+            ),
+            (r"C:\BuildTools\VC\Tools\MSVC\14.40\include\vector", false),
+            (
+                r"D:\a\_work\1\s\src\vctools\crt\vcstartup\src\main.cpp",
+                false,
+            ),
+            (r"minkernel\crts\ucrt\src\appcrt\startup\argv.cpp", false),
+            ("predefined C++ types (compiler internal)", false),
+            (r"C:\src\..\..\secret.c", false),
+        ] {
+            assert_eq!(is_pdb_user_source(path), kept, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_windows_path_never_leaves_the_source_folder_of_the_zip() {
+        let names = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|path| path.to_string()).collect();
+            zip_relative_paths(&paths, Separators::SlashAndBackslash)
+        };
+
+        assert_eq!(names(&[r"C:\src\app\cart.c"]), ["cart.c"]);
+        assert_eq!(
+            names(&[r"C:\src\a\cart.c", r"C:\src\b\cart.c"]),
+            ["a/cart.c", "b/cart.c"]
+        );
+        assert_eq!(
+            names(&[r"C:\cart.c", r"D:\cart.c"]),
+            ["C/cart.c", "D/cart.c"]
+        );
+        assert_eq!(
+            names(&[r"C:\..\..\cart.c", r"C:\D:\..\cart.c"]),
+            ["C/cart.c", "D/cart.c"]
+        );
+    }
 }

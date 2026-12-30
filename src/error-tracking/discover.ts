@@ -90,7 +90,7 @@ const DETECTORS: readonly Detector[] = [
         matches: (path, answers) => answers.composed.has(path),
     },
     {
-        // Native binaries have any name, so their first 4 bytes decide. Upload reports the ones it
+        // Native binaries have any name, so their first bytes decide. Upload reports the ones it
         // can't send, such as files without debug info, as posthog-cli does.
         kind: 'elf',
         extensions: null,
@@ -100,6 +100,11 @@ const DETECTORS: readonly Detector[] = [
         kind: 'dsym',
         extensions: null,
         matches: (path, answers) => answers.macho.has(path),
+    },
+    {
+        kind: 'pdb',
+        extensions: null,
+        matches: (path, answers) => answers.pdb.has(path),
     },
     {
         // Only `hog error-tracking bundle` writes this extension, so the name is enough here. The
@@ -118,6 +123,12 @@ export const isMapOnly = (artifact: Artifact): boolean =>
 export const compiledBunSkip = (executable: string, map: string): Skip => ({
     path: executable,
     reason: `it is a compiled Bun executable, so hog uploads its sourcemap ${map} instead.`,
+    intended: true,
+})
+
+const windowsProgramSkip = (path: string): Skip => ({
+    path,
+    reason: 'hog uploads the symbols of a Windows program from the .pdb file its build wrote, not from the program.',
     intended: true,
 })
 
@@ -246,7 +257,7 @@ export async function discover(
     roots: readonly Root[],
     cwd: string,
     options: DiscoverOptions = {}
-): Promise<{ artifacts: Artifact[]; skipped: Skip[] }> {
+): Promise<{ artifacts: Artifact[]; skipped: Skip[]; windowsPrograms: string[] }> {
     const worker = commandWorker(ctx)
     const listed = roots.map((root) => rootFiles(root, cwd))
     const wantsOf =
@@ -270,7 +281,7 @@ export async function discover(
                     composed: wants('hermes') && (isFile || path.endsWith(MAP_EXTENSION)),
                     mapOnly: wants('js') && path.endsWith(MAP_EXTENSION),
                     mapping: wants('proguard') && (isFile || path.endsWith(MAPPING_EXTENSION)),
-                    native: wants('elf') || wants('dsym'),
+                    native: wants('elf') || wants('dsym') || wants('pdb'),
                 })),
                 ...besides[index]!.map((path) => ({
                     path,
@@ -287,6 +298,7 @@ export async function discover(
 
     const artifacts: Artifact[] = []
     const skipped: Skip[] = []
+    const windowsPrograms: string[] = []
     // Overlapping paths, like `build build/hbc`, reach the same file twice.
     const seen = new Set<string>()
     const add = (artifact: Artifact): void => {
@@ -316,6 +328,12 @@ export async function discover(
             const kind = detect(path, false, root.kind, answers)
             if (!kind && map !== undefined) {
                 skipped.push(compiledBunSkip(relative(cwd, path) || path, relative(cwd, map)))
+                continue
+            }
+            if (!kind && wantsOf(root)('pdb') && answers.windowsPrograms.has(path)) {
+                const display = relative(cwd, path) || path
+                windowsPrograms.push(display)
+                skipped.push(windowsProgramSkip(display))
                 continue
             }
             if (!kind) {
@@ -351,6 +369,8 @@ export async function discover(
                 add(artifactOf(kind, file, root))
             } else if (file.endsWith(MAP_EXTENSION)) {
                 unclaimedMaps.push(file)
+            } else if (wantsOf(root)('pdb') && answers.windowsPrograms.has(file)) {
+                windowsPrograms.push(relative(cwd, file))
             }
             if (kind === 'js' && answers.mapOnly.has(file)) {
                 bunMaps.set(dirname(file), file)
@@ -365,5 +385,5 @@ export async function discover(
             }
         }
     }
-    return { artifacts, skipped }
+    return { artifacts, skipped, windowsPrograms }
 }

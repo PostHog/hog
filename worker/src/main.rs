@@ -1,11 +1,13 @@
 // hog-worker does the file work of `hog error-tracking`. The same file must always give the same
 // bytes, which upload_hashes.rs checks. hog starts one worker per command and talks to it in JSON
-// lines over stdin and stdout. The worker sends {"type":"hello","protocol":5,"version":"1.0.0"}, then answers
+// lines over stdin and stdout. The worker sends {"type":"hello","protocol":6,"version":"1.0.0"}, then answers
 // each request in order with {"ok":true,"result":R} or {"ok":false,"error":{"code","message"}},
 // and keeps running after a failure. R for each `op`:
 //   detect             {"sourcemap":[index],"missingSourcemap":[],"composed":[],
-//                      "mapOnly":[{"index","executable"}],"mapping":[],"elf":[],"macho":[]},
-//                      mapOnly for a map beside the compiled Bun program `executable` names
+//                      "mapOnly":[{"index","executable"}],"mapping":[],"elf":[],"macho":[],
+//                      "pdb":[],"windowsPrograms":[]}, mapOnly for a map beside the compiled Bun
+//                      program `executable` names, windowsPrograms for an .exe or a .dll that
+//                      `bun build --compile` did not write
 //   read_pairs         {"pairs":[{"id":0,"sourcePath":"...","bunPragma":false,"bunKept":false,...}
 //                      | {"skipped":"reason"} | {"outside":"map path"} | null]}, bunPragma for a
 //                      bundle whose first line is Bun's `// @bun`, bunKept for a Bun bundle that
@@ -81,11 +83,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use native::{FileKind, Format};
 use pair::{Action, SourcePair, SourcemapStatus, Unreadable};
+use sources::Separators;
 use store::Store;
 use trace::Trace;
 
-const PROTOCOL: u32 = 5;
+const PROTOCOL: u32 = 6;
 
 // A release build carries hog's version, which release/build-worker.ts passes in this variable,
 // so the two binaries of a release name the same version. Any other build is a dev build.
@@ -236,7 +240,7 @@ struct Detected {
     sourcemap: SourcemapStatus,
     map: pair::MapKind,
     mapping: bool,
-    native: Option<native::Format>,
+    native: Option<native::FileKind>,
 }
 
 #[derive(Serialize)]
@@ -265,6 +269,8 @@ enum Answer {
         mapping: Vec<usize>,
         elf: Vec<usize>,
         macho: Vec<usize>,
+        pdb: Vec<usize>,
+        windows_programs: Vec<usize>,
     },
     Pairs {
         pairs: Vec<PairAnswer>,
@@ -585,7 +591,7 @@ impl Worker {
                         pair::MapKind::default()
                     },
                     mapping: file.mapping && proguard::is_valid_mapping(&node::read(path)?),
-                    native: file.native.then(|| native::magic_format(path)).flatten(),
+                    native: file.native.then(|| native::file_kind(path)).flatten(),
                 })
             })
             .collect();
@@ -616,8 +622,10 @@ impl Worker {
                 })
                 .collect(),
             mapping: indices(|file| file.mapping),
-            elf: indices(|file| file.native == Some(native::Format::Elf)),
-            macho: indices(|file| file.native == Some(native::Format::Macho)),
+            elf: indices(|file| file.native == Some(FileKind::Native(Format::Elf))),
+            macho: indices(|file| file.native == Some(FileKind::Native(Format::Macho))),
+            pdb: indices(|file| file.native == Some(FileKind::Native(Format::Pdb))),
+            windows_programs: indices(|file| file.native == Some(FileKind::WindowsProgram)),
         })
     }
 
@@ -1103,7 +1111,16 @@ impl Worker {
         let pack_group = |place: Option<usize>, indexes: &[usize]| {
             let (files, unreadable) = match place {
                 Some(place) => {
-                    let (files, unreadable) = sources::collect(&sources[place]);
+                    // A list belongs to one file, or to the slices of one dSYM member.
+                    let separators = if indexes
+                        .iter()
+                        .any(|&index| binaries[index].format() == Format::Pdb)
+                    {
+                        Separators::SlashAndBackslash
+                    } else {
+                        Separators::Slash
+                    };
+                    let (files, unreadable) = sources::collect(&sources[place], separators);
                     (Some(files), Some(unreadable))
                 }
                 None => (None, None),

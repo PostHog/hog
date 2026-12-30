@@ -21,7 +21,11 @@ const NATIVE_PROBLEMS: Record<NativeProblem, string> = {
     compressed_dwarf:
         "its DWARF is compressed (`__zdebug` sections), which PostHog can't read yet. Go needs `-ldflags=-compressdwarf=false` on macOS.",
     unparseable_slice: "one of its architectures can't be parsed, so hog skips that architecture.",
+    no_pdb_functions:
+        "it names no functions. The compiler's own PDB, such as `vc143.pdb`, and the PDB of a DLL that holds only resources have none. Upload the PDB the linker writes with `/DEBUG`.",
+    no_pdb_guid: "it has no GUID, so crashes can't be matched to it. Link with `/DEBUG` to write a new one.",
 }
+const PDB_PROBLEMS: ReadonlySet<string> = new Set([NATIVE_PROBLEMS.no_pdb_functions, NATIVE_PROBLEMS.no_pdb_guid])
 
 // `--kind elf` or `--kind dsym` keeps discovery from listing the map beside a compiled Bun program,
 // so the program reaches the native upload although its map is there.
@@ -31,6 +35,9 @@ const bunMapLeftOut = (map: string): string => `${BUN_MAP_LEFT_OUT}${map}, which
 export function noDebugSymbolsHint(skipped: Skip[]): string {
     if (skipped.length > 0 && skipped.every(({ reason }) => reason.startsWith(BUN_MAP_LEFT_OUT))) {
         return 'Run the upload without `--kind`, or with `--kind js`.'
+    }
+    if (skipped.length > 0 && skipped.every(({ reason }) => PDB_PROBLEMS.has(reason))) {
+        return 'Pass the .pdb file the linker wrote for your .exe or .dll. MSVC writes it with `/DEBUG`.'
     }
     return skipped.length > 0 && skipped.every(({ reason }) => reason === NATIVE_PROBLEMS.bun_executable)
         ? 'Build with `bun build --compile --sourcemap`, then upload again.'
@@ -384,7 +391,7 @@ export async function packageNative(
         const answer = found[index]!
         if ('failed' in answer) {
             warnings.push(
-                `hog couldn't read the source paths from the DWARF, so it uploads without sources: ${answer.failed}`
+                `hog couldn't read the source paths from the debug info, so it uploads without sources: ${answer.failed}`
             )
             continue
         }

@@ -78,7 +78,7 @@ Run this in CI after the build, so error tracking shows readable stack traces:
 hog error-tracking process dist
 ```
 
-It handles JavaScript source maps, Hermes maps, ProGuard mappings, dSYMs and ELF files.
+It handles JavaScript source maps, Hermes maps, ProGuard mappings, dSYMs, ELF files and native Windows PDB files.
 
 In CI, hog can use the job's OIDC token instead of a stored key. Run `hog ci setup --scope error_tracking:write` once to ask a PostHog admin to trust the repository. Otherwise, set `HOG_PERSONAL_API_KEY` and `HOG_PROJECT_ID` in the CI environment.
 

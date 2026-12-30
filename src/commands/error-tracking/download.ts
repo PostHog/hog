@@ -25,7 +25,7 @@ export default defineCommand({
         dryRun: { type: 'boolean', description: 'Download the symbol set and list its files without writing them' },
     },
     scopes: ['error_tracking:read'],
-    notes: 'A sourcemap becomes a .js and a .js.map file, a Hermes map a .hbc.map file, a ProGuard mapping a .txt file, and a dSYM or ELF symbol set a folder.',
+    notes: 'A sourcemap becomes a .js and a .js.map file, a Hermes map a .hbc.map file, a ProGuard mapping a .txt file, and a dSYM, ELF or PDB symbol set a folder.',
     examples: [
         'hog error-tracking download static/chunks/app.js.map',
         'hog et download 0192f0a0-0000-7000-8000-000000000001 --output-dir symbols',

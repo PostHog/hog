@@ -102,8 +102,8 @@ export async function selectRoots(
 
 export async function select(ctx: Context, paths: string[], options: ErrorTrackingOptions): Promise<Selection> {
     const { roots, cwd } = await selectRoots(ctx, paths, options)
-    const { artifacts, skipped } = await discover(ctx, roots, cwd, { publicPathPrefix: options.publicPathPrefix })
-    return { artifacts, skipped, roots, cwd }
+    const found = await discover(ctx, roots, cwd, { publicPathPrefix: options.publicPathPrefix })
+    return { ...found, roots, cwd }
 }
 
 export interface UploadReport {
@@ -149,6 +149,7 @@ function proguardGit(ctx: Context, artifact: Artifact): GitInfo | undefined {
 
 export const NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING =
     'None of the Hermes maps has a chunk ID, so a real upload would fail. This is expected after a dry run of `hog error-tracking clone`, which writes no chunk ID.'
+const NATIVE_KINDS: ReadonlySet<ArtifactKind> = new Set(['elf', 'dsym', 'pdb'])
 const CONTAINER_FOLDER_PREFIX = 'hog-upload-'
 const CSS_EXTENSION = '.css'
 
@@ -512,7 +513,7 @@ async function uploadFrom(
         )
     )
     const nativeArtifacts: Artifact[] = []
-    for (const artifact of selection.artifacts.filter(({ kind }) => kind === 'elf' || kind === 'dsym')) {
+    for (const artifact of selection.artifacts.filter(({ kind }) => NATIVE_KINDS.has(kind))) {
         const map = bunMaps.get(artifact.path)
         if (map) {
             skipped.push(compiledBunSkip(artifact.display, map.display))

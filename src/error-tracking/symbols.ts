@@ -9,6 +9,7 @@ import type { RuntimeFetch } from '@/core/runtime'
 import { SymbolDataType } from './container'
 import { ApiFailure, type SymbolSetClient } from './upload'
 
+const PDB_MAGIC = Buffer.from('Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0', 'latin1')
 export const MAGIC = Buffer.from('posthog_error_tracking', 'latin1')
 // Uploads are at most 100 MB compressed. These caps stop a crafted symbol set from inflating
 // until the process runs out of memory.
@@ -22,7 +23,7 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 // and keeps a byte order mark.
 const decodeUtf8 = (bytes: Uint8Array): string => strictUtf8.decode(bytes)
 
-export type ExtractedKind = 'sourcemap' | 'hermes' | 'proguard' | 'elf' | 'dsym'
+export type ExtractedKind = 'sourcemap' | 'hermes' | 'proguard' | 'elf' | 'pdb' | 'dsym'
 
 export interface ExtractReport {
     kind: ExtractedKind
@@ -197,14 +198,14 @@ function readZip(zip: Buffer): ZipEntry[] {
 
 // `extract_dsym_zip`: entries go under `{output}/{base}/`, keeping only normal path components so
 // an entry can't escape the folder.
-function extractZip(zip: Buffer, baseName: string, output: string, cwd: string, dryRun: boolean): string[] {
+function extractZip(entries: ZipEntry[], baseName: string, output: string, cwd: string, dryRun: boolean): string[] {
     const folder = join(output, baseName)
     const root = resolve(cwd, folder)
     if (!dryRun) {
         mkdirSync(root, { recursive: true })
     }
     const written: string[] = []
-    for (const entry of readZip(zip)) {
+    for (const entry of entries) {
         const parts = pathParts(entry.name, process.platform).filter(
             (part) =>
                 part !== '' &&
@@ -296,7 +297,16 @@ export function extractSymbolSet(
     }
     const elf = attempt(() => readPayload(data, SymbolDataType.ElfDebugInfo), SymbolDataType.ElfDebugInfo)
     if (elf) {
-        return { kind: 'elf', output: join(output, baseName), files: extractZip(elf, baseName, output, cwd, dryRun) }
+        // A PDB uploads in the container of ELF files.
+        const entries = readZip(elf)
+        const isPdb = entries.some(
+            ({ name, data }) => name === 'dwarf' && data.subarray(0, PDB_MAGIC.length).equals(PDB_MAGIC)
+        )
+        return {
+            kind: isPdb ? 'pdb' : 'elf',
+            output: join(output, baseName),
+            files: extractZip(entries, baseName, output, cwd, dryRun),
+        }
     }
     let dsym: Buffer
     try {
@@ -313,7 +323,11 @@ export function extractSymbolSet(
         }
         throw new HogError('invalid_symbol_set', `hog couldn't read the symbol set: ${(error as Error).message}`)
     }
-    return { kind: 'dsym', output: join(output, baseName), files: extractZip(dsym, baseName, output, cwd, dryRun) }
+    return {
+        kind: 'dsym',
+        output: join(output, baseName),
+        files: extractZip(readZip(dsym), baseName, output, cwd, dryRun),
+    }
 }
 
 // `urlencoding::encode`: everything except A-Z, a-z, 0-9 and `-._~` is percent-encoded.

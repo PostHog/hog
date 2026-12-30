@@ -7,7 +7,7 @@ import { EXIT_USAGE, HogError } from '@/core/errors'
 import { escapeControls, type Output, type Report } from '@/core/output'
 import { plural } from '@/core/text'
 import type { UploadReport } from '@/error-tracking/run'
-import type { ErrorTrackingOptions, InjectedReport } from '@/error-tracking/session'
+import type { ErrorTrackingOptions, InjectedReport, Selection } from '@/error-tracking/session'
 
 // The options `inject`, `upload` and `process` share, and how their results look.
 
@@ -235,6 +235,17 @@ export async function readOptions(options: RawOptions, ctx: Context): Promise<Er
         mapping: options.mapping === undefined ? undefined : resolve(ctx.runtime.cwd(), options.mapping),
         dryRun: options.dryRun === true,
     }
+}
+
+export function nothingFound(verb: 'upload' | 'process', selection: Selection): HogError {
+    const program = selection.windowsPrograms[0]
+    return new HogError(
+        'nothing_to_upload',
+        `hog found no artifacts to ${verb} in those paths.`,
+        program === undefined
+            ? 'Check the paths, or pass --kind.'
+            : `hog uploads the symbols of ${program} from the .pdb file its build wrote. Pass that file or its folder.`
+    )
 }
 
 export function releaseLines(out: Output, release: UploadReport['release']): string[] {
