@@ -21,4 +21,7 @@ LINK=(lld-link /debug /nodefaultlib /Brepro '/pdbsourcepath:C:\src\app')
 # A DLL that holds only data, so its PDB names no function.
 "${CC[@]}" -c resources.c
 "${LINK[@]}" /dll /noentry /out:resources.dll resources.o
-mv app.pdb resources.pdb "$OUT/"
+# A DLL that exports only a table of static functions, so its PDB names them but lists no public one.
+"${CC[@]}" -c callbacks.c
+"${LINK[@]}" /dll /noentry /out:callbacks.dll callbacks.o
+mv app.pdb callbacks.pdb resources.pdb "$OUT/"

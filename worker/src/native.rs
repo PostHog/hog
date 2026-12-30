@@ -214,35 +214,37 @@ pub fn candidates(path: &Path) -> Result<Vec<Candidate>, String> {
     Ok(candidates)
 }
 
-// The compiler writes a PDB of types, such as vc143.pdb, beside the object files. It has an empty
-// stream where the linker's PDB describes the program, which symbolic reports as a corrupt file.
+// The compiler writes a PDB of types, such as vc143.pdb, beside the object files. Its stream for the
+// description of the program is absent or empty, which symbolic reports as a corrupt file.
 fn is_pdb_without_program(file: &[u8]) -> bool {
+    const PROGRAM_STREAM: msf::StreamIndex = msf::StreamIndex(3);
+
     file.starts_with(PDB_MAGIC)
         && msf::PDB::open(Cursor::new(file)).is_ok_and(|mut pdb| {
             pdb.pdb_information().is_ok()
-                && matches!(
-                    pdb.debug_information(),
-                    Err(msf::Error::UnexpectedEof | msf::Error::StreamNotFound(_))
-                )
+                && match pdb.raw_stream(PROGRAM_STREAM) {
+                    Ok(stream) => stream.is_none_or(|stream| stream.is_empty()),
+                    Err(error) => matches!(error, msf::Error::StreamNotFound(_)),
+                }
         })
 }
 
-// symbolic says that every PDB has symbols and debug info. The linker lists the public functions in
-// every PDB it writes, also in a stripped one, so a PDB that lists none, such as the one of a DLL
-// that holds only resources, names no frame.
-fn pdb_problem(pdb: &PdbObject<'_>) -> Option<Problem> {
-    if pdb.symbols().next().is_none() {
-        Some(Problem::NoPdbFunctions)
-    } else {
-        pdb.debug_id().uuid().is_nil().then_some(Problem::NoPdbGuid)
-    }
+// symbolic says that every PDB has symbols and debug info. A stripped PDB keeps only the public
+// functions, and a DLL that exports a table of static functions has only private ones. The private
+// ones take longer to read, so they come second.
+fn names_a_function(pdb: &PdbObject<'_>) -> bool {
+    pdb.symbols().next().is_some()
+        || pdb
+            .debug_session()
+            .is_ok_and(|session| session.functions().any(|function| function.is_ok()))
 }
 
 fn problem(object: &Object<'_>, format: Format) -> Option<Problem> {
     if let Object::Pdb(pdb) = object {
-        return pdb_problem(pdb);
-    }
-    if !object.has_debug_info() {
+        if !names_a_function(pdb) {
+            return Some(Problem::NoPdbFunctions);
+        }
+    } else if !object.has_debug_info() {
         let compressed = format == Format::Macho
             && object
                 .data()
@@ -258,7 +260,7 @@ fn problem(object: &Object<'_>, format: Format) -> Option<Problem> {
     // symbolic derives a debug id from the contents of an ELF without a build id, which no SDK
     // can reproduce when the program runs, so the code id decides for ELF.
     let unidentified =
-        (format == Format::Elf && object.code_id().is_none()) || object.debug_id().is_nil();
+        (format == Format::Elf && object.code_id().is_none()) || object.debug_id().uuid().is_nil();
     unidentified.then_some(match format {
         Format::Macho => Problem::MissingUuid,
         Format::Elf => Problem::NoBuildId,
@@ -368,9 +370,9 @@ mod tests {
 
     const APP_PDB: &[u8] = include_bytes!("../../test/pdb/bin/app.pdb");
 
-    // The compiler's PDB of types keeps the stream that describes the program empty. This empties it in
-    // a linked PDB: the stream directory lists the size of each stream, then the blocks of each.
-    fn compiler_pdb() -> Vec<u8> {
+    // Cuts the stream that describes the program to `size` bytes, at most a block. The compiler's PDB of
+    // types keeps it empty. The stream directory lists the size of each stream, then the blocks of each.
+    fn pdb_with_program_stream_of(size: usize) -> Vec<u8> {
         const PROGRAM_STREAM: usize = 3;
         let mut file = APP_PDB.to_vec();
         let u32_at =
@@ -385,14 +387,30 @@ mod tests {
         let blocks = |stream: usize| {
             (u32_at(&file, directory + 4 + stream * 4) as usize).div_ceil(block_size)
         };
-        let removed = blocks(PROGRAM_STREAM) * 4;
-        let first = directory + 4 + count * 4 + (0..PROGRAM_STREAM).map(blocks).sum::<usize>() * 4;
+        let kept = size.div_ceil(block_size);
+        let removed = (blocks(PROGRAM_STREAM) - kept) * 4;
+        let first =
+            directory + 4 + count * 4 + ((0..PROGRAM_STREAM).map(blocks).sum::<usize>() + kept) * 4;
         file.copy_within(first + removed..directory + directory_size, first);
         let size_at = directory + 4 + PROGRAM_STREAM * 4;
-        file[size_at..size_at + 4].fill(0);
+        file[size_at..size_at + 4].copy_from_slice(&(size as u32).to_le_bytes());
         let directory_size = (directory_size - removed) as u32;
         file[field + 12..field + 16].copy_from_slice(&directory_size.to_le_bytes());
         file
+    }
+
+    fn pdb_candidates(file: Vec<u8>) -> Result<Vec<Candidate>, String> {
+        let path = std::env::temp_dir().join(format!("hog-worker-pdb-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, file).unwrap();
+
+        let found = candidates(&path);
+        std::fs::remove_file(&path).unwrap();
+        found
+    }
+
+    #[test]
+    fn a_pdb_with_a_cut_off_program_stream_is_unparseable() {
+        assert!(pdb_candidates(pdb_with_program_stream_of(16)).is_err());
     }
 
     #[test]
@@ -404,15 +422,14 @@ mod tests {
                 include_bytes!("../../test/pdb/bin/resources.pdb").to_vec(),
                 false,
             ),
-            ("compiler types", compiler_pdb(), false),
+            (
+                "DLL with only static functions",
+                include_bytes!("../../test/pdb/bin/callbacks.pdb").to_vec(),
+                true,
+            ),
+            ("compiler types", pdb_with_program_stream_of(0), false),
         ] {
-            let path =
-                std::env::temp_dir().join(format!("hog-worker-pdb-{}", uuid::Uuid::new_v4()));
-            std::fs::write(&path, file).unwrap();
-
-            let found = candidates(&path);
-            std::fs::remove_file(&path).unwrap();
-            let expected = match found.unwrap().as_slice() {
+            let expected = match pdb_candidates(file).unwrap().as_slice() {
                 [Candidate::Valid { .. }] => usable,
                 [Candidate::Problem(Problem::NoPdbFunctions)] => !usable,
                 _ => false,
