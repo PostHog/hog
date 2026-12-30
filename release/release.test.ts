@@ -540,6 +540,21 @@ function runtimeImports(entry: string): { files: string[]; packages: string[] } 
     }
 }
 
+// Windows can keep a program locked for a moment after it exits, and fails a delete with EBUSY until then.
+async function removeProgramFolder(folder: string): Promise<void> {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+        try {
+            return await rm(folder, { recursive: true, force: true })
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EBUSY' || Date.now() > deadline) {
+                throw error
+            }
+            await Bun.sleep(100)
+        }
+    }
+}
+
 describe('a compiled hog', () => {
     // Every other test runs hog from source, where a chunk the compiler splits off can't go missing.
     test('starts, and loads the API tools it was split from', async () => {
@@ -565,7 +580,7 @@ describe('a compiled hog', () => {
             expect(groups.exitCode, groups.stderr.toString()).toBe(EXIT_SUCCESS)
             expect(groups.stdout.toString()).toContain('"group":"actions"')
         } finally {
-            await rm(folder, { recursive: true, force: true })
+            await removeProgramFolder(folder)
         }
     }, 120_000)
 })
