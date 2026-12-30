@@ -72,7 +72,8 @@ function printSteps({ result, out }: { result: SetupResult | WizardSetup; out: O
 const isSet = (value: unknown): boolean => value !== undefined && value !== false
 
 // Options an agent passes with what it worked out from the conversation. The Wizard asks a person instead.
-const AGENT_OPTIONS = (Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]).filter((name) => name !== 'products')
+// `--region` is ignored instead of refused: the login tells the Wizard the region.
+const AGENT_OPTIONS = ['reason', 'reviewed'] as const satisfies readonly (keyof typeof OPTIONS)[]
 
 // `hog setup` for a person at a terminal: the Wizard sets PostHog up, one product per run. `words` start
 // with products or a Wizard command, then the Wizard's options, as in `hog setup error-tracking --install-dir app`.
