@@ -1,11 +1,19 @@
 import { defineCommand } from '@/core/command'
 import type { Context } from '@/core/context'
 import { EXIT_PENDING, EXIT_USAGE, HogError, waitingExitCode } from '@/core/errors'
-import type { ColumnKind } from '@/core/output'
+import { escapeControls, type ColumnKind } from '@/core/output'
 import { plural } from '@/core/text'
 import { ApiError, isTransient } from '@/posthog/api'
 import { parseQueryId, resumableQueryId, type QueryId } from '@/posthog/ids'
-import { startHogQL, waitForQuery, type HogQLResponse, type QueryState, type SettledState } from '@/posthog/query'
+import {
+    moreRowsHint,
+    readWarnings,
+    startHogQL,
+    waitForQuery,
+    type HogQLResponse,
+    type QueryState,
+    type SettledState,
+} from '@/posthog/query'
 
 // ClickHouse returns 64-bit integers as JSON numbers and dates as strings, so the declared type
 // colors a column better than its values do.
@@ -22,10 +30,6 @@ function kindOf(clickhouseType: string | null): ColumnKind | undefined {
         [/^(Array|Map|Tuple|JSON|Object)/, 'json'],
     ]
     return kinds.find(([pattern]) => pattern.test(base))?.[1] ?? 'string'
-}
-
-function moreRowsHint(count: number): string {
-    return `Only the first ${plural(count, 'row')} came back. Add a LIMIT to the query to get more, up to 50000, or filter or aggregate it to need fewer.`
 }
 
 function resumeCommand(id: QueryId): string {
@@ -121,7 +125,7 @@ export default defineCommand({
     scopes: ['query:read'],
     notes: [
         'Prints a table in a terminal. Agents and pipes get one JSON object: `columns` with the name and ClickHouse type of each, `rows` as arrays in column order, and `hasMore`.',
-        'When `hasMore` is true, PostHog cut the results off, and `hint` says how to get the rest. --raw prints the full response.',
+        'When `hasMore` is true, PostHog cut the results off, and `hint` says how to get the rest. `warnings` lists other reasons the rows can be incomplete or out of date. --raw prints the full response.',
         `Agents and pipes wait up to a minute. A query still running then returns \`status\` "running", its \`queryId\`, and in \`next\` the \`hog query run --wait <query-id>\` command that waits for it again. It exits with code ${EXIT_PENDING}.`,
         'A person at a terminal and a CI job wait until the query finishes. So does a query that joins a run another caller named with an ID beyond letters, digits, `_` and `-`, because hog never prints such an ID.',
     ].join('\n'),
@@ -184,9 +188,11 @@ export default defineCommand({
         )
         const count = plural(result.rows.length, 'row')
         out.line(out.style(result.hasMore ? `${count}, more available` : count, 'dim'))
-        if (result.hasMore) {
-            out.notes({ notes: [moreRowsHint(result.rows.length)] })
-        }
+        const { rowLimit, warnings } = readWarnings(result.response.warnings)
+        out.notes({
+            warnings: warnings.map(escapeControls),
+            notes: result.hasMore ? [escapeControls(moreRowsHint(result.rows.length, rowLimit))] : [],
+        })
     },
 
     // Rows stay arrays because HogQL can return two columns with the same name, as in
@@ -202,10 +208,17 @@ export default defineCommand({
             )
             return
         }
-        const { columns, rows, hasMore } = result
+        const { columns, rows, hasMore, response } = result
+        const { rowLimit, warnings } = readWarnings(response.warnings)
         out.json(
-            { columns, rows, hasMore, ...(hasMore ? { hint: moreRowsHint(rows.length) } : {}) },
-            { first: ['columns', 'hasMore', 'hint'] }
+            {
+                columns,
+                rows,
+                hasMore,
+                ...(hasMore ? { hint: moreRowsHint(rows.length, rowLimit) } : {}),
+                ...(warnings.length > 0 ? { warnings } : {}),
+            },
+            { first: ['columns', 'hasMore', 'hint', 'warnings'] }
         )
     },
 
