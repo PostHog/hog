@@ -19,7 +19,7 @@ import * as providers from '@/ci/providers/registry'
 import { EXIT_FAILURE, EXIT_NEEDS_PERSON, EXIT_SUCCESS, EXIT_USAGE } from '@/core/errors'
 import { SymbolDataType } from '@/error-tracking/container'
 import { MAX_INFO_PLIST_BYTES, MAX_PLIST_DEPTH } from '@/error-tracking/plist'
-import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING, SELF_HOSTED_PDB_WARNING } from '@/error-tracking/run'
+import { NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING } from '@/error-tracking/run'
 import { MISSING_RELEASE_WARNING } from '@/error-tracking/session'
 import { deriveBaseName } from '@/error-tracking/symbols'
 import { Worker } from '@/error-tracking/worker'
@@ -749,28 +749,6 @@ describe('hog error-tracking upload', () => {
             code: 'no_debug_symbols',
             hint: expect.stringContaining('/DEBUG'),
         })
-    })
-
-    test.each([
-        ['a self-hosted PostHog', 'https://ph.example.com', 'app.pdb', true],
-        ['PostHog Cloud', 'https://us.posthog.com', 'app.pdb', false],
-        ['a self-hosted PostHog without a PDB', 'https://ph.example.com', 'mapping.txt', false],
-    ])('upload to %s warns only when its version may not read a PDB', async (_name, host, file, warns) => {
-        const folder = project({ 'mapping.txt': SMALL_MAPPING })
-        cpSync(join(PDB_FIXTURES, 'app.pdb'), join(folder, 'app.pdb'))
-
-        const result = await runHog(['et', 'upload', file, ...(file === 'mapping.txt' ? ['--map-id', 'map-1'] : [])], {
-            env: { ...TEST_CREDENTIALS, HOG_HOST: host, CLAUDECODE: '1' },
-            cwd: folder,
-            useDisk: true,
-            respond: (url) =>
-                url.endsWith('/bulk_check_upload')
-                    ? { status: 200, body: { chunk_ids_to_upload: [] } }
-                    : { status: 404, body: { detail: 'Not found.' } },
-        })
-
-        expect(result.exitCode).toBe(EXIT_SUCCESS)
-        expect(result.json(UploadOutput).warnings.includes(SELF_HOSTED_PDB_WARNING)).toBe(warns)
     })
 
     test.each([

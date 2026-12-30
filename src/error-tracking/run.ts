@@ -6,7 +6,6 @@ import type { ArtifactKind } from '@/core/config'
 import type { Context } from '@/core/context'
 import { errnoDetails, EXIT_USAGE, HogError, wrapFailure } from '@/core/errors'
 import { absolutePath, canonical, findGitRoot, isInside, realPath } from '@/core/paths'
-import { isCloudHost } from '@/posthog/identity'
 
 import {
     compiledBunSkip,
@@ -150,8 +149,6 @@ function proguardGit(ctx: Context, artifact: Artifact): GitInfo | undefined {
 
 export const NO_HERMES_CHUNK_IDS_DRY_RUN_WARNING =
     'None of the Hermes maps has a chunk ID, so a real upload would fail. This is expected after a dry run of `hog error-tracking clone`, which writes no chunk ID.'
-export const SELF_HOSTED_PDB_WARNING =
-    "This PostHog is self-hosted. If its version can't read PDB files yet, Windows stack traces stay unreadable until you update it."
 const NATIVE_KINDS: ReadonlySet<ArtifactKind> = new Set(['elf', 'dsym', 'pdb'])
 const CONTAINER_FOLDER_PREFIX = 'hog-upload-'
 const CSS_EXTENSION = '.css'
@@ -670,11 +667,6 @@ async function uploadFrom(
         throw error
     }
     finished()
-
-    // The server stores a symbol set without reading it, so a version that can't read PDBs accepts them.
-    if (kinds.pdb !== undefined && !isCloudHost((await ctx.session()).current.host)) {
-        warnings.push(SELF_HOSTED_PDB_WARNING)
-    }
 
     let meta: string | null = null
     if (options.metaOut !== undefined) {

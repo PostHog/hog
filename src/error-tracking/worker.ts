@@ -198,7 +198,6 @@ interface DetectCandidate {
 
 export interface Detected {
     sourcemap: Set<string>
-    missingSourcemap: Set<string>
     composed: Set<string>
     // Each map that uploads alone, with the file name of the compiled Bun program beside it.
     mapOnly: Map<string, string>
@@ -206,8 +205,12 @@ export interface Detected {
     elf: Set<string>
     macho: Set<string>
     pdb: Set<string>
-    // Each .exe and .dll that `bun build --compile` did not write.
-    windowsPrograms: Set<string>
+    // Files hog recognizes but uploads nothing from, so that it can say why.
+    notUploaded: {
+        missingSourcemap: Set<string>
+        // Each .exe and .dll that `bun build --compile` did not write. Their symbols are in a PDB.
+        windowsPrograms: Set<string>
+    }
 }
 
 // The worker sends a system error's name inside its message, sometimes after the path of the build
@@ -373,14 +376,16 @@ export class Worker {
         const paths = (indices: number[]): Set<string> => new Set(indices.map((index) => asked[index]!.path))
         return {
             sourcemap: paths(found.sourcemap),
-            missingSourcemap: paths(found.missingSourcemap),
             composed: paths(found.composed),
             mapOnly: new Map(found.mapOnly.map(({ index, executable }) => [asked[index]!.path, executable])),
             mapping: paths(found.mapping),
             elf: paths(found.elf),
             macho: paths(found.macho),
             pdb: paths(found.pdb),
-            windowsPrograms: paths(found.windowsPrograms),
+            notUploaded: {
+                missingSourcemap: paths(found.missingSourcemap),
+                windowsPrograms: paths(found.windowsPrograms),
+            },
         }
     }
 

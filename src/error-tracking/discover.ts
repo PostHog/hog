@@ -330,7 +330,7 @@ export async function discover(
                 skipped.push(compiledBunSkip(relative(cwd, path) || path, relative(cwd, map)))
                 continue
             }
-            if (!kind && wantsOf(root)('pdb') && answers.windowsPrograms.has(path)) {
+            if (!kind && wantsOf(root)('pdb') && answers.notUploaded.windowsPrograms.has(path)) {
                 const display = relative(cwd, path) || path
                 windowsPrograms.push(display)
                 skipped.push(windowsProgramSkip(display))
@@ -340,7 +340,7 @@ export async function discover(
                 if (
                     (root.kind === undefined || root.kind === 'js') &&
                     hasBundleName(path, JS_EXTENSIONS) &&
-                    answers.missingSourcemap.has(path)
+                    answers.notUploaded.missingSourcemap.has(path)
                 ) {
                     skipped.push({ path: relative(cwd, path) || path, reason: 'hog found no sourcemap for it' })
                     continue
@@ -369,7 +369,7 @@ export async function discover(
                 add(artifactOf(kind, file, root))
             } else if (file.endsWith(MAP_EXTENSION)) {
                 unclaimedMaps.push(file)
-            } else if (wantsOf(root)('pdb') && answers.windowsPrograms.has(file)) {
+            } else if (wantsOf(root)('pdb') && answers.notUploaded.windowsPrograms.has(file)) {
                 windowsPrograms.push(relative(cwd, file))
             }
             if (kind === 'js' && answers.mapOnly.has(file)) {
