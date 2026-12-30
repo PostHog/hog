@@ -91,7 +91,6 @@ export const SCENARIOS: UploadScenario[] = [
         files: () => ({ ...GIT_REPO, 'app/mapping.txt': SMALL_MAPPING }),
     }),
     proguard('already-present', 'fresh', { args: release, runs: 2 }),
-    proguard('post-only', 'post-only', { args: release }),
     proguard('hash-mismatch', 'hash-mismatch', { args: release }),
     proguard('hash-mismatch-force', 'hash-mismatch', { args: [...release, '--force'] }),
     proguard('hash-mismatch-skip', 'hash-mismatch', { args: [...release, '--skip-on-conflict'] }),
@@ -164,7 +163,6 @@ SCENARIOS.push(
         server: 'hash-mismatch',
     }),
     js('process-release-mismatch', 'process', bundles, { args: jsRelease, server: 'release-mismatch' }),
-    js('process-post-only', 'process', bundles, { args: jsRelease, server: 'post-only' }),
     js('process-delete-after', 'process', () => ({ ...STYLESHEETS, ...bundles() }), {
         args: [...jsRelease, '--delete-after'],
     }),
@@ -309,10 +307,6 @@ SCENARIOS.push(
             before: [hermesArgs.inject('android'), hermesArgs.clone(ANDROID_MAP, ANDROID_COMPOSED)],
         }
     ),
-    hermes('upload-post-only', hermesArgs.upload('android/hbc', appRelease), () => HERMES_BUILD, {
-        server: 'post-only',
-        before: [hermesArgs.inject('android'), hermesArgs.clone(ANDROID_MAP, ANDROID_COMPOSED)],
-    }),
     hermes('upload-debug-id', hermesArgs.upload('ios/hbc', appRelease), () => EXPO_BUILD, {
         before: [hermesArgs.clone('ios/main.jsbundle.map', 'ios/hbc/main.jsbundle.hbc.composed.map')],
     }),
@@ -354,7 +348,6 @@ SCENARIOS.push(
         server: 'hash-mismatch',
     }),
     native('hash-mismatch-force', 'linux', linux, { args: [...nativeRelease, '--force'], server: 'hash-mismatch' }),
-    native('post-only', 'linux', linux, { args: nativeRelease, server: 'post-only' }),
     native('release-mismatch', 'apple', apple, { args: nativeRelease, server: 'release-mismatch' }),
     native('only-unusable', 'linux/checkout-no-build-id', linux)
 )

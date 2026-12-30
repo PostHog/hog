@@ -9,7 +9,7 @@ import type { RecordedRequest } from './fake-server'
 // - the keys of `content_hashes` and release `metadata`, which Rust writes in HashMap order, are sorted,
 // - `symbol_sets` lists are sorted by chunk id, because the recording CLI walks folders in file-system order,
 // - object-storage uploads inside one batch are sorted by path and object key, because they run in parallel,
-// - the multipart boundary, the user agent and object-storage headers are dropped,
+// - the user agent and object-storage headers are dropped,
 // - /api/environments/<id>/ becomes /api/projects/<id>/, because hog calls the first and the recording CLI
 //   the second, and both reach the same project.
 // The user agent differs on purpose: hog sends `hog/<version>`, the recording CLI its own name.
@@ -65,16 +65,12 @@ export function normalize(requests: RecordedRequest[]): NormalizedRequest[] {
             }
             body = JSON.stringify(parsed)
         }
-        const upload = request.upload && {
-            ...request.upload,
-            fields: request.upload.fields && (sortKeys(request.upload.fields) as Record<string, string>),
-        }
         return {
             method: request.method,
             path: request.path.replace(/^\/api\/environments\//, '/api/projects/'),
             headers,
             ...(body ? { body } : {}),
-            ...(upload ? { upload } : {}),
+            ...(request.upload ? { upload: request.upload } : {}),
             status: request.status,
         }
     })
@@ -86,8 +82,7 @@ export function normalize(requests: RecordedRequest[]): NormalizedRequest[] {
         while (end < out.length && out[end]!.path.startsWith('/s3/')) {
             end++
         }
-        const order = (request: NormalizedRequest): string => `${request.path} ${request.upload?.fields?.key ?? ''}`
-        out.splice(start, end - start, ...out.slice(start, end).sort((a, b) => (order(a) < order(b) ? -1 : 1)))
+        out.splice(start, end - start, ...out.slice(start, end).sort((a, b) => (a.path < b.path ? -1 : 1)))
         start = end
     }
     return out

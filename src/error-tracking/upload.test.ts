@@ -1,68 +1,139 @@
 import { describe, expect, test } from 'bun:test'
+import { z } from 'zod'
 
 import { resolveCredentials } from '@/posthog/credentials'
 import { KeySession } from '@/posthog/key-session'
 import { fakeRuntime, TEST_CREDENTIALS } from '@/testing'
 
-import { SymbolSetClient } from './upload'
+import { SymbolSetClient, type UploadStatus } from './upload'
 
-const STORAGE = 'https://storage.example.com/'
-const PUT_TARGET = { presigned_put_url: `${STORAGE}put` }
-const POST_TARGET = { presigned_url: { url: `${STORAGE}post`, fields: { key: 'symbolsets/chunk' } } }
+const PRIMARY = 'https://fast.example.com/'
+const FALLBACK = 'https://storage.example.com/'
 const MB = 1_000_000
+const SECOND = 1000
+const NEVER = Number.MAX_SAFE_INTEGER
+const URL_LIFETIME = 300 * SECOND
 
-// The deadline of each storage request, in seconds, in the order the files were sent.
-async function storageDeadlines(
-    sizes: number[],
-    concurrency: number,
-    target: Record<string, unknown>
-): Promise<number[]> {
-    const ids = sizes.map((_size, index) => `chunk-${index}`)
-    const idMap = Object.fromEntries(ids.map((id) => [id, { ...target, symbol_set_id: `set-${id}` }]))
-    const runtime = fakeRuntime({
-        env: TEST_CREDENTIALS,
-        respond: (url) => {
-            if (url.endsWith('/bulk_check_upload')) {
-                return { status: 200, body: { chunk_ids_to_upload: ids } }
-            }
-            return { status: 200, body: url.endsWith('/bulk_start_upload') ? { id_map: idMap } : {} }
-        },
-    })
-    const deadlines: number[] = []
-    const fetchApi = runtime.fetch
-    runtime.fetch = async (input, init) => {
-        if (!String(input).startsWith(STORAGE)) {
-            return fetchApi(input, init)
-        }
-        deadlines.push(init!.timeoutMs! / 1000)
-        return new Response(null, { status: 200 })
-    }
-    const credentials = await resolveCredentials(runtime, {})
-    const client = new SymbolSetClient(runtime, new KeySession(runtime, credentials.key, credentials.storage))
+const StartBody = z.looseObject({ symbol_sets: z.array(z.looseObject({ chunk_id: z.string() })) })
 
-    await client.upload(
-        sizes.map((size, index) => ({
-            chunkId: ids[index]!,
-            releaseId: null,
-            file: import.meta.path,
-            size,
-            contentHash: `hash-${index}`,
-        })),
-        { batchSize: 50, force: false, skipOnConflict: false, concurrency }
-    )
-    return deadlines
+interface Run {
+    status: Record<string, UploadStatus>
+    // The hosts that got the file of each chunk, in order.
+    sentTo: Record<string, string[]>
+    // The chunks of each request for upload URLs.
+    asked: string[][]
+    seconds: number
+    error: unknown
 }
 
-describe('the deadline of an upload to object storage', () => {
-    // 30 seconds, plus the time a 50 KB/s link needs for everything it carries until the upload is done.
-    test.each([
-        ['one file', [MB], 10, PUT_TARGET, [50]],
-        ['one file at a time', [MB, MB, MB], 1, PUT_TARGET, [50, 50, 50]],
-        ['parallel files that share the link', [MB, MB, MB], 10, PUT_TARGET, [90, 90, 90]],
-        ['parallel files sent as a POST', [MB, MB, MB], 10, POST_TARGET, [90, 90, 90]],
-        ['more files than parallel uploads', [MB, MB, MB, MB], 2, PUT_TARGET, [70, 70, 70, 70]],
-        ['a large file beside small ones', [10 * MB, MB, MB], 10, PUT_TARGET, [270, 90, 90]],
-    ])('covers %s', async (_name, sizes, concurrency, target, expected) => {
-        expect(await storageDeadlines(sizes, concurrency, target)).toEqual(expected)
+// Uploads files of these sizes to a storage that refuses an expired URL, like S3. `delayMs` is how long
+// it takes to answer an upload.
+async function upload(
+    sizes: number[],
+    concurrency: number,
+    delayMs: (upload: { host: string; chunk: string }) => number,
+    finishedElsewhere: () => boolean = () => false
+): Promise<Run> {
+    const chunks = sizes.map((_size, index) => `chunk-${index}`)
+    const sentTo: Run['sentTo'] = {}
+    const asked: string[][] = []
+    const runtime = fakeRuntime({
+        env: TEST_CREDENTIALS,
+        respond: (url, body) => {
+            if (url.endsWith('/bulk_check_upload')) {
+                return { status: 200, body: { chunk_ids_to_upload: chunks } }
+            }
+            if (url.endsWith('/bulk_start_upload')) {
+                const ids = StartBody.parse(body).symbol_sets.map((set) => set.chunk_id)
+                const again = asked.push(ids) > 1
+                const entry = (id: string): unknown => ({
+                    symbol_set_id: `set-${id}`,
+                    presigned_put_url: `${PRIMARY}${id}?signed=${runtime.now()}`,
+                    fallback_presigned_put_url: `${FALLBACK}${id}?signed=${runtime.now()}`,
+                })
+                const idMap = again && finishedElsewhere() ? {} : Object.fromEntries(ids.map((id) => [id, entry(id)]))
+                return { status: 201, body: { id_map: idMap } }
+            }
+            if (url.endsWith('/bulk_finish_upload')) {
+                return { status: 201, body: { success: true } }
+            }
+            const { host, pathname, searchParams } = new URL(url)
+            const chunk = pathname.slice(1)
+            ;(sentTo[chunk] ??= []).push(host)
+            const expired = runtime.now() - Number(searchParams.get('signed')) >= URL_LIFETIME
+            return expired
+                ? { status: 403, body: '<Error><Code>AccessDenied</Code></Error>' }
+                : { status: 200, body: '', delayMs: delayMs({ host, chunk }) }
+        },
+    })
+    const credentials = await resolveCredentials(runtime, {})
+    const client = new SymbolSetClient(runtime, new KeySession(runtime, credentials.key, credentials.storage))
+    const startedAt = runtime.now()
+
+    const progress = new Map<string, UploadStatus>()
+    let error: unknown
+    try {
+        await client.upload(
+            sizes.map((size, index) => ({
+                chunkId: chunks[index]!,
+                releaseId: null,
+                file: import.meta.path,
+                size,
+                contentHash: `hash-${index}`,
+            })),
+            { batchSize: 50, force: false, skipOnConflict: false, concurrency, progress }
+        )
+    } catch (failure) {
+        error = failure
+    }
+    return {
+        status: Object.fromEntries(progress),
+        sentTo,
+        asked,
+        seconds: (runtime.now() - startedAt) / SECOND,
+        error,
+    }
+}
+
+describe('uploads over a slow or stalled connection', () => {
+    test('parallel uploads that share a slow link finish on the first attempt', async () => {
+        const run = await upload([MB, MB, MB, MB], 4, () => 100 * SECOND)
+
+        expect(Object.values(run.status)).toEqual(['uploaded', 'uploaded', 'uploaded', 'uploaded'])
+        expect(Object.values(run.sentTo).map((hosts) => hosts.length)).toEqual([1, 1, 1, 1])
+    })
+
+    test('an upload that waits until its URL expires gets a new one', async () => {
+        const run = await upload([10 * MB, 10 * MB, 10 * MB, 10 * MB], 1, () => 125 * SECOND)
+
+        expect(Object.values(run.status)).toEqual(['uploaded', 'uploaded', 'uploaded', 'uploaded'])
+        expect(run.asked).toEqual([['chunk-0', 'chunk-1', 'chunk-2', 'chunk-3'], ['chunk-2'], ['chunk-3']])
+    })
+
+    test('a stalled primary endpoint leads to the fallback, with a URL that is still valid', async () => {
+        const sizes = Array.from({ length: 10 }, () => MB)
+        const run = await upload(sizes, 10, ({ host }) => (PRIMARY.includes(host) ? NEVER : SECOND))
+
+        expect(new Set(Object.values(run.status))).toEqual(new Set(['uploaded']))
+        expect(run.sentTo['chunk-0']).toEqual(['fast.example.com', 'fast.example.com', 'storage.example.com'])
+    })
+
+    test('a dead connection fails as soon for large files as for small ones', async () => {
+        const small = await upload([5 * MB, 5 * MB], 2, () => NEVER)
+        const large = await upload([100 * MB, 100 * MB], 2, () => NEVER)
+
+        expect(large.error).toMatchObject({ code: 'storage_unreachable' })
+        expect(large.seconds).toBe(small.seconds)
+    })
+
+    test('a symbol set another run finished before the retry counts as already present', async () => {
+        const run = await upload(
+            [5 * MB],
+            10,
+            () => NEVER,
+            () => true
+        )
+
+        expect(run.status).toEqual({ 'chunk-0': 'already_present' })
     })
 })

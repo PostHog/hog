@@ -1993,53 +1993,51 @@ describe('hog error-tracking upload', () => {
         })
     }
 
-    test.each([
-        [
-            'a presigned PUT',
-            {
-                presigned_put_url:
-                    'https://storage.example.com/symbolsets/chunk?X-Amz-Credential=ASIAEXAMPLEKEYID%2F20261104%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Security-Token=SESSIONTOKEN&X-Amz-Signature=SIGNATURE',
-            },
-            '<Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match the signature you provided.</Message><AWSAccessKeyId>ASIAEXAMPLEKEYID</AWSAccessKeyId><CanonicalRequest>PUT\n/symbolsets/chunk\nX-Amz-Security-Token=SESSIONTOKEN&amp;X-Amz-Signature=SIGNATURE</CanonicalRequest><RequestId>REQ123</RequestId></Error>',
-            'Code=SignatureDoesNotMatch RequestId=REQ123',
-        ],
-        [
-            'a presigned POST policy',
-            {
-                presigned_url: {
-                    url: 'https://storage.example.com/symbolsets/chunk',
-                    fields: { key: 'symbolsets/chunk', 'x-amz-security-token': 'SESSIONTOKEN' },
-                },
-            },
-            '<Error><Code>AccessDenied</Code><Message>Invalid according to Policy: Policy Condition failed: [eq, $x-amz-security-token, SESSIONTOKEN]</Message><RequestId>REQ123</RequestId></Error>',
-            'Code=AccessDenied RequestId=REQ123',
-        ],
-    ])(
-        'an object storage error on %s keeps the presigned credentials out of the error',
-        async (_name, target, storageError, summary) => {
-            const result = await uploadThroughStorage(target, () => ({ status: 403, body: storageError }))
-
-            expect(result.exitCode).toBe(EXIT_FAILURE)
-            expect(result.error()).toMatchObject({
-                code: 'storage_upload_failed',
-                http_status: 403,
-                message: expect.stringContaining(
-                    `Object storage answered 403 for https://storage.example.com/symbolsets/chunk (${summary}).`
-                ),
-            })
-            const event = exception(result)
-            expect(event).toMatchObject({
-                $exception_fingerprint: 'hog:error-tracking upload:storage_upload_failed:403',
-                error_code: 'storage_upload_failed',
-                http_status: 403,
-            })
-            expect(JSON.stringify(event)).not.toContain('storage.example.com')
-            for (const secret of ['ASIAEXAMPLEKEYID', 'SESSIONTOKEN', 'SIGNATURE']) {
-                expect(result.stderr + result.stdout).not.toContain(secret)
-                expect(JSON.stringify(event)).not.toContain(secret)
-            }
+    test('an object storage error keeps the presigned credentials out of the error', async () => {
+        const target = {
+            presigned_put_url:
+                'https://storage.example.com/symbolsets/chunk?X-Amz-Credential=ASIAEXAMPLEKEYID%2F20261104%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Security-Token=SESSIONTOKEN&X-Amz-Signature=SIGNATURE',
         }
-    )
+        const storageError =
+            '<Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match the signature you provided.</Message><AWSAccessKeyId>ASIAEXAMPLEKEYID</AWSAccessKeyId><CanonicalRequest>PUT\n/symbolsets/chunk\nX-Amz-Security-Token=SESSIONTOKEN&amp;X-Amz-Signature=SIGNATURE</CanonicalRequest><RequestId>REQ123</RequestId></Error>'
+
+        const result = await uploadThroughStorage(target, () => ({ status: 403, body: storageError }))
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error()).toMatchObject({
+            code: 'storage_upload_failed',
+            http_status: 403,
+            message: expect.stringContaining(
+                'Object storage answered 403 for https://storage.example.com/symbolsets/chunk (Code=SignatureDoesNotMatch RequestId=REQ123).'
+            ),
+        })
+        const event = exception(result)
+        expect(event).toMatchObject({
+            $exception_fingerprint: 'hog:error-tracking upload:storage_upload_failed:403',
+            error_code: 'storage_upload_failed',
+            http_status: 403,
+        })
+        expect(JSON.stringify(event)).not.toContain('storage.example.com')
+        for (const secret of ['ASIAEXAMPLEKEYID', 'SESSIONTOKEN', 'SIGNATURE']) {
+            expect(result.stderr + result.stdout).not.toContain(secret)
+            expect(JSON.stringify(event)).not.toContain(secret)
+        }
+    })
+
+    test('a PostHog that only signs POST uploads fails with an upgrade hint, and gets no file', async () => {
+        const target = {
+            presigned_url: { url: 'https://storage.example.com/symbolsets/chunk', fields: { key: 'symbolsets/chunk' } },
+        }
+
+        const result = await uploadThroughStorage(target, () => ({ status: 204, body: '' }))
+
+        expect(result.exitCode).toBe(EXIT_FAILURE)
+        expect(result.error()).toMatchObject({
+            code: 'posthog_upgrade_required',
+            hint: expect.stringContaining('Upgrade your PostHog instance'),
+        })
+        expect(result.requests.filter(({ url }) => url.startsWith('https://storage.example.com/'))).toEqual([])
+    })
 
     test('object storage that never answers fails as storage_unreachable, with no HTTP status', async () => {
         const target = { presigned_put_url: 'https://storage.example.com/symbolsets/chunk?X-Amz-Signature=SIGNATURE' }

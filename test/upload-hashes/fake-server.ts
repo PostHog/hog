@@ -8,14 +8,7 @@ import { readJson } from '@/testing'
 // the request (UUIDv5), so both CLIs see the same ids.
 
 // `no-sdk` is a PostHog that predates `sdk` on event_definitions/typescript/: it ignores the query.
-export type Scenario =
-    | 'fresh'
-    | 'post-only'
-    | 'hash-mismatch'
-    | 'release-mismatch'
-    | 'check-403'
-    | 'start-500-once'
-    | 'no-sdk'
+export type Scenario = 'fresh' | 'hash-mismatch' | 'release-mismatch' | 'check-403' | 'start-500-once' | 'no-sdk'
 
 const ReleaseBody = z.looseObject({
     hash_id: z.string(),
@@ -46,7 +39,7 @@ export interface RecordedRequest {
     headers: Record<string, string>
     // API bodies as text. Object-storage bodies are summarized, because they are containers.
     body?: string
-    upload?: { sha512: string; length: number; fields?: Record<string, string>; filename?: string }
+    upload?: { sha512: string; length: number }
     status: number
 }
 
@@ -232,7 +225,7 @@ export function startFakeServer(scenario: Scenario): FakeServer {
                         },
                         symbol_set_id: id,
                     }
-                    if (scenario !== 'post-only' && set.content_length !== undefined) {
+                    if (set.content_length !== undefined) {
                         item.presigned_put_url = `${base}/s3/put/${key}?length=${set.content_length}`
                     }
                     idMap[set.chunk_id] = item
@@ -289,33 +282,13 @@ function eventDefinitions(
 }
 
 async function storeObject(request: Request, url: URL, entry: RecordedRequest): Promise<Response> {
-    if (request.method === 'PUT') {
-        const body = new Uint8Array(await request.arrayBuffer())
-        entry.upload = { sha512: createHash('sha512').update(body).digest('hex'), length: body.length }
-        // A presigned PUT signs the content length, so a different length, or a chunked body that
-        // states none, fails like it does on S3.
-        const signed = Number(url.searchParams.get('length'))
-        if (signed !== body.length || Number(request.headers.get('content-length')) !== signed) {
-            return new Response('<Error>SignatureDoesNotMatch</Error>', { status: 403 })
-        }
-        return new Response(null, { status: 200 })
+    const body = new Uint8Array(await request.arrayBuffer())
+    entry.upload = { sha512: createHash('sha512').update(body).digest('hex'), length: body.length }
+    // A presigned PUT signs the content length, so a different length, or a chunked body that
+    // states none, fails like it does on S3.
+    const signed = Number(url.searchParams.get('length'))
+    if (signed !== body.length || Number(request.headers.get('content-length')) !== signed) {
+        return new Response('<Error>SignatureDoesNotMatch</Error>', { status: 403 })
     }
-    const form = await request.formData()
-    const fields: Record<string, string> = {}
-    let file: File | undefined
-    for (const [name, value] of form.entries()) {
-        if (typeof value === 'string') {
-            fields[name] = value
-        } else {
-            file = value
-        }
-    }
-    const body = file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array()
-    entry.upload = {
-        sha512: createHash('sha512').update(body).digest('hex'),
-        length: body.length,
-        fields,
-        filename: file?.name,
-    }
-    return new Response(null, { status: 204 })
+    return new Response(null, { status: 200 })
 }
