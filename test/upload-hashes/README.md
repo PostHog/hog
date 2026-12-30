@@ -23,7 +23,7 @@ Every scenario runs the real CLI, so the files it writes and the bytes it upload
 The container inputs sit on every boundary where libzstd's streaming output can differ from one-shot compression: exact multiples of the 128 KiB block, the 2 MiB window, and inputs up to 32 MiB.
 `inputs.ts` generates them from a seed, so large inputs are never checked in, and `upload_hashes.rs` generates the same bytes.
 
-The end-to-end scenarios cover a first upload, a re-upload of chunks PostHog already has, the multipart POST path, content and release conflicts with and without `--force` and `--skip-on-conflict`, check and start failures, and releases from flags and from git.
+The end-to-end scenarios cover a first upload, a re-upload of chunks PostHog already has, content and release conflicts with and without `--force` and `--skip-on-conflict`, check and start failures, and releases from flags and from git.
 
 JavaScript scenarios also compare every file in the folder after the run, because `inject` rewrites bundles and maps, and `--delete-after` removes references and maps.
 They run on real bundler output in `bundles/` (esbuild, rollup, webpack and terser, with and without native debug IDs) and on the edge cases in `js-fixtures.ts`.
@@ -59,7 +59,6 @@ The files in `hermes-fixtures.ts` are hand-written, with the Metro and Hermes ke
 
 A golden lists only the files a run created, changed or deleted. Files over 2 KB are stored as their SHA-512, so goldens stay small and still catch every changed byte. A scenario that another one starts from sets `fullSnapshot` to keep whole files.
 
-- the multipart boundary
 - the user agent: hog sends `hog/<version>`, the recording CLI its own name
 
 Everything else is compared byte for byte, including the field order of every JSON body.

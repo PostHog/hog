@@ -11,6 +11,7 @@ import { JsonObject, parseJson, parseJsonOrUndefined } from '@/core/json'
 import type { Prompts } from '@/core/prompts'
 import type { Env, Runtime, Secrets } from '@/core/runtime'
 import type { StatusReport } from '@/core/status'
+import { uploadStalled } from '@/core/upload-fetch'
 
 import { run } from './cli'
 import { parseProviderIdToken } from './posthog/tokens'
@@ -262,7 +263,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
         reportStatus: (report) => {
             statuses.push(report)
         },
-        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        fetch: async (input, init) => {
             const url = String(input)
             const body = init?.body === undefined ? undefined : parseBody(String(init.body))
             requests.push({ method: init?.method ?? 'GET', url, body })
@@ -270,6 +271,12 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
             const reply = options.respond?.(url, body, headers.get('authorization'), headers) ?? {
                 status: 500,
                 body: { detail: 'no fake response' },
+            }
+            // The fake network takes the whole body at once, so a late reply is silence after the last byte.
+            const silenceMs = init?.silenceMs?.(Number(headers.get('content-length')))
+            if (silenceMs !== undefined && (reply.delayMs ?? 0) > silenceMs) {
+                await clock.sleep(silenceMs)
+                throw uploadStalled()
             }
             if (reply.delayMs !== undefined) {
                 await clock.sleep(reply.delayMs, init?.signal ?? undefined)
@@ -284,7 +291,7 @@ export function fakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime {
                         ? (reply.body as Uint8Array<ArrayBuffer>)
                         : JSON.stringify(reply.body)
             return new Response(text, { status: reply.status, headers: reply.headers })
-        }) as typeof fetch,
+        },
         now: clock.now,
         sleep: clock.sleep,
         homeDir: () => (options.noHome ? undefined : hostPath('/home/test')),

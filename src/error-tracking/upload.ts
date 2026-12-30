@@ -5,12 +5,12 @@ import { parseJsonOrUndefined } from '@/core/json'
 import type { Runtime } from '@/core/runtime'
 import { failWith, parseOrThrow, type Schema } from '@/core/schema'
 import { sendRequest } from '@/posthog/api'
-import { hostUrl } from '@/posthog/host'
+import { cloudRegion, hostUrl } from '@/posthog/host'
 import type { KeySession } from '@/posthog/key-session'
 
 // The symbol set upload protocol of posthog-cli (`api/symbol_sets.rs`). Bodies, endpoints, retry
-// counts and the release-mismatch fallback match it, so PostHog sees the same requests from either
-// CLI. Only the user agent differs.
+// counts and the release-mismatch fallback match it. hog differs in the user agent, in asking for a
+// new upload URL when one got old, and in sending files only with a presigned PUT.
 
 export interface SymbolSetFile {
     chunkId: string
@@ -40,12 +40,24 @@ export interface UploadOutcome {
 export const MAX_FILE_SIZE = 100 * 1024 * 1024
 const CHECK_BATCH_SIZE = 1000
 const REQUEST_TIMEOUT_MS = 30_000
-// A symbol set can be 100 MB. Its deadline grows with its size, so only a link slower than this fails.
-const MIN_TRANSFER_BYTES_PER_SECOND = 50_000
+// PostHog signs an upload URL for 5 minutes, and object storage checks that when a request starts.
+const URL_REUSE_MS = 4 * 60_000
 
-function transferTimeout(bytes: number): number {
-    return REQUEST_TIMEOUT_MS + Math.ceil((bytes / MIN_TRANSFER_BYTES_PER_SECOND) * 1000)
+// An upload may take any time while its data moves. It fails once nothing moved for the time the data
+// on its way needs on a link this slow, which parallel uploads share.
+const MIN_LINK_BYTES_PER_SECOND = 50_000
+// hog sees a chunk leave when the system's send buffer takes it, not when it arrives. A full buffer
+// takes more only once part of it is free. After the last chunk, all of the buffer still has to arrive.
+const BUFFER_REFILL_BYTES = 2_000_000
+const BUFFER_BYTES = 5_000_000
+
+function silenceLimit(size: number, parallel: number): (sentBytes: number) => number {
+    return (sentBytes) => {
+        const onItsWay = Math.min(sentBytes, sentBytes >= size ? BUFFER_BYTES : BUFFER_REFILL_BYTES)
+        return REQUEST_TIMEOUT_MS + Math.ceil(((onItsWay * parallel) / MIN_LINK_BYTES_PER_SECOND) * 1000)
+    }
 }
+
 const RATE_LIMIT_PER_MINUTE = 480
 
 const ErrorBody = z.object({ code: z.string() })
@@ -144,25 +156,57 @@ export function uuidv7(now: number): string {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-const PresignedPost = z.object({ url: z.string(), fields: z.record(z.string(), z.string()) })
-
-type PresignedPost = z.output<typeof PresignedPost>
-
 const StartEntry = z.object({
-    // Null when PostHog couldn't sign a POST, in which case it sends a PUT URL.
-    presigned_url: PresignedPost.nullish(),
-    fallback_presigned_url: PresignedPost.nullish(),
     presigned_put_url: z.string().nullish(),
     fallback_presigned_put_url: z.string().nullish(),
     symbol_set_id: z.string(),
 })
 
-type StartEntry = z.output<typeof StartEntry>
+interface UploadTarget {
+    symbolSetId: string
+    url: string
+    fallbackUrl: string | undefined
+}
 
 const CheckResponse = z.object({ chunk_ids_to_upload: z.array(z.string()) })
 const StartResponse = z.object({ id_map: z.record(z.string(), StartEntry).nullish() })
 
-type Target = { kind: 'put'; url: string } | { kind: 'post'; form: PresignedPost }
+// Gives each upload a URL that object storage still accepts. One request asks for every URL of a batch,
+// because a request per file would run into PostHog's rate limit on a large build. An upload that starts or
+// retries after its URL got old asks for a new one first.
+class UploadTargets {
+    private readonly issued = new Map<string, { at: number; targets: Promise<Map<string, UploadTarget>> }>()
+
+    constructor(
+        private readonly runtime: Runtime,
+        uploads: SymbolSetFile[],
+        private readonly start: (uploads: SymbolSetFile[]) => Promise<Map<string, UploadTarget>>
+    ) {
+        this.request(uploads)
+    }
+
+    // Undefined when PostHog already has the symbol set.
+    async get(upload: SymbolSetFile): Promise<UploadTarget | undefined> {
+        if (this.runtime.now() - this.issued.get(upload.chunkId)!.at >= URL_REUSE_MS) {
+            this.request([upload])
+        }
+        return (await this.issued.get(upload.chunkId)!.targets).get(upload.chunkId)
+    }
+
+    private request(uploads: SymbolSetFile[]): void {
+        const issued = { at: this.runtime.now(), targets: this.start(uploads) }
+        for (const upload of uploads) {
+            this.issued.set(upload.chunkId, issued)
+        }
+    }
+}
+
+// Keeps a failure to get a URL apart from a failure to send the file, which is worth another attempt.
+class UploadTargetFailure extends Error {
+    constructor(readonly failure: unknown) {
+        super()
+    }
+}
 
 export class SymbolSetClient {
     private readonly throttle: Throttle
@@ -315,52 +359,23 @@ export class SymbolSetClient {
         runId: string
     ): Promise<Map<string, UploadStatus>> {
         const attemptId = uuidv7(this.runtime.now())
-        let idMap: Record<string, StartEntry>
-        try {
-            const answer = await withRetries(this.runtime, 3, () =>
-                this.api('POST', 'error_tracking/symbol_sets/bulk_start_upload', z.unknown(), {
-                    symbol_sets: batch.map((upload) => this.entry(upload)),
-                    upload_attempt_id: attemptId,
-                    upload_run_id: runId,
-                    force: options.force,
-                    skip_on_conflict: options.skipOnConflict,
-                })
-            )
-            idMap =
-                parseOrThrow(StartResponse, answer, {
-                    code: 'unexpected_response',
-                    context: "PostHog's answer to the upload start isn't what hog expects.",
-                }).id_map ?? {}
-        } catch (error) {
-            throw startFailure(error)
-        }
-
+        const uploads = [...new Map(batch.map((upload) => [upload.chunkId, upload])).values()]
+        const concurrency = options.concurrency ?? 10
+        const targets = new UploadTargets(this.runtime, uploads, (needed) =>
+            this.start(needed, options, attemptId, runId)
+        )
+        const parallel = Math.min(concurrency, uploads.length)
         const results = new Map<string, UploadStatus>()
-        const byChunk = new Map(batch.map((upload) => [upload.chunkId, upload]))
-        for (const upload of batch) {
-            if (!(upload.chunkId in idMap)) {
-                results.set(upload.chunkId, 'already_present')
-            }
-        }
-        const entries = Object.entries(idMap)
-        if (entries.length === 0) {
-            return results
-        }
-        for (const [chunkId] of entries) {
-            if (!byChunk.has(chunkId)) {
-                throw new HogError(
-                    'unexpected_response',
-                    `PostHog returned an upload URL for chunk ${chunkId}, which hog didn't send.`
-                )
-            }
-        }
-        await runWithConcurrency(entries, options.concurrency ?? 10, async ([chunkId, entry]) => {
-            await this.store(byChunk.get(chunkId)!, entry)
-        })
         const finishHashes: Record<string, string> = {}
-        for (const [chunkId, entry] of entries) {
-            finishHashes[entry.symbol_set_id] = byChunk.get(chunkId)!.contentHash
-            results.set(chunkId, 'uploaded')
+        await runWithConcurrency(uploads, concurrency, async (upload) => {
+            const symbolSetId = await this.store(upload, targets, parallel)
+            if (symbolSetId !== undefined) {
+                finishHashes[symbolSetId] = upload.contentHash
+            }
+            results.set(upload.chunkId, symbolSetId === undefined ? 'already_present' : 'uploaded')
+        })
+        if (Object.keys(finishHashes).length === 0) {
+            return results
         }
         try {
             await withRetries(this.runtime, 3, () =>
@@ -381,35 +396,94 @@ export class SymbolSetClient {
         return results
     }
 
-    // Sends one container to object storage. A target falls back to its alternate endpoint after two
-    // transport errors in a row on the primary, like posthog-cli's endpoint router.
-    private async store(upload: SymbolSetFile, entry: StartEntry): Promise<void> {
-        const primary: Target | undefined = entry.presigned_put_url
-            ? { kind: 'put', url: entry.presigned_put_url }
-            : entry.presigned_url
-              ? { kind: 'post', form: entry.presigned_url }
-              : undefined
-        if (primary === undefined) {
-            throw new HogError(
+    // Asks PostHog for the upload URLs of these symbol sets. Asking again for one that isn't finished
+    // gives a new URL for the same object. A symbol set PostHog already has gets none.
+    private async start(
+        uploads: SymbolSetFile[],
+        options: UploadOptions,
+        attemptId: string,
+        runId: string
+    ): Promise<Map<string, UploadTarget>> {
+        let idMap: Record<string, z.output<typeof StartEntry>>
+        try {
+            const answer = await withRetries(this.runtime, 3, () =>
+                this.api('POST', 'error_tracking/symbol_sets/bulk_start_upload', z.unknown(), {
+                    symbol_sets: uploads.map((upload) => this.entry(upload)),
+                    upload_attempt_id: attemptId,
+                    upload_run_id: runId,
+                    force: options.force,
+                    skip_on_conflict: options.skipOnConflict,
+                })
+            )
+            idMap =
+                parseOrThrow(StartResponse, answer, {
+                    code: 'unexpected_response',
+                    context: "PostHog's answer to the upload start isn't what hog expects.",
+                }).id_map ?? {}
+        } catch (error) {
+            throw startFailure(error)
+        }
+
+        const asked = new Set(uploads.map((upload) => upload.chunkId))
+        const targets = new Map<string, UploadTarget>()
+        for (const [chunkId, entry] of Object.entries(idMap)) {
+            if (!asked.has(chunkId)) {
+                throw new HogError(
+                    'unexpected_response',
+                    `PostHog returned an upload URL for chunk ${chunkId}, which hog didn't send.`
+                )
+            }
+            if (!entry.presigned_put_url) {
+                throw this.missingUrl(entry.symbol_set_id)
+            }
+            targets.set(chunkId, {
+                symbolSetId: entry.symbol_set_id,
+                url: entry.presigned_put_url,
+                fallbackUrl: entry.fallback_presigned_put_url ?? undefined,
+            })
+        }
+        return targets
+    }
+
+    private missingUrl(symbolSetId: string): HogError {
+        if (cloudRegion(this.session.current.host) !== undefined) {
+            return new HogError(
                 'unexpected_response',
-                `PostHog sent no upload URL for symbol set ${entry.symbol_set_id}.`,
+                `PostHog sent no upload URL for symbol set ${symbolSetId}.`,
                 'Run the upload again.'
             )
         }
-        const fallbackUrl = entry.presigned_put_url ? entry.fallback_presigned_put_url : entry.fallback_presigned_url
-        const fallback: Target | undefined = !fallbackUrl
-            ? undefined
-            : typeof fallbackUrl === 'string'
-              ? { kind: 'put', url: fallbackUrl }
-              : { kind: 'post', form: fallbackUrl }
+        return new HogError(
+            'posthog_upgrade_required',
+            'This self-hosted PostHog is too old for this version of hog to upload symbol sets to.',
+            'Upgrade your PostHog instance to a version from October 2026 or later, then run the upload again.'
+        )
+    }
+
+    // Sends one container to object storage and returns its symbol set ID, or undefined when PostHog
+    // already has it. An upload falls back to its alternate endpoint after two transport errors in a row
+    // on the primary, like posthog-cli's endpoint router.
+    private async store(upload: SymbolSetFile, targets: UploadTargets, parallel: number): Promise<string | undefined> {
+        const first = await targets.get(upload)
+        if (first === undefined) {
+            return undefined
+        }
         let primaryTransportErrors = 0
         let fallbackTransportErrors = 0
-        await withRetries(this.runtime, fallback ? 4 : 3, async () => {
-            const useFallback = fallback !== undefined && (this.preferFallback || primaryTransportErrors >= 2)
-            const target = useFallback ? fallback! : primary
+        const attempt = async (): Promise<string | undefined> => {
+            const target = await targets.get(upload).catch((error) => {
+                throw new UploadTargetFailure(error)
+            })
+            // Another run finished the same upload since the first attempt.
+            if (target === undefined) {
+                return undefined
+            }
+            const { fallbackUrl } = target
+            const useFallback = fallbackUrl !== undefined && (this.preferFallback || primaryTransportErrors >= 2)
+            const url = useFallback ? fallbackUrl : target.url
             let response: Response
             try {
-                response = await this.send(upload, target)
+                response = await this.send(upload, url, parallel)
             } catch (error) {
                 if (useFallback) {
                     fallbackTransportErrors++
@@ -422,49 +496,46 @@ export class SymbolSetClient {
                 primaryTransportErrors = 0
             }
             if (!response.ok) {
-                throw new StorageFailure(response.status, await storageFailureMessage(response, target))
+                throw new StorageFailure(response.status, await storageFailureMessage(response, url))
             }
             if (useFallback && primaryTransportErrors >= 2 && fallbackTransportErrors === 0 && !this.preferFallback) {
                 this.preferFallback = true
                 this.onFallback()
             }
-        }).catch((error) => {
+            return target.symbolSetId
+        }
+        try {
+            return await withRetries(
+                this.runtime,
+                first.fallbackUrl === undefined ? 3 : 4,
+                attempt,
+                (error) => !(error instanceof UploadTargetFailure)
+            )
+        } catch (error) {
+            if (error instanceof UploadTargetFailure) {
+                throw error.failure
+            }
             throw failureWithStatus(
                 error instanceof StorageFailure ? 'storage_upload_failed' : 'storage_unreachable',
                 "hog couldn't upload a symbol set",
                 error,
                 'Check your network connection and run the upload again.'
             )
-        })
+        }
     }
 
     // The container is read from disk as it is sent, so an upload holds none of it in memory.
-    private send(upload: SymbolSetFile, target: Target): Promise<Response> {
+    private send(upload: SymbolSetFile, url: string, parallel: number): Promise<Response> {
         if (upload.file === null) {
             throw new Error(`The symbol set for chunk ${upload.chunkId} was never written to a file.`)
         }
-        const file = Bun.file(upload.file)
-        if (target.kind === 'put') {
-            return this.runtime.fetch(target.url, {
-                method: 'PUT',
-                // A file as the body would add a Content-Type header. Its stream needs the length, or
-                // the request goes out chunked, which object storage refuses.
-                body: file.stream(),
-                headers: { 'Content-Length': String(upload.size) },
-                timeoutMs: transferTimeout(upload.size),
-                skipRateLimit: true,
-            })
-        }
-        const form = new FormData()
-        for (const [key, value] of Object.entries(target.form.fields)) {
-            form.append(key, value)
-        }
-        // SeaweedFS and MinIO need a filename on the file part.
-        form.append('file', file, 'file')
-        return this.runtime.fetch(target.form.url, {
-            method: 'POST',
-            body: form,
-            timeoutMs: transferTimeout(upload.size),
+        return this.runtime.fetch(url, {
+            method: 'PUT',
+            // A file as the body would add a Content-Type header. Its stream needs the length, or
+            // the request goes out chunked, which object storage refuses.
+            body: Bun.file(upload.file).stream(),
+            headers: { 'Content-Length': String(upload.size) },
+            silenceMs: silenceLimit(upload.size, parallel),
             skipRateLimit: true,
         })
     }
@@ -472,8 +543,7 @@ export class SymbolSetClient {
 
 // A presigned URL carries temporary storage credentials in its query, and S3 can echo them back in
 // an error's Message or CanonicalRequest. The failure keeps only the path, the Code and the RequestId.
-async function storageFailureMessage(response: Response, target: Target): Promise<string> {
-    const url = target.kind === 'put' ? target.url : target.form.url
+async function storageFailureMessage(response: Response, url: string): Promise<string> {
     const summary = storageErrorSummary(await response.text())
     return `Object storage answered ${response.status} for ${withoutQuery(url)}${summary ? ` (${summary})` : ''}.`
 }

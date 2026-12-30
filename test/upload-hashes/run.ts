@@ -27,8 +27,6 @@ const RunResultSchema = z.strictObject({
                 .strictObject({
                     sha512: z.string(),
                     length: z.number(),
-                    fields: z.record(z.string(), z.string()).optional(),
-                    filename: z.string().optional(),
                 })
                 .optional(),
             status: z.number(),
