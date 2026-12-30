@@ -1212,6 +1212,12 @@ describe('hog setup', () => {
     test.each([
         ['some answers without the rest', ['setup', '--reason', 'x'], 'setup_needs_answers', '--products'],
         [
+            'a region without the answers, which the suggested command keeps,',
+            ['setup', '--region', 'eu'],
+            'setup_needs_answers',
+            '--products <id,id> --region eu`',
+        ],
+        [
             'a product that is not in the list',
             ['setup', '--reason', 'x', '--products', 'session-replay,nope'],
             'invalid_input',
