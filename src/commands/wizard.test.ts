@@ -118,6 +118,13 @@ describe('the Wizard', () => {
             false,
         ],
         [
+            "--region is ignored, because the login names the person's region",
+            ['setup', '--region', 'eu'],
+            {},
+            [],
+            false,
+        ],
+        [
             'hog wizard passes the command and its options',
             ['wizard', 'error-tracking', '--install-dir', 'app'],
             {},
